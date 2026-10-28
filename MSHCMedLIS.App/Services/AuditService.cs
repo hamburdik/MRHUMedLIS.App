@@ -1,0 +1,136 @@
+using Microsoft.Data.Sqlite;
+using MSHCMedLIS.App.Models;
+
+namespace MSHCMedLIS.App.Services;
+
+public static class AuditService
+{
+    internal static async Task<bool> CanAccessSettingsAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        using var command = new SqliteCommand("""
+            SELECT COUNT(*) FROM Users AS u JOIN Roles AS r ON r.RoleId = u.RoleId
+            WHERE u.Id = @actorId AND u.Username COLLATE BINARY = 'mshc.superuser'
+                AND u.AccountStatus = 'Active' AND r.RoleName = @role;
+            """, connection, transaction);
+        command.Parameters.AddWithValue("@actorId", actorId);
+        command.Parameters.AddWithValue("@role", AccountRoles.Superuser);
+        return Convert.ToInt64(await command.ExecuteScalarAsync()) == 1;
+    }
+
+    public static async Task AuthorizeSettingsAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        if (!await CanAccessSettingsAsync(connection, transaction, actorId))
+            throw new InvalidOperationException("Settings are available only to the active mshc.superuser account.");
+    }
+
+    public static async Task<string> AuthorizeAdministratorAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        var role = await ActiveRoleAsync(connection, transaction, actorId);
+        if (role is not (AccountRoles.Administrator or AccountRoles.Superuser))
+            throw new InvalidOperationException("An active administrator account is required.");
+        return role;
+    }
+
+    public static async Task<string> AuthorizeLaboratoryStaffAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        var role = await ActiveRoleAsync(connection, transaction, actorId);
+        if (role is not (AccountRoles.Mls or AccountRoles.Administrator or AccountRoles.Superuser))
+            throw new InvalidOperationException("An active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) or administrator account is required.");
+        return role;
+    }
+
+    private static async Task<string?> ActiveRoleAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        using var command = new SqliteCommand("""
+            SELECT r.RoleName FROM Users AS u
+            INNER JOIN Roles AS r ON r.RoleId = u.RoleId
+            WHERE u.Id = @actorId AND u.AccountStatus = 'Active';
+            """, connection, transaction);
+        command.Parameters.Add("@actorId", SqliteType.Integer).Value = actorId;
+        return await command.ExecuteScalarAsync() as string;
+    }
+
+    public static async Task RecordAsync(SqliteConnection connection, SqliteTransaction? transaction, int? actorId,
+        string action, int? targetUserId = null, int? entryId = null, string details = "")
+    {
+        DatabaseService.ValidateText(action, 100, nameof(action));
+        DatabaseService.ValidateText(details, 1000, nameof(details), optional: true);
+        using var command = new SqliteCommand("""
+            INSERT INTO ActivityLog (ActorUserId, ActorUsername, Action, TargetUserId, EntryId, Details)
+            VALUES (@actorId, COALESCE((SELECT Username FROM Users WHERE Id = @actorId), ''),
+                    @action, @targetUserId, @entryId, @details);
+            """, connection, transaction);
+        command.Parameters.Add("@actorId", SqliteType.Integer).Value = (object?)actorId ?? DBNull.Value;
+        command.Parameters.Add("@action", SqliteType.Text, 100).Value = action;
+        command.Parameters.Add("@targetUserId", SqliteType.Integer).Value = (object?)targetUserId ?? DBNull.Value;
+        command.Parameters.Add("@entryId", SqliteType.Integer).Value = (object?)entryId ?? DBNull.Value;
+        command.Parameters.Add("@details", SqliteType.Text, 1000).Value = details ?? string.Empty;
+        await command.ExecuteNonQueryAsync();
+    }
+
+    public static Task<List<ActivityLogEntry>> GetEntriesAsync(int actorId, string search = "") =>
+        GetEntriesAsync(actorId, search, null);
+
+    public static async Task<List<ActivityLogEntry>> GetEntriesAsync(int actorId, string search, ActivityUserFilter? filter)
+    {
+        DatabaseService.ValidateText(search, 256, nameof(search), optional: true);
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        await AuthorizeAdministratorAsync(connection, transaction, actorId);
+        var entries = new List<ActivityLogEntry>();
+        using var command = new SqliteCommand("""
+            SELECT Id, ActorUsername, Action, TargetUserId, EntryId, Details, CreatedAt
+            FROM ActivityLog
+            WHERE (@search = '' OR instr(ActorUsername, @search) > 0 OR instr(Action, @search) > 0
+                OR instr(Details, @search) > 0
+                OR CAST(TargetUserId AS TEXT) = @search OR CAST(EntryId AS TEXT) = @search)
+                AND (@hasFilter = 0 OR ActorUserId IS @userId)
+            ORDER BY CreatedAt DESC, Id DESC;
+            """, connection, transaction);
+        command.Parameters.Add("@search", SqliteType.Text, 256).Value = search ?? string.Empty;
+        command.Parameters.Add("@hasFilter", SqliteType.Integer).Value = filter is not null;
+        command.Parameters.Add("@userId", SqliteType.Integer).Value = (object?)filter?.UserId ?? DBNull.Value;
+        using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync())
+                entries.Add(new ActivityLogEntry
+                {
+                    Id = reader.GetInt64(0), ActorUsername = reader.GetString(1), Action = reader.GetString(2),
+                    TargetUserId = reader.IsDBNull(3) ? null : reader.GetInt32(3),
+                    EntryId = reader.IsDBNull(4) ? null : reader.GetInt32(4), Details = reader.GetString(5),
+                    CreatedAt = DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc)
+                });
+        await transaction.CommitAsync();
+        return entries;
+    }
+
+    public static async Task<List<LaboratoryStatusSlice>> GetActivitySummaryAsync(int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        await AuthorizeAdministratorAsync(connection, transaction, actorId);
+        using var command = new SqliteCommand("""
+            WITH activity AS (
+                SELECT ActorUserId, COUNT(*) AS ActivityCount FROM ActivityLog GROUP BY ActorUserId
+            )
+            SELECT COALESCE(CAST(activity.ActorUserId AS TEXT), ''), activity.ActivityCount,
+                COALESCE((SELECT log.ActorUsername FROM ActivityLog AS log
+                    WHERE log.ActorUserId = activity.ActorUserId AND trim(log.ActorUsername) <> ''
+                    ORDER BY log.CreatedAt DESC, log.Id DESC LIMIT 1),
+                    (SELECT Username FROM Users WHERE Id = activity.ActorUserId), 'Unknown user')
+            FROM activity
+            ORDER BY activity.ActivityCount DESC, activity.ActorUserId;
+            """, connection, transaction);
+        var slices = new List<LaboratoryStatusSlice>();
+        using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync())
+            {
+                var key = reader.GetString(0);
+                var label = key.Length == 0 ? "System / unattributed" : $"{reader.GetString(2)} (USER ID {key})";
+                slices.Add(new LaboratoryStatusSlice(key, label, reader.GetInt64(1)));
+            }
+        await transaction.CommitAsync();
+        return slices;
+    }
+}

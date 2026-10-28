@@ -1,0 +1,63 @@
+<UserControl
+    x:Class="MSHCMedLIS.App.LaboratoryEntriesView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MSHCMedLIS.App"
+    UseLayoutRounding="True">
+    <UserControl.Resources>
+        <local:ReleaseForegroundConverter x:Key="ReleaseForeground"/>
+    </UserControl.Resources>
+    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBox x:Name="LabSearchInput" PlaceholderText="Search Patient ID, patient name or laboratory code" HorizontalAlignment="Stretch" AutomationProperties.Name="Search Patient Laboratory Entries" AutomationProperties.AutomationId="LabSearchInput" MaxLength="100"/>
+            <Button Grid.Column="1" x:Name="RefreshEntriesButton" Content="Search / refresh" Click="RefreshEntriesButton_Click" AutomationProperties.AutomationId="RefreshEntriesButton"/>
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock x:Name="LabFilterText" Text="Latest 200 matches • Select an Entry for full details, Released Date/Time Editing and PDF Preview/Print" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="LabFilterText"/>
+            <Button Grid.Column="1" x:Name="ClearLabFilterButton" Content="Clear Filter" Click="ClearLabFilterButton_Click" Visibility="Collapsed" AutomationProperties.AutomationId="ClearLabFilterButton"/>
+        </Grid>
+        <ListView Grid.Row="2" x:Name="LaboratoryEntriesList" SelectionChanged="LaboratoryEntriesList_SelectionChanged" Background="White" AutomationProperties.Name="Saved Patient Laboratory Entries" AutomationProperties.AutomationId="LaboratoryEntriesList">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <Grid ColumnDefinitions="2*,2*,2*,2*" ColumnSpacing="18" Padding="10">
+                        <StackPanel Spacing="4"><TextBlock Text="{Binding PatientId}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}" FontWeight="SemiBold"/><TextBlock Text="{Binding LaboratoryName}" TextWrapping="Wrap" FontSize="13"/></StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Text="{Binding PatientName}" FontWeight="Bold" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Sex}" FontWeight="Bold" FontSize="13"/></StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock Text="Medical Technologist" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding EnteredByName}" TextWrapping="Wrap"/>
+                            <TextBlock Text="Specimen Type" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding Specimen}" TextWrapping="Wrap" MaxLines="2"/></StackPanel>
+                        <StackPanel Grid.Column="3" Spacing="4">
+                            <TextBlock Text="Received" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding DateTimeReceived}"/>
+                            <TextBlock Text="Released" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding ReleasedText}"/></StackPanel>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <Border Grid.Row="3" Background="White" Padding="12" CornerRadius="6">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="16" VerticalAlignment="Top">
+                    <TextBlock x:Name="LabDetailsText" Text="Select a laboratory entry." TextWrapping="Wrap" LineHeight="20" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="LabDetailsText"/>
+                    <TextBlock Grid.Column="1" x:Name="PatientDetailsText" TextWrapping="Wrap" LineHeight="20" IsTextSelectionEnabled="True" Visibility="Collapsed" AutomationProperties.AutomationId="PatientDetailsText"/>
+                </Grid>
+                <StackPanel Grid.Column="1" Spacing="6" MinWidth="420">
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <CalendarDatePicker x:Name="ReleaseDateInput" Header="Release Date" PlaceholderText="DD/MM/YYYY" DateFormat="{}{day.integer(2)}/{month.integer(2)}/{year.full}" Language="en-GB" HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.AutomationId="ReleaseDateInput"/>
+                        <TimePicker Grid.Column="1" x:Name="ReleaseTimeInput" Header="Release Time" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.AutomationId="ReleaseTimeInput"/>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="SaveReleasedButton" Content="Save Edit Released Date/Time" Click="SaveReleasedButton_Click" IsEnabled="False" AutomationProperties.AutomationId="SaveReleasedButton"/>
+                        <Button x:Name="ReprintPdfButton" Content="Preview / Print PDF" Click="ReprintPdfButton_Click" IsEnabled="False" AutomationProperties.AutomationId="ReprintPdfButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ReleaseHintText" FontSize="13" TextWrapping="Wrap" MaxWidth="400" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ReleaseHintText"/>
+                    <Border x:Name="ReleaseInfoPanel" Background="#F6F5FA" CornerRadius="4" Padding="10,8" Visibility="Collapsed">
+                        <TextBlock x:Name="ReleaseInfoText" FontSize="13" TextWrapping="Wrap" LineHeight="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="ReleaseInfoText"/>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
+

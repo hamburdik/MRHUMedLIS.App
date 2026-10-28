@@ -1,0 +1,285 @@
+<Window
+    x:Class="MSHCMedLIS.App.LabEntryWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MSHCMedLIS.App"
+    Title="MSHCMediLIS — Patient Laboratory Request">
+    <Grid RequestedTheme="Light" Background="#F3F2F8" RowDefinitions="Auto,Auto,*,Auto" UseLayoutRounding="True">
+        <Grid.Resources>
+            <local:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
+            <local:ReadOnlyFieldBackgroundConverter x:Key="ReadOnlyFieldBackground"/>
+            <local:ReadOnlyFieldPlaceholderConverter x:Key="ReadOnlyFieldPlaceholder"/>
+            <Style x:Key="LabTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource ReadableTextBoxStyle}">
+                <Setter Property="Background" Value="{ThemeResource TextControlBackground}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}"/>
+                <Setter Property="CornerRadius" Value="4"/>
+                <Setter Property="Padding" Value="10,8"/>
+                <Setter Property="FontSize" Value="14"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            </Style>
+            <Style x:Key="WorkbookReadOnlyTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource LabTextBoxStyle}">
+                <Setter Property="Background" Value="#DED9DB"/>
+                <Setter Property="PlaceholderText" Value=""/>
+            </Style>
+            <Style x:Key="WorkbookResultTextBoxStyle" TargetType="local:RangeResultTextBox" BasedOn="{StaticResource LabTextBoxStyle}">
+                <Setter Property="Background" Value="#ACC9E6"/>
+                <Setter Property="PlaceholderText" Value="Input Data Here"/>
+            </Style>
+            <Style TargetType="TextBox" BasedOn="{StaticResource LabTextBoxStyle}"/>
+            <Style TargetType="local:RangeResultTextBox" BasedOn="{StaticResource LabTextBoxStyle}"/>
+            <Style x:Key="LabComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource ReadableComboBoxStyle}">
+                <Setter Property="Background" Value="{ThemeResource TextControlBackground}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            </Style>
+            <Style x:Key="WorkbookEditableComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource LabComboBoxStyle}">
+                <Setter Property="Background" Value="#ACC9E6"/>
+                <Setter Property="PlaceholderText" Value="Input Data Here"/>
+            </Style>
+            <Style x:Key="WorkbookResultComboBoxStyle" TargetType="local:RangeResultComboBox" BasedOn="{StaticResource LabComboBoxStyle}">
+                <Setter Property="Background" Value="#ACC9E6"/>
+                <Setter Property="PlaceholderText" Value="Input Data Here"/>
+            </Style>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource LabComboBoxStyle}"/>
+            <Style TargetType="local:RangeResultComboBox" BasedOn="{StaticResource LabComboBoxStyle}"/>
+            <DataTemplate x:Key="WorkbookResultRow">
+                <Border BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,1,0,0" Padding="10,10">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="{Binding Section}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                        <Grid ColumnDefinitions="1.4*,1.3*,1.7*" ColumnSpacing="8">
+                            <StackPanel Spacing="6">
+                                <TextBox Text="{Binding Test, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" IsReadOnly="{Binding IsTestReadOnly}" IsTabStop="{Binding IsTestEditable}" MaxLength="200" TextWrapping="Wrap" FontSize="13" Loaded="TestInput_Loaded" AutomationProperties.Name="Test" AutomationProperties.AutomationId="TestInput"/>
+                                <ComboBox Header="Site Description" ItemsSource="{Binding DescriptionChoices}" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasInlineDescription, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="SkinSlitSmearDescriptionInput"/>
+                                <Button Content="Remove Entry" Visibility="{Binding IsRemovableFecalSmear, Converter={StaticResource BoolToVisibility}}" Click="RemoveFecalSmearButton_Click" AutomationProperties.Name="Remove Direct Fecal Smear entry" AutomationProperties.AutomationId="RemoveFecalSmearButton"/>
+                                <Button Content="Remove Site" Visibility="{Binding IsSkinSlitSmearSite, Converter={StaticResource BoolToVisibility}}" Click="RemoveSkinSlitSmearButton_Click" AutomationProperties.Name="Remove Skin Slit Smear site" AutomationProperties.AutomationId="RemoveSkinSlitSmearButton"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="6">
+                                <local:RangeResultTextBox Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultTextBoxStyle}" Background="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" RangePosition="{Binding RangePosition}" IsReadOnly="{Binding IsResultReadOnly}" Visibility="{Binding IsFreeTextResult, Converter={StaticResource BoolToVisibility}}" MaxLength="200" FontSize="13" TextWrapping="Wrap" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultInput"/>
+                                <local:RangeResultComboBox ItemsSource="{Binding ResultChoices}" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultComboBoxStyle}" RangePosition="{Binding RangePosition}" Visibility="{Binding HasResultChoices, Converter={StaticResource BoolToVisibility}}" IsEditable="True" FontSize="13" MaxDropDownHeight="320" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultChoiceInput"/>
+                                <TextBox Text="{Binding Unit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" Visibility="{Binding HasUnit, Converter={StaticResource BoolToVisibility}}" IsReadOnly="{Binding IsUnitReadOnly}" IsTabStop="{Binding IsUnitEditable}" MaxLength="50" FontSize="13" AutomationProperties.Name="Result unit" AutomationProperties.AutomationId="UnitInput"/>
+                                <TextBox Header="Total (Seg + Lym + Mono)" Text="{Binding DifferentialTotal}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Visibility="{Binding HasDifferentialTotal, Converter={StaticResource BoolToVisibility}}" IsReadOnly="True" IsTabStop="False" FontSize="13" TextWrapping="Wrap" AutomationProperties.Name="Segmenters, Lymphocytes and Monocytes total" AutomationProperties.AutomationId="DifferentialTotalInput"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Spacing="6">
+                                <TextBox Text="{Binding ReferenceRange}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" TextWrapping="Wrap" FontSize="13" AutomationProperties.Name="Reference range" AutomationProperties.AutomationId="ReferenceRangeInput"/>
+                                <TextBox Header="Lower limit" Text="{Binding LowerLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" FontSize="13" AutomationProperties.Name="Lower reference limit" AutomationProperties.AutomationId="LowerLimitInput"/>
+                                <TextBox Header="Upper limit" Text="{Binding UpperLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" FontSize="13" AutomationProperties.Name="Upper reference limit" AutomationProperties.AutomationId="UpperLimitInput"/>
+                                <TextBlock Text="{Binding Comparison}" FontSize="13" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="ComparisonText" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Grid>
+                        <ComboBox Header="Description / Cell Structure" ItemsSource="{Binding DescriptionChoices}" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasSeparateDescription, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="DescriptionInput"/>
+                        <ComboBox Header="AFB Field" ItemsSource="{Binding AfbFieldChoices}" Text="{Binding AfbField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasAfbField, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="AfbFieldInput"/>
+                    </StackPanel>
+                </Border>
+            </DataTemplate>
+        </Grid.Resources>
+
+        <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1" Padding="24,14">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="20">
+                <StackPanel>
+                    <TextBlock Text="Medical Laboratory Scientist(MLS)/Medical Technologist(MT)" TextWrapping="Wrap" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock Text="" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <TextBlock x:Name="EnteredByText" FontWeight="SemiBold" FontSize="14"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="6">
+                    <Button x:Name="AdministrationButton" Content="Administration" Visibility="Collapsed" Click="AdministrationButton_Click"/>
+                    <Button x:Name="SignOutButton" Content="Sign Out" Click="SignOutButton_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="24,16,24,0">
+            <ToggleButton x:Name="RequestEntryTab" Content="Patient Laboratory Request" Tag="Entry" IsChecked="True" Click="Tab_Click" AutomationProperties.AutomationId="RequestEntryTab"/>
+            <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Entries" Click="Tab_Click" AutomationProperties.AutomationId="LaboratoryEntriesTab"/>
+        </StackPanel>
+        <local:LaboratoryEntriesView x:Name="LaboratoryEntriesSection" Grid.Row="2" Margin="24,16,24,12" Visibility="Collapsed"/>
+        <ScrollViewer x:Name="FormScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+            <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="6"
+                    Padding="30,24" Margin="24" MaxWidth="1400" MinWidth="1000" HorizontalAlignment="Stretch">
+                <StackPanel Spacing="20">
+                    <Grid ColumnDefinitions="100,*,100" ColumnSpacing="12">
+                        <Image Source="Assets/MALUNGON.png" Width="76" Height="76" VerticalAlignment="Top" AutomationProperties.Name="Municipality of Malungon seal"/>
+                        <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="2">
+                            <TextBlock Text="Municipality of Malungon" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock Text="Municipal Health Office" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock Text="MALUNGON SUPER HEALTH CENTER" FontWeight="Bold" FontSize="22" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextAlignment="Center" Margin="0,8,0,4"/>
+                            <TextBlock Text="Sitio Lamcanal, Malandag, Malungon, Sarangani Province" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock Text="malungonsuperhealthcenter@gmail.com" FontSize="13" TextAlignment="Center" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                            <TextBlock Text="DOH Accredited (License No. 12-0025-2628-PCF-1)" FontWeight="SemiBold" FontSize="13" TextAlignment="Center" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Image Grid.Column="2" Source="Assets/MSHC_Logo.png" Width="96" Height="96" VerticalAlignment="Top" AutomationProperties.Name="Malungon Super Health Center logo"/>
+                    </Grid>
+                    <Border Height="2" Background="{ThemeResource SystemControlBackgroundAccentBrush}"/>
+                    <Grid ColumnDefinitions="3*,2*" ColumnSpacing="28">
+                        <StackPanel Spacing="20">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="LABORATORY TYPE (select one or more)" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                <Grid x:Name="LaboratoryCodeInput" ColumnDefinitions="*,*" ColumnSpacing="12" RowSpacing="2" AutomationProperties.AutomationId="LaboratoryCodeInput"/>
+                            </StackPanel>
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="PATIENT INFORMATION" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="12">
+                                    <TextBox x:Name="PatientFirstNameInput" Header="First Name" MaxLength="50" AutomationProperties.AutomationId="PatientFirstNameInput"/>
+                                    <TextBox Grid.Column="1" x:Name="PatientLastNameInput" Header="Last Name" MaxLength="50" AutomationProperties.AutomationId="PatientLastNameInput"/>
+                                    <TextBox Grid.Row="1" x:Name="PatientMiddleNameInput" Header="Middle Name (optional)" MaxLength="50" AutomationProperties.AutomationId="PatientMiddleNameInput"/>
+                                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="PatientSuffixInput" Header="Suffix" PlaceholderText="e.g. Jr., Sr., III" MaxLength="20" AutomationProperties.AutomationId="PatientSuffixInput"/>
+                                </Grid>
+                                <TextBox x:Name="PatientAddressInput" Header="Patient Address (Lot, Block, Street / Sitio)" PlaceholderText="Lot, Block, Street / Sitio (optional)" MaxLength="400" TextWrapping="Wrap" AutomationProperties.AutomationId="PatientAddressInput"/>
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                    <ComboBox x:Name="BarangayInput" Header="Barangay" IsEditable="True" PlaceholderText="Select or Type Barangay" MaxDropDownHeight="320" AutomationProperties.AutomationId="BarangayInput">
+                                        <x:String>Alkikan</x:String>
+                                        <x:String>Ampon</x:String>
+                                        <x:String>Atlae</x:String>
+                                        <x:String>Banahaw</x:String>
+                                        <x:String>Banate</x:String>
+                                        <x:String>Blaan</x:String>
+                                        <x:String>Datal Batong</x:String>
+                                        <x:String>Datal Bila</x:String>
+                                        <x:String>Datal Tampal</x:String>
+                                        <x:String>J.P. Laurel</x:String>
+                                        <x:String>Kawayan</x:String>
+                                        <x:String>Kibala</x:String>
+                                        <x:String>Kiblat</x:String>
+                                        <x:String>Kinabalan</x:String>
+                                        <x:String>Lower Mainit</x:String>
+                                        <x:String>Lutay</x:String>
+                                        <x:String>Malabod</x:String>
+                                        <x:String>Malalag Cogon</x:String>
+                                        <x:String>Malandag</x:String>
+                                        <x:String>Malungon Gamay</x:String>
+                                        <x:String>Nagpan</x:String>
+                                        <x:String>Panamin</x:String>
+                                        <x:String>Poblacion</x:String>
+                                        <x:String>San Juan</x:String>
+                                        <x:String>San Miguel</x:String>
+                                        <x:String>San Roque</x:String>
+                                        <x:String>Talus</x:String>
+                                        <x:String>Tamban</x:String>
+                                        <x:String>Upper Biangan</x:String>
+                                        <x:String>Upper Lumabat</x:String>
+                                        <x:String>Upper Mainit</x:String>
+                                    </ComboBox>
+                                    <ComboBox Grid.Column="1" x:Name="MunicipalityInput" Header="Municipality with Province" IsEditable="True" PlaceholderText="Select or Type Municipality" AutomationProperties.AutomationId="MunicipalityInput">
+                                        <x:String>Malungon, Sarangani Province</x:String>
+                                        <x:String>Alabel, Sarangani Province</x:String>
+                                        <x:String>Malapatan, Sarangani Province</x:String>
+                                        <x:String>Glan, Sarangani Province</x:String>
+                                        <x:String>Maitum, Sarangani Province</x:String>
+                                        <x:String>Maasim, Sarangani Province</x:String>
+                                        <x:String>Glan, Sarangani Province</x:String>
+                                    </ComboBox>
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <CalendarDatePicker x:Name="DateOfBirthInput" Header="Date of Birth" PlaceholderText="dd/mm/yyyy" DateFormat="{}{day.integer(2)}/{month.integer(2)}/{year.full}" Language="en-GB" DateChanged="DateOfBirthInput_DateChanged" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="DateOfBirthInput"/>
+                                    <TextBox Grid.Column="1" x:Name="AgeInput" Header="Age" Text="—" IsReadOnly="True" Width="76" IsTabStop="False"/>
+                                </Grid>
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                    <StackPanel Spacing="12">
+                                        <ComboBox x:Name="SexInput" Header="Gender" PlaceholderText="Select Gender" SelectionChanged="SexInput_SelectionChanged" AutomationProperties.AutomationId="SexInput">
+                                            <ComboBoxItem Content="Male"/>
+                                            <ComboBoxItem Content="Female"/>
+                                        </ComboBox>
+                                        <ComboBox x:Name="PregnancyStatusInput" Header="Pregnancy Status (optional)" PlaceholderText="Select status (optional)" Visibility="Collapsed" AutomationProperties.AutomationId="PregnancyStatusInput">
+                                            <ComboBoxItem Content="" MinHeight="32" AutomationProperties.Name="Not specified"/>
+                                            <ComboBoxItem Content="Pregnant"/>
+                                            <ComboBoxItem Content="Not Pregnant"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <ComboBox Grid.Column="1" x:Name="CivilStatusInput" Header="Civil Status" PlaceholderText="Select Status" VerticalAlignment="Top" AutomationProperties.AutomationId="CivilStatusInput">
+                                        <ComboBoxItem Content="Single"/>
+                                        <ComboBoxItem Content="Married"/>
+                                        <ComboBoxItem Content="Widowed"/>
+                                        <ComboBoxItem Content="Separated"/>
+                                        <ComboBoxItem Content="Divorced"/>
+                                    </ComboBox>
+                                </Grid>
+                                <ComboBox x:Name="PhysicianIdInput" Header="Requesting Physician" IsEditable="True" PlaceholderText="Select or type the Requesting Physician" AutomationProperties.AutomationId="PhysicianIdInput" >
+                                    <x:String>Mari Yentl T. Divinagracia, MD</x:String>
+                                    <x:String>Rialane Arriza, MD</x:String>
+                                    <x:String>Gleda Russelle Fuentes, MD</x:String>
+                                    <x:String>Rafaida G. Hernandez, MD</x:String>
+                                </ComboBox>
+                                <TextBlock Text="* Required fields. Your account ID is recorded automatically." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="20" VerticalAlignment="Top">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="PATIENT ID (auto generated)" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                <TextBox x:Name="PatientIdInput" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="40" AutomationProperties.AutomationId="PatientIdInput"/>
+                                <TextBlock x:Name="PatientIdHint" Text="Tentative Number; The Final Unique ID is assigned on Submit Entry." FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                <TextBlock Text="REQUEST DETAILS" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Margin="0,12,0,0"/>
+                                <CalendarDatePicker x:Name="ReceivedDateInput" Header="Date &amp; time received *" PlaceholderText="DD/MM/YYYY" DateFormat="{}{day.integer(2)}/{month.integer(2)}/{year.full}" Language="en-GB" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceivedDateInput" Margin="0,8,0,0"/>
+                            </StackPanel>
+                            <StackPanel Spacing="8">
+                                <TimePicker x:Name="ReceivedTimeInput" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch" AutomationProperties.Name="Time received" AutomationProperties.AutomationId="ReceivedTimeInput"/>
+                                <TextBlock Text="The received date and time can be edited before submitting. Choose the Specimen Type of each laboratory request under &quot;Edit test rows for&quot;. The released date and time are set later under Laboratory Entries with Save Edit Released Date/Time." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="NoLaboratoryText" Text="Select at least one laboratory request above to enter its test rows." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
+                    <Border x:Name="LaboratorySectionHeader" Background="#F0EDF8" CornerRadius="4" Padding="16,12">
+                        <StackPanel Spacing="8">
+                            <RadioButtons x:Name="EditLabInput" Header="Select to Edit Type Rows" MaxColumns="2" SelectionChanged="EditLabInput_SelectionChanged" AutomationProperties.AutomationId="EditLabInput"/>
+                            <TextBlock x:Name="LaboratorySectionTitle" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="LaboratorySectionTitle"/>
+                            <ComboBox x:Name="SpecimenTypeInput" Header="Collected Specimen Type (Saved for this Laboratory Request)" PlaceholderText="Select Specimen Type" MinWidth="300" HorizontalAlignment="Left" Background="White" SelectionChanged="SpecimenTypeInput_SelectionChanged" AutomationProperties.AutomationId="SpecimenTypeInput">
+                                <x:String>Whole blood</x:String>
+                                <x:String>Serum</x:String>
+                                <x:String>Plasma</x:String>
+                                <x:String>Urine</x:String>
+                                <x:String>Stool</x:String>
+                                <x:String>Urethral/vaginal discharge</x:String>
+                                <x:String>Sputum</x:String>
+                                <x:String>Skin Slit Smear</x:String>
+                            </ComboBox>
+                            <TextBlock x:Name="TemplateSourceText" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            <ToggleSwitch x:Name="ResultsToggle" Header="Display Selected Laboratory Section" OnContent="Test rows shown" OffContent="Test rows hidden" IsOn="True" Toggled="ResultsToggle_Toggled" AutomationProperties.AutomationId="ResultsToggle"/>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="ResultsSection" Spacing="12">
+                        <TextBlock x:Name="SectionLayoutText" FontSize="13" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextWrapping="Wrap"/>
+                        <Grid x:Name="ResultsColumns" ColumnDefinitions="*,0" ColumnSpacing="12">
+                            <Border BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="4">
+                                <StackPanel>
+                                    <Grid ColumnDefinitions="1.4*,1.3*,1.7*" ColumnSpacing="8" Background="#F6F5FA" Padding="10,10">
+                                        <TextBlock Text="TEST DESCRIPTION" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock x:Name="ResultColumnHeader" Grid.Column="1" Text="LABORATORY RESULT" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock Grid.Column="2" Text="LABORATORY REFERENCE RANGE" FontWeight="SemiBold" FontSize="13"/>
+                                    </Grid>
+                                    <ItemsControl x:Name="ResultsTable" ItemTemplate="{StaticResource WorkbookResultRow}" AutomationProperties.AutomationId="ResultsTable"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="SecondaryResultsPanel" Grid.Column="1" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="4" Visibility="Collapsed">
+                                <StackPanel>
+                                    <Grid ColumnDefinitions="1.4*,1.3*,1.7*" ColumnSpacing="8" Background="#F6F5FA" Padding="10,10">
+                                        <TextBlock Text="TEST DESCRIPTION" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock Grid.Column="1" Text="LABORATORY RESULT" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock Grid.Column="2" Text="LABORATORY REFERENCE RANGE" FontWeight="SemiBold" FontSize="13"/>
+                                    </Grid>
+                                    <ItemsControl x:Name="SecondaryResultsTable" ItemTemplate="{StaticResource WorkbookResultRow}" AutomationProperties.AutomationId="SecondaryResultsTable"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Button x:Name="AddFecalSmearButton" Content="Add Direct Fecal Smear entry" Visibility="Collapsed" Click="AddFecalSmearButton_Click" AutomationProperties.AutomationId="AddFecalSmearButton"/>
+                        <Button x:Name="AddSkinSlitSmearButton" Content="Add Skin Slit Smear site" Visibility="Collapsed" Click="AddSkinSlitSmearButton_Click" AutomationProperties.AutomationId="AddSkinSlitSmearButton"/>
+                        <TextBlock Text="Additional Direct Fecal Smear entries and Skin Slit Smear sites can be renamed or removed; name every added row or remove it before submitting. Direct Fecal Smear units are editable. Site descriptions appear below TEST. Other test names and units, reference ranges and lower/upper limits are fixed. A numeric result below the lower limit is shown in blue and above the upper limit in red. Sex-specific limits apply after Gender is selected." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
+                        <TextBlock Text="Reference text is copied only where supplied in the workbook. Verify current laboratory policy before use; sample results are not prefilled." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Border BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,0">
+                        <TextBlock Text="Draft request and findings only. This page does not issue professional signatures or authorize electronic sign-out." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"/>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </ScrollViewer>
+
+        <Border Grid.Row="3" Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,1,0,0" Padding="24,16">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                <TextBlock x:Name="EntryStatusText" Text="Ready for a New Laboratory Request" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="EntriesStatusText" Text="Ready" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="EntriesStatusText"/>
+                <Button Grid.Column="1" x:Name="ClearEntryButton" Content="Clear Entry" Click="ClearEntryButton_Click" Padding="24,11" BorderBrush="{ThemeResource SystemControlForegroundAccentBrush}" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Background="White" AutomationProperties.AutomationId="ClearEntryButton"/>
+                <Button Grid.Column="2" x:Name="SubmitEntryButton" Content="Submit Entry" Click="SubmitEntryButton_Click" Padding="28,11" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="SubmitEntryButton"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
+

@@ -1,0 +1,398 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using MSHCMedLIS.App.Models;
+
+namespace MSHCMedLIS.App.Services;
+
+public static class LabReportHtml
+{
+    public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
+
+    public static string Build(LabEntryRecord entry, bool includeVerifier)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var saved = entry.Results ?? throw new ArgumentException("Saved result rows are required.", nameof(entry));
+        var rows = saved.Where(HasEntry).ToList();
+        var html = new StringBuilder("""
+            <!DOCTYPE html>
+            <html lang="en"><head><meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Laboratory Test Report</title>
+            <style>
+            /* Portrait 8.5 x 13 in long bond; a short report fills only the top 6.5 in half and longer ones continue down the sheet. */
+            @page { size: 8.5in 13in; margin: 8mm 8mm 6mm; }
+            * { box-sizing: border-box; }
+            body { margin: 0; color: #111; background: #fff; font: 9pt Arial, sans-serif; line-height: 1.25; display: flex; flex-direction: column; }
+            header { display: flex; align-items: center; justify-content: space-between; gap: 6mm; margin: 0 4mm 1mm; }
+            header div { flex: 1; min-width: 0; text-align: center; }
+            .letterhead p { margin: 0; font-size: 8pt; line-height: 1.25; }
+            .letterhead .accredited { font-weight: bold; margin-top: 0.5mm; }
+            .title { text-align: center; border-top: 1.5px solid #111; padding-top: 1mm; margin-bottom: 1.5mm; }
+            .logo { width: 20mm; height: 20mm; object-fit: contain; flex-shrink: 0; }
+            .logo-mshc { width: 25mm; height: 25mm; }
+            h1 { font-size: 11.5pt; margin: 0.8mm 0; }
+            h2 { font-size: 10pt; margin: 0; display: inline; }
+            h3 { font-size: 10pt; margin: 0; display: inline; }
+            h2 + h3::before { content: " \2014  "; }
+            table { border-collapse: collapse; table-layout: fixed; width: 100%; margin-bottom: 1mm; }
+            th, td { border: 1px solid #555; padding: 0.3mm 1.2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
+            th { background: #eee; font-weight: bold; }
+            .group th { background: #f6f6f6; font-size: 8pt; letter-spacing: 0.3pt; padding-top: 0.1mm; padding-bottom: 0.1mm; }
+            thead { display: table-header-group; }
+            tr { break-inside: avoid; }
+            .value { white-space: pre-wrap; overflow-wrap: anywhere; }
+            .below { color: #004ED6; }
+            .above { color: #D11A1A; }
+            .label { font-size: 8pt; font-weight: bold; color: #333; margin-right: 1mm; }
+            .label::after { content: ":"; }
+            .detail .label, .detail .value { display: inline; }
+            .patient { margin-bottom: 0; }
+            .patient td { border: none; padding: 0.4mm 1.2mm; }
+            .patient .label { display: inline; }
+            .result-divider { border-top: 1.5px solid #111; margin: 2mm 0 1.5mm; }
+            .worksheet td, .worksheet th { border: none; background: #fff; height: 3.6mm; padding: 0.5mm 1mm; vertical-align: middle; }
+            .worksheet .worksheet-heading { text-align: center; font-size: 9pt; border-bottom: 1px solid #555; }
+            .worksheet .worksheet-label { font-weight: bold; }
+            .worksheet .unit { font-size: 8pt; }
+            .empty-results { margin: 1mm; }
+            /* Sits two table-cell heights below the last test entry instead of the foot of the sheet. */
+            .signatures { display: flex; justify-content: space-between; margin-top: 7mm; padding-top: 1mm; break-inside: avoid; }
+            .signatory { flex: 0 0 30%; min-width: 0; text-align: center; }
+            .signature { height: 8mm; display: flex; align-items: flex-end; justify-content: center; }
+            /* Enlarged over the name block without affecting its layout; the negative margin only grazes the top of the name so the letters stay readable. */
+            .signature img { display: block; height: auto; max-height: 16mm; max-width: 100%; object-fit: contain; position: relative; z-index: 2; margin-bottom: -4mm; }
+            .signatory .name { position: relative; z-index: 1; border-top: 1px solid #111; padding-top: 0.3mm; min-height: 3.5mm; font-weight: bold; overflow-wrap: anywhere; text-shadow: 0 0 1.5px #fff, 0 0 1.5px #fff; }
+            .signatory .role { font-size: 8pt; font-weight: bold; }
+            .signatory .license { font-size: 8pt; margin-top: 0.3mm; }
+            @media screen {
+                body { width: 8.5in; min-height: 6.5in; padding: 8mm 8mm 6mm; margin: auto; font-size: 10.5pt; }
+                .letterhead p, .label, .group th, .worksheet .unit, .signatory .role, .signatory .license { font-size: 9pt; }
+            }
+            @media print { h1, h2, h3 { break-after: avoid; } }
+            </style></head><body><header>
+            """);
+        AppendLogo(html, "MALUNGON.png", "Municipality of Malungon");
+        html.Append("""
+            <div class="letterhead"><p>Municipality of Malungon</p><p>Municipal Health Office</p>
+            <h1>MALUNGON SUPER HEALTH CENTER</h1><p>Sitio Lamcanal, Malandag, Malungon, Sarangani Province</p>
+            <p>malungonsuperhealthcenter@gmail.com</p><p class="accredited">DOH Accredited (License No. 12-0025-2628-PCF-1)</p></div>
+            """);
+        AppendLogo(html, "MSHC_Logo.png", "Malungon Super Health Center");
+        html.Append("</header><div class=\"title\"><h2>Laboratory Test Report</h2>");
+        if (!entry.LaboratoryName.Equals("URINALYSIS", StringComparison.OrdinalIgnoreCase))
+            html.Append("<h3>").Append(Encode(entry.LaboratoryName)).Append("</h3>");
+        html.Append("</div><table class=\"patient\" aria-label=\"Saved patient details\"><tbody>");
+        AppendFields(html, ("Patient ID", entry.PatientId), ("Age/Sex", AgeAndSex(entry)));
+        AppendFields(html, ("Name", entry.PatientName), ("Civil status", entry.CivilStatus));
+        AppendFields(html, ("Birthdate", entry.DateOfBirth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ("Date & Time Collected", Timestamp(entry.DateTimeReceived)));
+        AppendFields(html, ("Address", entry.PatientAddress),
+            ("Date & Time Released", entry.DateTimeReleased is { } released ? Timestamp(released) : "Not yet released"));
+        AppendFields(html, ("Requesting Physician", entry.PhysicianId), ("Specimen", entry.Specimen));
+        html.Append("</tbody></table><div class=\"result-divider\" role=\"separator\"></div>");
+        if (rows.Count == 0)
+            html.Append("<p class=\"empty-results\">No test results entered.</p>");
+        else if (rows.Count != saved.Count || !TryAppendWorksheet(html, entry))
+            AppendSavedRows(html, rows);
+        AppendSignatories(html, entry.Signatories ?? [], includeVerifier);
+        html.Append("</body></html>");
+        return html.ToString();
+    }
+
+    private static void AppendSavedRows(StringBuilder html, IReadOnlyList<LabTestRow> rows)
+    {
+        var hasUnit = rows.Any(row => !string.IsNullOrWhiteSpace(row.Unit));
+        var hasReferenceRange = rows.Any(row => !string.IsNullOrWhiteSpace(row.ReferenceRange));
+        var hasDetails = rows.Any(row => !string.IsNullOrWhiteSpace(row.Description) || !string.IsNullOrWhiteSpace(row.AfbField));
+        var columns = 2 + (hasUnit ? 1 : 0) + (hasReferenceRange ? 1 : 0) + (hasDetails ? 1 : 0);
+        html.Append("<table aria-label=\"Saved laboratory results\"><thead><tr>")
+            .Append("<th scope=\"col\">Test</th><th scope=\"col\">Result</th>");
+        if (hasUnit) html.Append("<th scope=\"col\">Unit</th>");
+        if (hasReferenceRange) html.Append("<th scope=\"col\">REFERENCE RANGE</th>");
+        if (hasDetails) html.Append("<th scope=\"col\">Description / AFB</th>");
+        html.Append("</tr></thead><tbody>");
+        string? section = null;
+        foreach (var row in rows)
+        {
+            // Each section heading is printed once above its tests instead of on every row.
+            if (!string.IsNullOrEmpty(row.Section) && row.Section != section)
+                html.Append("<tr class=\"group\"><th scope=\"rowgroup\" colspan=\"").Append(columns).Append("\" class=\"value\">")
+                    .Append(Encode(row.Section)).Append("</th></tr>");
+            section = row.Section;
+            html.Append("<tr><td><span class=\"value\">").Append(Encode(row.Test)).Append("</span></td>");
+            html.Append(row.RangePosition switch { < 0 => "<td class=\"value below\">", > 0 => "<td class=\"value above\">", _ => "<td class=\"value\">" })
+                .Append(Encode(row.Result)).Append("</td>");
+            if (hasUnit) AppendCell(html, row.Unit);
+            if (hasReferenceRange) AppendCell(html, row.ReferenceRange);
+            if (hasDetails)
+            {
+                html.Append("<td>");
+                AppendDetail(html, "Description", row.Description);
+                AppendDetail(html, "AFB", row.AfbField);
+                html.Append("</td>");
+            }
+            html.Append("</tr>");
+        }
+        if (rows.Count == 0)
+            html.Append("<tr><td colspan=\"").Append(columns).Append("\">No test results entered.</td></tr>");
+        html.Append("</tbody></table>");
+    }
+
+    private static string AgeAndSex(LabEntryRecord entry)
+    {
+        if (entry.DateOfBirth == default || entry.DateTimeReceived == default || entry.DateOfBirth.Date > entry.DateTimeReceived.Date)
+            return entry.Sex;
+        var years = entry.DateTimeReceived.Year - entry.DateOfBirth.Year;
+        if (entry.DateOfBirth.Date.AddYears(years) > entry.DateTimeReceived.Date) years--;
+        return years.ToString(CultureInfo.InvariantCulture) + " / " + entry.Sex;
+    }
+
+    private static bool HasEntry(LabTestRow row) =>
+        !string.IsNullOrWhiteSpace(row.Result) || !string.IsNullOrWhiteSpace(row.Description) || !string.IsNullOrWhiteSpace(row.AfbField);
+
+    private static bool TryAppendWorksheet(StringBuilder html, LabEntryRecord entry)
+    {
+        var category = LaboratoryCategory.All.FirstOrDefault(item => item.Code == entry.LaboratoryCode);
+        if (category is null || category.SheetName.Length == 0) return false;
+        try
+        {
+            var fields = category.Fields;
+            // Metadata is not persisted. Recognize only the complete, unique saved test set, never its order or display-only column.
+            if (fields.Count == 0 || fields.Count != entry.Results.Count ||
+                entry.Results.Select(row => row.Test).Distinct(StringComparer.Ordinal).Count() != fields.Count ||
+                fields.Any(field => !entry.Results.Any(row => row.Test == field.Test))) return false;
+            var saved = entry.Results.ToDictionary(row => row.Test, StringComparer.Ordinal);
+            var worksheet = RenderWorksheet(category, fields, saved, entry);
+            html.Append(worksheet);
+            return true;
+        }
+        catch (InvalidDataException) { return false; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.Xml.XmlException) { return false; }
+        catch (FormatException) { return false; }
+        catch (KeyNotFoundException) { return false; }
+        // Missing or unusable bundled workbooks must not prevent printing the original saved rows.
+    }
+
+    private static string RenderWorksheet(LaboratoryCategory category, IReadOnlyList<LaboratoryField> fields,
+        IReadOnlyDictionary<string, LabTestRow> saved, LabEntryRecord entry)
+    {
+        const int firstRow = 12;
+        var lastRow = category.Code switch
+        {
+            "LABCLCH" => 28, "LABHEMA" or "LABHGB" => 26, "LABURIA" => 30,
+            "LABSTOE" => 20, "LABASSS" or "LABIMSER" => 21, "LABGRAM" => 18, _ => 20
+        };
+        var columnCount = category.Code switch { "LABHEMA" or "LABHGB" or "LABURIA" => 6, "LABSTOE" => 5, _ => 4 };
+        var sheet = category.Worksheet;
+        var merges = sheet.Merges.Select(ParseMerge).Where(merge => merge.FirstRow >= firstRow && merge.LastRow <= lastRow &&
+            merge.FirstColumn >= 1 && merge.LastColumn <= columnCount).ToList();
+        if (category.Code == "LABIMSER")
+        {
+            // Row 21 was a workbook footer. Replace its signature merges with a test label/result row.
+            merges.RemoveAll(merge => merge.LastRow >= 21);
+            merges.Add(new WorksheetMerge(1, 21, 3, 21));
+        }
+        if (category.Code == "LABSTOE" && saved["DIRECT FECAL SMEAR"].Unit != saved["DIRECT FECAL SMEAR (additional)"].Unit)
+        {
+            // A shared unit cell would incorrectly apply the first smear's unit to the second (even if blank).
+            merges.RemoveAll(merge => merge.Contains(5, 17) && merge.Contains(5, 18));
+        }
+        string Anchor(string address)
+        {
+            var (column, row) = ParseAddress(address);
+            var merge = merges.FirstOrDefault(item => item.Contains(column, row));
+            return merge == default ? address : Address(merge.FirstColumn, merge.FirstRow);
+        }
+
+        var cells = sheet.Cells.Where(cell =>
+        {
+            var (column, row) = ParseAddress(cell.Key);
+            return row >= firstRow && row <= lastRow && column <= columnCount;
+        }).ToDictionary(cell => cell.Key, cell => cell.Value, StringComparer.Ordinal);
+        var labels = fields.Select(field => field.LabelCell).ToHashSet(StringComparer.Ordinal);
+        var staticCells = new HashSet<string>(labels, StringComparer.Ordinal) { "A12" };
+        staticCells.UnionWith(category.Code switch
+        {
+            "LABCLCH" => new[] { "A13", "B13", "C13" },
+            "LABHEMA" or "LABHGB" => ["C13", "F13", "A18"],
+            "LABURIA" => ["A13", "A14", "A19", "A23", "E17", "E24"],
+            "LABSTOE" => ["A13", "C13", "E13", "A14"],
+            "LABASSS" => ["A14", "B14", "C14", "D14"],
+            "LABGRAM" => ["A14"],
+            _ => ["A13", "D13"]
+        });
+        // Only known labels are static; every other workbook cell may contain a sample finding and must be cleared.
+        foreach (var address in cells.Keys.ToArray())
+            if (!staticCells.Contains(address)) cells[address] = string.Empty;
+        var markup = new Dictionary<string, string>(StringComparer.Ordinal);
+        void SetText(string address, string value) => cells[Anchor(address)] = value;
+        void SetMarkup(string address, string value) => markup[Anchor(address)] = value;
+
+        if (category.SheetName == "SERO")
+        {
+            for (var row = 14; row <= lastRow; row++) SetText("A" + row, string.Empty);
+            foreach (var field in fields) SetText(field.LabelCell, field.Test);
+        }
+        if (category.Code == "LABGRAM") SetText("B14", entry.Specimen);
+        foreach (var field in fields)
+        {
+            var row = saved[field.Test];
+            var result = new StringBuilder();
+            var color = row.RangePosition switch { < 0 => " below", > 0 => " above", _ => string.Empty };
+            result.Append("<span class=\"value").Append(color).Append("\">").Append(Encode(row.Result)).Append("</span>");
+            if (category.Code == "LABSTOE")
+                SetText(field.ResultCell == "C20" ? "E19" : "E" + ParseAddress(field.ResultCell).Row, row.Unit);
+            else if (row.Unit.Length > 0)
+                result.Append(" <span class=\"unit value\">").Append(Encode(row.Unit)).Append("</span>");
+            if (field.DescriptionCell is { } description) SetText(description, row.Description);
+            else AppendDetail(result, "Description", row.Description);
+            if (field.AfbCell is { } afb) SetText(afb, row.AfbField);
+            else AppendDetail(result, "AFB", row.AfbField);
+            if (row.Section.Length > 0 && row.Section != field.Section) AppendDetail(result, "Section", row.Section);
+            if (field.ReferenceCells.Length == 0) AppendDetail(result, "Reference range", row.ReferenceRange);
+            else
+            {
+                // Preserve SAVED reference text, including extra lines. Never infer limits or ApplySex while printing.
+                var lines = row.ReferenceRange.Split('\n');
+                for (var index = 0; index < field.ReferenceCells.Length; index++)
+                    SetText(field.ReferenceCells[index], index >= lines.Length ? string.Empty :
+                        index == field.ReferenceCells.Length - 1 ? string.Join("\n", lines.Skip(index)) : lines[index]);
+            }
+            SetMarkup(entry.Sex.Equals("Female", StringComparison.OrdinalIgnoreCase) && field.FemaleCell is { } female
+                ? female : field.ResultCell, result.ToString());
+        }
+
+        var html = new StringBuilder("<table class=\"worksheet\" aria-label=\"Saved laboratory results\" data-sheet=\"");
+        html.Append(Encode(category.SheetName)).Append("\"><colgroup>");
+        var widths = Enumerable.Range(1, columnCount).Select(column => sheet.ColumnWidths.GetValueOrDefault(column, 8.43)).ToArray();
+        var totalWidth = widths.Sum();
+        foreach (var width in widths)
+            html.Append("<col style=\"width:").Append((100 * width / totalWidth).ToString("0.######", CultureInfo.InvariantCulture)).Append("%\">");
+        html.Append("</colgroup><tbody>");
+        for (var row = firstRow; row <= lastRow; row++)
+        {
+            html.Append("<tr data-row=\"").Append(row).Append("\">");
+            for (var column = 1; column <= columnCount; column++)
+            {
+                var address = Address(column, row);
+                var merge = merges.FirstOrDefault(item => item.Contains(column, row));
+                if (merge != default && (column != merge.FirstColumn || row != merge.FirstRow)) continue;
+                var heading = row == firstRow;
+                var header = heading || (category.Code == "LABASSS" ? row == 14 : category.Code != "LABGRAM" && row == 13);
+                var tag = header ? "th" : "td";
+                html.Append('<').Append(tag).Append(" data-cell=\"").Append(address).Append("\" class=\"value");
+                if (heading) html.Append(" worksheet-heading");
+                else if (labels.Contains(address)) html.Append(" worksheet-label");
+                html.Append('"');
+                if (merge.LastColumn > merge.FirstColumn) html.Append(" colspan=\"").Append(merge.LastColumn - merge.FirstColumn + 1).Append('"');
+                if (merge.LastRow > merge.FirstRow) html.Append(" rowspan=\"").Append(merge.LastRow - merge.FirstRow + 1).Append('"');
+                html.Append('>').Append(markup.GetValueOrDefault(address) ?? Encode(cells.GetValueOrDefault(address)))
+                    .Append("</").Append(tag).Append('>');
+            }
+            html.Append("</tr>");
+        }
+        return html.Append("</tbody></table>").ToString();
+    }
+
+    private readonly record struct WorksheetMerge(int FirstColumn, int FirstRow, int LastColumn, int LastRow)
+    {
+        public bool Contains(int column, int row) => column >= FirstColumn && column <= LastColumn && row >= FirstRow && row <= LastRow;
+    }
+
+    private static WorksheetMerge ParseMerge(string text)
+    {
+        var parts = text.Split(':');
+        var first = ParseAddress(parts[0]);
+        var last = ParseAddress(parts[^1]);
+        return new(first.Column, first.Row, last.Column, last.Row);
+    }
+
+    private static (int Column, int Row) ParseAddress(string address)
+    {
+        var column = 0;
+        var index = 0;
+        while (index < address.Length && address[index] is >= 'A' and <= 'Z')
+            column = column * 26 + address[index++] - 'A' + 1;
+        return (column, int.Parse(address.AsSpan(index), CultureInfo.InvariantCulture));
+    }
+
+    private static string Address(int column, int row) => ((char)('A' + column - 1)).ToString() + row.ToString(CultureInfo.InvariantCulture);
+
+    private static void AppendSignatories(StringBuilder html, IReadOnlyList<LabSignatory> signatories, bool includeVerifier)
+    {
+        // Every shown role keeps a blank line so an unassigned report can still be signed by hand.
+        html.Append("<section class=\"signatures\" aria-label=\"Signatories\">");
+        foreach (var role in LabSignatory.Roles.Where(role => includeVerifier || role != LabSignatory.Verifier))
+        {
+            var signatory = signatories.FirstOrDefault(item => item.Role == role);
+            var isPathologist = role == LabSignatory.Pathologist;
+            if (isPathologist && signatory?.Name != LabSignatory.PathologistName) signatory = null;
+            var displayRole = LabSignatory.DisplayRoleName(role);
+            var isMls = signatory?.UserRoleName == AccountRoles.Mls;
+            html.Append("<div class=\"signatory\" aria-label=\"").Append(Encode(displayRole)).Append("\"><div class=\"signature\">");
+            if (LabSignatory.ImageType(signatory?.Signature) is { } type)
+                html.Append("<img alt=\"").Append(Encode($"{displayRole} signature")).Append("\" src=\"data:").Append(type)
+                    .Append(";base64,").Append(Convert.ToBase64String(signatory!.Signature!)).Append("\">");
+            html.Append("</div><div class=\"name\">").Append(Encode(isPathologist ? LabSignatory.PathologistName : ReportName(signatory, isMls)))
+                .Append("</div><div class=\"license\">PRC License No. ")
+                .Append(Encode(isPathologist ? "0057095" : signatory is { UserId: not null } ? signatory.PrcLicenseNumber.Trim() : string.Empty))
+                .Append("</div><div class=\"role\">").Append(Encode(displayRole)).Append("</div>");
+            html.Append("</div>");
+        }
+        html.Append("</section>");
+    }
+
+    private static string ReportName(LabSignatory? signatory, bool isMls)
+    {
+        var name = signatory?.Name.Trim() ?? string.Empty;
+        if (!isMls || name.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(name, @"(?:^|[\s,])RMT$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)) return name;
+        return name + ", RMT";
+    }
+
+    private static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
+    private static string Timestamp(DateTime timestamp) => timestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    private static void AppendFields(StringBuilder html, params (string Label, string Value)[] fields) =>
+        AppendFields(html, fields.Select(field => (field.Label, field.Value, 12 / fields.Length)).ToArray());
+
+    private static void AppendFields(StringBuilder html, params (string Label, string Value, int Span)[] fields)
+    {
+        // Twelve logical columns allow single, two-, three- and four-field rows without uneven table columns.
+        html.Append("<tr>");
+        foreach (var (label, value, span) in fields)
+            html.Append("<td colspan=\"").Append(span).Append("\"><span class=\"label\">")
+                .Append(Encode(label)).Append("</span><span class=\"value\">").Append(Encode(value)).Append("</span></td>");
+        html.Append("</tr>");
+    }
+
+    private static void AppendCell(StringBuilder html, string value) =>
+        html.Append("<td class=\"value\">").Append(Encode(value)).Append("</td>");
+
+    private static void AppendDetail(StringBuilder html, string label, string value)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        html.Append("<div class=\"detail\"><span class=\"label\">").Append(Encode(label))
+            .Append("</span><span class=\"value\">").Append(Encode(value)).Append("</span></div>");
+    }
+
+    private static void AppendLogo(StringBuilder html, string fileName, string alt)
+    {
+        // Only these fixed bundled PNG assets are read; report data never supplies a path or URL.
+        var path = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
+        try
+        {
+            if (!File.Exists(path)) return;
+            var bytes = File.ReadAllBytes(path);
+            html.Append("<img class=\"logo").Append(fileName == "MSHC_Logo.png" ? " logo-mshc" : string.Empty)
+                .Append("\" alt=\"").Append(Encode(alt)).Append("\" src=\"data:image/png;base64,")
+                .Append(Convert.ToBase64String(bytes)).Append("\">");
+        }
+        catch (IOException) { /* An unavailable optional logo must not prevent a saved-data report. */ }
+        catch (UnauthorizedAccessException) { /* Bundled assets are optional at this resource boundary. */ }
+    }
+}

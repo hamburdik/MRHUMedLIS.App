@@ -1,0 +1,221 @@
+using BCryptHasher = BCrypt.Net.BCrypt;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Microsoft.Data.Sqlite;
+using MSHCMedLIS.App.Models;
+using MSHCMedLIS.App.Services;
+using Windows.UI;
+
+namespace MSHCMedLIS.App;
+
+public sealed partial class MainWindow : Window
+{
+    private string _captchaCode = string.Empty;
+
+    private static readonly Color[] CaptchaColors =
+    [
+        Color.FromArgb(255, 59, 59, 107),
+        Color.FromArgb(255, 102, 92, 166),
+        Color.FromArgb(255, 46, 94, 78),
+        Color.FromArgb(255, 138, 74, 98),
+        Color.FromArgb(255, 74, 90, 138),
+    ];
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        AccountSession.End();
+        WindowBranding.Apply(this, "Login");
+        SetWindowSize(460, 700);
+        CenterOnScreen();
+        RegenerateCaptcha();
+    }
+
+    private void SetWindowSize(int width, int height)
+    {
+        AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = width, Height = height });
+        if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+        {
+            presenter.PreferredMinimumWidth = width;
+            presenter.PreferredMinimumHeight = height;
+        }
+    }
+
+    private void CenterOnScreen()
+    {
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(
+            AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
+        var x = area.WorkArea.X + (area.WorkArea.Width - AppWindow.Size.Width) / 2;
+        var y = area.WorkArea.Y + (area.WorkArea.Height - AppWindow.Size.Height) / 2;
+        AppWindow.Move(new Windows.Graphics.PointInt32 { X = x, Y = y });
+    }
+
+    private void RegenerateCaptcha()
+    {
+        _captchaCode = CaptchaService.GenerateCode();
+
+        CaptchaNoise.Children.Clear();
+        CaptchaChars.Children.Clear();
+
+        var rng = Random.Shared;
+
+        for (var i = 0; i < 7; i++)
+        {
+            var line = new Line
+            {
+                X1 = rng.Next(0, 140),
+                Y1 = rng.Next(0, 56),
+                X2 = rng.Next(0, 140),
+                Y2 = rng.Next(0, 56),
+                Stroke = new SolidColorBrush(CaptchaColors[rng.Next(CaptchaColors.Length)]),
+                StrokeThickness = rng.Next(1, 3),
+                Opacity = 0.35,
+            };
+            CaptchaNoise.Children.Add(line);
+        }
+
+        foreach (var ch in _captchaCode)
+        {
+            var block = new TextBlock
+            {
+                Text = ch.ToString(),
+                FontSize = 26,
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                Foreground = new SolidColorBrush(CaptchaColors[rng.Next(CaptchaColors.Length)]),
+                Margin = new Thickness(6, rng.Next(-4, 5), 6, 0),
+                RenderTransform = new RotateTransform { Angle = rng.Next(-25, 26) },
+            };
+            CaptchaChars.Children.Add(block);
+        }
+
+        CaptchaInput.Text = string.Empty;
+    }
+
+    private void RefreshCaptchaButton_Click(object sender, RoutedEventArgs e) => RegenerateCaptcha();
+
+    private void ShowPasswordCheck_Checked(object sender, RoutedEventArgs e)
+    {
+        PasswordRevealInput.Text = PasswordInput.Password;
+        PasswordInput.Visibility = Visibility.Collapsed;
+        PasswordRevealInput.Visibility = Visibility.Visible;
+    }
+
+    private void ShowPasswordCheck_Unchecked(object sender, RoutedEventArgs e)
+    {
+        PasswordInput.Password = PasswordRevealInput.Text;
+        PasswordRevealInput.Visibility = Visibility.Collapsed;
+        PasswordInput.Visibility = Visibility.Visible;
+    }
+
+    private void PasswordRevealInput_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (PasswordInput.Visibility == Visibility.Collapsed)
+        {
+            PasswordInput.Password = PasswordRevealInput.Text;
+        }
+    }
+
+    private string CurrentPassword =>
+        ShowPasswordCheck.IsChecked == true ? PasswordRevealInput.Text : PasswordInput.Password;
+
+    private void ClearButton_Click(object sender, RoutedEventArgs e)
+    {
+        UsernameInput.Text = string.Empty;
+        PasswordInput.Password = string.Empty;
+        PasswordRevealInput.Text = string.Empty;
+        ShowPasswordCheck.IsChecked = false;
+        RegenerateCaptcha();
+    }
+
+    private async void LoginButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(UsernameInput.Text) || string.IsNullOrWhiteSpace(CurrentPassword))
+        {
+            await ShowMessageAsync("Login", "Please enter your username and password.");
+            return;
+        }
+
+        if (!string.Equals(CaptchaInput.Text.Trim(), _captchaCode, StringComparison.OrdinalIgnoreCase))
+        {
+            await ShowMessageAsync("Login", "The captcha code you entered is incorrect. Please try again.");
+            RegenerateCaptcha();
+            return;
+        }
+
+        LoginButton.IsEnabled = ClearButton.IsEnabled = CreateAccountLink.IsEnabled = ForgotPasswordLink.IsEnabled = false;
+
+        try
+        {
+            var username = UsernameInput.Text.Trim();
+            var password = CurrentPassword;
+
+            var user = await Task.Run(() => DatabaseService.GetUserByUsernameAsync(username));
+
+            if (user is null || !BCryptHasher.Verify(password, user.PasswordHash))
+            {
+                await ShowMessageAsync("Login", "Invalid username or password.");
+                RegenerateCaptcha();
+                return;
+            }
+
+            if (user.AccountStatus != "Active")
+            {
+                await ShowMessageAsync("Account approval", "This account is pending approval or deactivated. Contact the Laboratory Administrator.");
+                RegenerateCaptcha();
+                return;
+            }
+            if (user.RoleName is not (AccountRoles.Mls or AccountRoles.Administrator or AccountRoles.Superuser))
+                throw new InvalidOperationException("This account has no authorized landing page.");
+
+            await AccountSession.StartAsync(user.Id);
+            var actorId = user.Id;
+            await Task.Run(async () =>
+            {
+                using var connection = new SqliteConnection(AppConfig.ConnectionString);
+                await connection.OpenAsync();
+                await AuditService.RecordAsync(connection, null, actorId, "Login");
+            });
+            user.PasswordHash = string.Empty;
+            Window landing = user.RoleName == AccountRoles.Mls ? new LabEntryWindow(user) : new AdministratorWindow(user);
+            landing.Activate();
+            Close();
+        }
+        catch (Exception ex)
+        {
+            AccountSession.End();
+            await ShowMessageAsync("Login Error", $"Could not sign in.\n\n{ex.Message}");
+        }
+        finally
+        {
+            LoginButton.IsEnabled = ClearButton.IsEnabled = CreateAccountLink.IsEnabled = ForgotPasswordLink.IsEnabled = true;
+        }
+    }
+
+    private async void ForgotPasswordLink_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new PasswordRecoveryDialog { XamlRoot = Content.XamlRoot, RequestedTheme = ((FrameworkElement)Content).ActualTheme };
+        await dialog.ShowAsync();
+        RegenerateCaptcha();
+    }
+
+    private void CreateAccountLink_Click(object sender, RoutedEventArgs e)
+    {
+        var registerWindow = new RegisterWindow();
+        registerWindow.Activate();
+        Close();
+    }
+
+    private async Task ShowMessageAsync(string title, string message)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = message,
+            CloseButtonText = "OK",
+            XamlRoot = Content.XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
+}

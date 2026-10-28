@@ -1,0 +1,205 @@
+using Microsoft.Data.Sqlite;
+
+namespace MSHCMedLIS.App.Services;
+
+public static class SqliteDatabase
+{
+    public static void Initialize(string connectionString)
+    {
+        var settings = new SqliteConnectionStringBuilder(connectionString);
+        if (string.IsNullOrWhiteSpace(settings.Password))
+            throw new InvalidOperationException("An encryption password is required for the laboratory database.");
+        using var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA cipher_version;";
+        if (command.ExecuteScalar() is not string { Length: > 0 })
+            throw new InvalidOperationException("The database provider must support SQLCipher encryption.");
+        command.CommandText = "PRAGMA user_version;";
+        if (Convert.ToInt32(command.ExecuteScalar()) >= 6) return;
+        command.CommandText = "PRAGMA foreign_keys;";
+        var foreignKeys = Convert.ToInt32(command.ExecuteScalar());
+        // Disable foreign keys before the transaction so rebuilding the parent cannot cascade into saved children.
+        command.CommandText = "PRAGMA foreign_keys = OFF;";
+        command.ExecuteNonQuery();
+        try
+        {
+            using var transaction = connection.BeginTransaction(deferred: false);
+            command.Transaction = transaction;
+            // Another initializer may have upgraded the database while we waited for the writer lock.
+            command.CommandText = "PRAGMA user_version;";
+            var version = Convert.ToInt32(command.ExecuteScalar());
+            if (version >= 6) return;
+            if (version == 0)
+            {
+                foreach (var file in new[] { "UserDatabase.sql", "LaboratoryEntryDatabase.sql" })
+                {
+                    command.CommandText = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Database", file));
+                    command.ExecuteNonQuery();
+                }
+            }
+            else
+            {
+                if (version < 4)
+                {
+                    var dependencies = SuspendTriggersAndViews(command);
+                    if (version == 1)
+                    {
+                        command.CommandText = "ALTER TABLE Users ADD COLUMN PrcLicenseNumber TEXT NOT NULL DEFAULT '' CHECK (length(PrcLicenseNumber) <= 50);";
+                        command.ExecuteNonQuery();
+                        command.CommandText = "ALTER TABLE LaboratoryRequestSignatory ADD COLUMN UserId INTEGER REFERENCES Users (Id);";
+                        command.ExecuteNonQuery();
+                    }
+                    if (version < 3) UpgradeLaboratoryCategories(command);
+                    UpgradeUserRetention(command);
+                    foreach (var sql in dependencies)
+                    {
+                        command.CommandText = sql;
+                        command.ExecuteNonQuery();
+                    }
+                }
+                if (version < 5)
+                {
+                    command.CommandText = """
+                        ALTER TABLE laboratoryrequest ADD COLUMN PregnancyStatus TEXT NOT NULL DEFAULT ''
+                            CHECK (PregnancyStatus IN ('', 'Pregnant', 'Not pregnant', 'Unknown')
+                                AND (PregnancyStatus = '' OR Sex = 'Female'));
+                        ALTER TABLE DeletedUserAttribution ADD COLUMN RoleName TEXT NOT NULL DEFAULT '';
+                        """;
+                    command.ExecuteNonQuery();
+                }
+                command.CommandText = """
+                    CREATE TABLE IF NOT EXISTS AccountEntryDraft
+                    (
+                        UserId INTEGER PRIMARY KEY REFERENCES Users (Id) ON DELETE CASCADE,
+                        Payload TEXT NOT NULL,
+                        UpdatedAt TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now'))
+                    );
+                    """;
+                command.ExecuteNonQuery();
+            }
+            command.CommandText = "PRAGMA foreign_key_check;";
+            using (var violations = command.ExecuteReader())
+            {
+                if (violations.Read())
+                    throw new InvalidOperationException("The laboratory database migration would leave invalid foreign keys.");
+            }
+            command.CommandText = "PRAGMA user_version = 6;";
+            command.ExecuteNonQuery();
+            transaction.Commit();
+        }
+        finally
+        {
+            // The transaction has committed or rolled back before restoring the connection setting.
+            command.Transaction = null;
+            command.CommandText = foreignKeys == 0 ? "PRAGMA foreign_keys = OFF;" : "PRAGMA foreign_keys = ON;";
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static List<string> SuspendTriggersAndViews(SqliteCommand command)
+    {
+        // ALTER validates views and triggers even when attached to tables that are not being rebuilt.
+        command.CommandText = """
+            SELECT type, name, sql FROM main.sqlite_schema
+            WHERE type IN ('view', 'trigger') AND sql IS NOT NULL
+            ORDER BY type DESC, rowid;
+            """;
+        var dependencies = new List<(string Type, string Name, string Sql)>();
+        using (var reader = command.ExecuteReader())
+            while (reader.Read()) dependencies.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+        // Drop triggers first because dropping a view implicitly drops its INSTEAD OF triggers.
+        foreach (var (type, name, _) in dependencies.AsEnumerable().Reverse())
+        {
+            var quotedName = '"' + name.Replace("\"", "\"\"") + '"';
+            command.CommandText = $"DROP {type} main.{quotedName};";
+            command.ExecuteNonQuery();
+        }
+        return dependencies.Select(item => item.Sql).ToList();
+    }
+
+    private static void UpgradeUserRetention(SqliteCommand command)
+    {
+        command.CommandText = """
+            SELECT sql FROM sqlite_schema
+            WHERE tbl_name = 'LaboratoryRequestSignatory' AND type = 'index' AND sql IS NOT NULL
+            ORDER BY name;
+            """;
+        var indexes = new List<string>();
+        using (var reader = command.ExecuteReader())
+            while (reader.Read()) indexes.Add(reader.GetString(0));
+        // Historical UserIds outlive login accounts; only the request relationship still cascades.
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS DeletedUserAttribution
+            (
+                UserId INTEGER PRIMARY KEY,
+                FullName TEXT NOT NULL,
+                PrcLicenseNumber TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ApplicationSettings
+            (
+                SettingKey TEXT PRIMARY KEY,
+                SettingValue TEXT NOT NULL
+            );
+            CREATE TABLE LaboratoryRequestSignatory_v4
+            (
+                EntryId INTEGER NOT NULL REFERENCES laboratoryrequest (EntryId) ON DELETE CASCADE,
+                Role TEXT NOT NULL CHECK (Role IN ('Pathologist', 'Examiner', 'Verifier')),
+                Name TEXT NOT NULL CHECK (length(Name) <= 150 AND length(trim(Name)) > 0),
+                Signature BLOB CHECK (Signature IS NULL OR length(Signature) <= 204800),
+                UpdatedByUserId INTEGER NOT NULL,
+                UpdatedAt TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f', 'now')),
+                UserId INTEGER,
+                PRIMARY KEY (EntryId, Role)
+            );
+            INSERT INTO LaboratoryRequestSignatory_v4 (rowid, EntryId, Role, Name, Signature, UpdatedByUserId, UpdatedAt, UserId)
+            SELECT rowid, EntryId, Role, Name, Signature, UpdatedByUserId, UpdatedAt, UserId FROM LaboratoryRequestSignatory;
+            DROP TABLE LaboratoryRequestSignatory;
+            ALTER TABLE LaboratoryRequestSignatory_v4 RENAME TO LaboratoryRequestSignatory;
+            """;
+        command.ExecuteNonQuery();
+        foreach (var sql in indexes)
+        {
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static void UpgradeLaboratoryCategories(SqliteCommand command)
+    {
+        // Preserve every explicit index; triggers and views are handled around all rebuilds.
+        command.CommandText = """
+            SELECT sql FROM sqlite_schema
+            WHERE tbl_name IN ('laboratoryrequest', 'LaboratoryRequestSerial')
+                AND type = 'index' AND sql IS NOT NULL
+            ORDER BY name;
+            """;
+        var indexes = new List<string>();
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read()) indexes.Add(reader.GetString(0));
+        }
+        command.CommandText = "SELECT seq FROM sqlite_sequence WHERE name = 'laboratoryrequest';";
+        var sequence = command.ExecuteScalar();
+        command.CommandText = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Database", "LaboratoryCategoriesV3.sql"));
+        command.ExecuteNonQuery();
+        foreach (var sql in indexes)
+        {
+            command.CommandText = sql;
+            command.ExecuteNonQuery();
+        }
+        // Copying surviving EntryIds alone would reuse IDs of deleted rows above MAX(EntryId).
+        if (sequence is not null and not DBNull)
+        {
+            command.CommandText = """
+                UPDATE sqlite_sequence SET seq = MAX(seq, $sequence) WHERE name = 'laboratoryrequest';
+                INSERT INTO sqlite_sequence (name, seq)
+                SELECT 'laboratoryrequest', $sequence
+                WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'laboratoryrequest');
+                """;
+            command.Parameters.AddWithValue("$sequence", sequence);
+            command.ExecuteNonQuery();
+            command.Parameters.Clear();
+        }
+    }
+}

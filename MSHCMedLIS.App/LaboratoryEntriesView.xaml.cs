@@ -1,0 +1,221 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using MSHCMedLIS.App.Models;
+using MSHCMedLIS.App.Services;
+
+namespace MSHCMedLIS.App;
+
+public sealed partial class LaboratoryEntriesView : UserControl
+{
+    private LabEntryRecord? _selectedEntry;
+    private ReportWindow? _reportWindow;
+    private bool _sessionExpired;
+    private int? _previewAfterSaveEntryId;
+    private LaboratoryEntryFilter? _filter;
+    private string _filterLabel = string.Empty;
+
+    public LaboratoryEntriesView() => InitializeComponent();
+
+    public int ActorId { get; set; }
+
+    // Hosts supply their busy/status wrapper so errors and progress appear in the host window.
+    public Func<Func<Task>, Task> Run { get; set; } = action => action();
+
+    public bool HasOpenReport => _reportWindow is not null;
+
+    public event EventHandler? ReportStateChanged;
+
+    public void ExpireSession()
+    {
+        _sessionExpired = true;
+        _reportWindow?.ExpireSession();
+    }
+
+    public async Task ApplyFilterAsync(LaboratoryEntryFilter filter, string label)
+    {
+        _filter = filter;
+        _filterLabel = label;
+        LabSearchInput.Text = string.Empty;
+        await LoadAsync();
+    }
+
+    public async Task LoadAsync()
+    {
+        var actorId = ActorId;
+        var search = LabSearchInput.Text.Trim();
+        var filter = _filter;
+        var entries = await Task.Run(() => LabAdminService.GetEntriesAsync(actorId, search, filter));
+        LaboratoryEntriesList.ItemsSource = entries;
+        LabFilterText.Text = filter is null
+            ? "Latest 200 matches • select an entry for full details, released date/time editing and PDF preview/print"
+            : $"{_filterLabel} • {entries.Count:N0} matching entries • newest first";
+        ClearLabFilterButton.Visibility = filter is null ? Visibility.Collapsed : Visibility.Visible;
+        _selectedEntry = null;
+        LabDetailsText.Text = "Select a Patient Laboratory Entry.";
+        PatientDetailsText.Text = string.Empty;
+        PatientDetailsText.Visibility = Visibility.Collapsed;
+        ReleaseInfoText.Text = string.Empty;
+        ReleaseInfoPanel.Visibility = Visibility.Collapsed;
+        ReleaseDateInput.Date = null;
+        ReleaseTimeInput.SelectedTime = null;
+        SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = false;
+    }
+
+    private async void LaboratoryEntriesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var selected = LaboratoryEntriesList.SelectedItem as LabEntryRecord;
+        _selectedEntry = null;
+        if (selected?.EntryId != _previewAfterSaveEntryId)
+        {
+            _previewAfterSaveEntryId = null;
+            ReleaseHintText.Text = string.Empty;
+        }
+        SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = false;
+        ReleaseInfoText.Text = string.Empty;
+        ReleaseInfoPanel.Visibility = Visibility.Collapsed;
+        LabDetailsText.Text = selected is null ? "Select a PatientLaboratory Entry." : "Loading saved entry…";
+        PatientDetailsText.Text = string.Empty;
+        PatientDetailsText.Visibility = Visibility.Collapsed;
+        if (selected is null) return;
+        LabEntryRecord entry;
+        try
+        {
+            var actorId = ActorId;
+            entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, selected.EntryId));
+        }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(LaboratoryEntriesList.SelectedItem, selected)) ReleaseHintText.Text = ex.Message;
+            return;
+        }
+        if (!ReferenceEquals(LaboratoryEntriesList.SelectedItem, selected)) return;
+        _selectedEntry = entry;
+        SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = true;
+        LabDetailsText.Text = string.Join("\n",
+            $"Patient ID: {entry.PatientId}",
+            $"Patient Laboratory Request Type: {entry.LaboratoryName}",
+            $"Specimen Type: {entry.Specimen}");
+        PatientDetailsText.Text = string.Join("\n",
+            $"Last Name: {entry.LastName}",
+            $"First Name: {entry.FirstName}",
+            $"Middle Name: {entry.MiddleName}",
+            $"Suffix: {entry.Suffix}",
+            $"Gender: {entry.Sex}");
+        PatientDetailsText.Visibility = Visibility.Visible;
+        ReleaseInfoText.Text = string.Join("\n",
+            $"Received: {entry.DateTimeReceived:yyyy-MM-dd HH:mm}",
+            $"Released: {entry.ReleasedText}",
+            $"Encoded By: {entry.EnteredByName}");
+        ReleaseInfoPanel.Visibility = Visibility.Visible;
+        ReleaseDateInput.Date = entry.DateTimeReleased is { } released ? new DateTimeOffset(released.Date) : null;
+        ReleaseTimeInput.SelectedTime = entry.DateTimeReleased?.TimeOfDay;
+    }
+
+    private async void RefreshEntriesButton_Click(object sender, RoutedEventArgs e) => await Run(LoadAsync);
+
+    private async void ClearLabFilterButton_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        _filter = null;
+        _filterLabel = string.Empty;
+        LabSearchInput.Text = string.Empty;
+        await LoadAsync();
+    });
+
+    private async void SaveReleasedButton_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        if (_selectedEntry is not { } entry) throw new ArgumentException("Select a Patient Laboratory Entry.");
+        if (ReleaseDateInput.Date is not { } date || ReleaseTimeInput.SelectedTime is not { } time)
+            throw new ArgumentException("Select the Release Date and Release Time.");
+        var actorId = ActorId;
+        var entryId = entry.EntryId;
+        var previousReleased = entry.DateTimeReleased;
+        var released = date.Date.Add(time);
+        var previewAfterSave = _previewAfterSaveEntryId == entryId;
+        await Task.Run(() => LabAdminService.UpdateReleasedAsync(actorId, entryId, previousReleased, released, entry.ResultsRevision));
+        await ReloadAndSelectAsync(entryId);
+        if (previewAfterSave) await OpenReportAsync(entryId);
+    });
+
+    private async void ReprintPdfButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedEntry is not { } entry) return;
+        if (entry.DateTimeReleased is not null)
+        {
+            await Run(() => OpenReportAsync(entry.EntryId));
+            return;
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "Not Yet Released?",
+            Content = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                Text = $"{entry.PatientId} has No Date and Time Released.\n\n"
+                    + "If Yes: copy the current date and time, then click the Preview/Print PDF.\n\n"
+                    + "If No: Enter the release date and time, then click the Save Edit Released Date/Time button."
+            },
+            PrimaryButtonText = "Yes",
+            SecondaryButtonText = "No",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        switch (await SessionDialogs.ShowAsync(dialog))
+        {
+            case ContentDialogResult.Primary:
+                await Run(async () =>
+                {
+                    var actorId = ActorId;
+                    var entryId = entry.EntryId;
+                    await EnsureReportableAsync(entryId);
+                    var now = DateTime.Now;
+                    var released = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerSecond, now.Kind);
+                    await Task.Run(() => LabAdminService.UpdateReleasedAsync(actorId, entryId, null, released, entry.ResultsRevision));
+                    await ReloadAndSelectAsync(entryId);
+                    await OpenReportAsync(entryId);
+                });
+                break;
+            case ContentDialogResult.Secondary:
+                _previewAfterSaveEntryId = entry.EntryId;
+                ReleaseHintText.Text = "Enter the Release Date and Release Time, then select Save Edit Released Date/Time to save and open the PDF preview.";
+                ReleaseDateInput.Focus(FocusState.Programmatic);
+                break;
+        }
+    }
+
+    private async Task ReloadAndSelectAsync(int entryId)
+    {
+        await LoadAsync();
+        if (LaboratoryEntriesList.ItemsSource is IEnumerable<LabEntryRecord> entries
+            && entries.FirstOrDefault(item => item.EntryId == entryId) is { } match)
+        {
+            LaboratoryEntriesList.SelectedItem = match;
+            LaboratoryEntriesList.ScrollIntoView(match);
+        }
+    }
+
+    private async Task OpenReportAsync(int entryId)
+    {
+        _previewAfterSaveEntryId = null;
+        ReleaseHintText.Text = string.Empty;
+        var actorId = ActorId;
+        var entry = await EnsureReportableAsync(entryId);
+        if (_sessionExpired) return;
+        if (entry.DateTimeReleased is null)
+            throw new InvalidOperationException("This entry is not released. Refresh the list, review the corrected results and release it before opening the report.");
+        _reportWindow = new ReportWindow(actorId, entryId);
+        _reportWindow.Closed += (_, _) => { _reportWindow = null; ReportStateChanged?.Invoke(this, EventArgs.Empty); };
+        _reportWindow.Activate();
+        ReportStateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task<LabEntryRecord> EnsureReportableAsync(int entryId)
+    {
+        var actorId = ActorId;
+        var entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
+        if (HematologyDifferential.AppliesTo(entry.LaboratoryCode ?? string.Empty)
+            && HematologyDifferential.Validate(entry.Results) is { } error)
+            throw new InvalidOperationException($"{entry.PatientId} cannot be displayed: {error}");
+        return entry;
+    }
+}

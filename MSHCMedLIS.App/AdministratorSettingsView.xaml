@@ -1,0 +1,156 @@
+<UserControl
+    x:Class="MSHCMedLIS.App.AdministratorSettingsView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    UseLayoutRounding="True">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="16" Padding="0,0,8,12">
+            <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+            <Border Background="White" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Backup / Excel data exports" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="Export all saved records, not just the latest 200. Excel files are not encrypted: choose a secure folder. These are data exports, not restorable database backups; passwords, reset secrets and encryption keys are excluded." TextWrapping="Wrap" FontSize="13"/>
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="GENERATED REPORTS.xlsx" FontWeight="SemiBold"/>
+                            <TextBlock Text="Annual laboratory statistics using the Regular Patients template, including its formatting and formulas. Released requests are grouped by collection month and age." TextWrapping="Wrap" FontSize="13"/>
+                        </StackPanel>
+                        <NumberBox Grid.Column="1" x:Name="GeneratedReportYearInput" Header="Report year" Minimum="1900" Maximum="9999" SpinButtonPlacementMode="Hidden" VerticalAlignment="Center" Width="120"/>
+                        <Button Grid.Column="2" x:Name="ExportGeneratedReportButton" Content="Generated report to Excel" Click="ExportGeneratedReportButton_Click" VerticalAlignment="Center"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="LaboratoryEntryDatabase.sql data" FontWeight="SemiBold"/>
+                            <TextBlock Text="Requests, results, signatories, signature data, numbering and laboratory activity." TextWrapping="Wrap" FontSize="13"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" x:Name="ExportLaboratoryButton" Content="Laboratory entries to Excel" Click="ExportLaboratoryButton_Click" VerticalAlignment="Center"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="UserDatabase.sql data and activity" FontWeight="SemiBold"/>
+                            <TextBlock Text="Accounts without credentials, roles, historical staff attribution and the complete activity log, including deleted users." TextWrapping="Wrap" FontSize="13"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" x:Name="ExportUsersButton" Content="Users and activity to Excel" Click="ExportUsersButton_Click" VerticalAlignment="Center"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="SetupDatabase.ps1" FontWeight="SemiBold"/>
+                            <TextBlock Text="Copy the setup script with its required configuration to a new folder. The active database and protected encryption key are not copied or moved." TextWrapping="Wrap" FontSize="13"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" x:Name="CopySetupButton" Content="Choose setup backup folder" Click="CopySetupButton_Click" VerticalAlignment="Center"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <Border Background="White" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="PDF save location" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="This folder is the starting location for future PDF saves for all accounts using this database. Existing PDF's stay where they are in Month/day subfolders and the Save PDF file picker are retained." FontSize="13" TextWrapping="Wrap"/>
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="PdfFolderText" IsReadOnly="True" AutomationProperties.Name="Current PDF Save Folder"/>
+                        <Button Grid.Column="1" x:Name="BrowsePdfFolderButton" Content="Choose folder" Click="BrowsePdfFolderButton_Click"/>
+                        <Button Grid.Column="2" x:Name="ResetPdfFolderButton" Content="Use Desktop" Click="ResetPdfFolderButton_Click"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="SettingsResultText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
+            <Border Background="White" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Edit Saved Laboratory Results" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="Edit the exact saved rows, not a new template. Only results, descriptions and AFB fields can be changed. Find, changing selection, Load and Cancel discard unsaved edits." FontSize="13" TextWrapping="Wrap"/>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="EditEntrySearchInput" PlaceholderText="Find Patient ID, Name or Laboratory Request" MaxLength="100" AutomationProperties.Name="Find Laboratory Entry to Edit"/>
+                        <Button Grid.Column="1" x:Name="FindEditEntryButton" Content="Find" Click="FindEditEntryButton_Click"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <ComboBox x:Name="EditEntryInput" PlaceholderText="Select an entry (latest 200 matches)" DisplayMemberPath="PatientId" HorizontalAlignment="Stretch" SelectionChanged="EditEntryInput_SelectionChanged" AutomationProperties.Name="Laboratory Entry to Edit"/>
+                        <Button Grid.Column="1" x:Name="LoadEditEntryButton" Content="Load saved results" Click="LoadEditEntryButton_Click" IsEnabled="False"/>
+                    </Grid>
+                    <TextBlock x:Name="EditEntryDetailsText" Text="Select a laboratory entry, then load its saved results." FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                    <StackPanel x:Name="EditResultsPanel" Spacing="12" Visibility="Collapsed">
+                        <TextBlock Text="Saving changed results clears the released status and stored signature images. Staff names and user attribution remain. Existing PDF's are unchanged. The corrected results require review and re-release." FontWeight="SemiBold" Foreground="#A4262C" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="EditHematologyHelpText" Text="Hematology: Monocytes are recalculated in this draft and are read-only. The differential total shown below Lymphocytes must equal 1.00 when entered." FontSize="13" TextWrapping="Wrap" Visibility="Collapsed"/>
+                        <ItemsControl x:Name="EditResultsList" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Saved result draft rows">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="#F3F2F8" Padding="12" Margin="0,0,0,10" CornerRadius="4">
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="2*,*" ColumnSpacing="12">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="TEST (read-only)" FontSize="12"/>
+                                                    <TextBlock Text="{Binding Test}" FontWeight="SemiBold" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Spacing="3">
+                                                    <TextBlock Text="Section (read-only)" FontSize="12"/>
+                                                    <TextBlock Text="{Binding Section}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <Grid ColumnDefinitions="*,2*,*,*" ColumnSpacing="12">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock Text="Unit" FontSize="12"/>
+                                                    <TextBlock Text="{Binding Unit}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Spacing="3">
+                                                    <TextBlock Text="Reference range" FontSize="12"/>
+                                                    <TextBlock Text="{Binding ReferenceRange}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Spacing="3">
+                                                    <TextBlock Text="Lower limit" FontSize="12"/>
+                                                    <TextBlock Text="{Binding LowerLimit}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="3" Spacing="3">
+                                                    <TextBlock Text="Upper limit" FontSize="12"/>
+                                                    <TextBlock Text="{Binding UpperLimit}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <Grid ColumnDefinitions="*,2*,*" ColumnSpacing="12">
+                                                <TextBox x:Name="EditResultInput" Header="Result" MaxLength="200" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsResultReadOnly, Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.AutomationId="EditResultInput"/>
+                                                <TextBox Grid.Column="1" x:Name="EditDescriptionInput" Header="Description" MaxLength="500" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" AutomationProperties.AutomationId="EditDescriptionInput"/>
+                                                <TextBox Grid.Column="2" x:Name="EditAfbFieldInput" Header="AFB field" MaxLength="200" Text="{Binding AfbField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AutomationProperties.AutomationId="EditAfbFieldInput"/>
+                                            </Grid>
+                                            <TextBlock Text="{Binding DifferentialTotal, Mode=OneWay}" FontSize="13" TextWrapping="Wrap" AutomationProperties.Name="Hematology Differential Total" AutomationProperties.LiveSetting="Polite"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="SaveResultsButton" Content="Save results…" Style="{StaticResource AccentButtonStyle}" Click="SaveResultsButton_Click" IsEnabled="False"/>
+                            <Button x:Name="CancelResultEditButton" Content="Cancel result edit" Click="CancelResultEditButton_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock x:Name="ResultEditStatusText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+            </Border>
+            <Border Background="White" BorderBrush="#E6B7B7" BorderThickness="1" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Delete saved data" FontSize="19" FontWeight="SemiBold" Foreground="#A4262C"/>
+                    <TextBlock Text="Deletion is Permanent and Requires Typed Confirmation. Export a data copy first. Existing activity logs are always retained and each deletion is audited. Deactivating an account in Users is the reversible alternative." FontSize="13" TextWrapping="Wrap"/>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="Delete a User Account" FontSize="16" FontWeight="SemiBold"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBox x:Name="DeleteUserSearchInput" PlaceholderText="Find username or name" MaxLength="100" AutomationProperties.Name="Find User to Delete"/>
+                                <Button Grid.Column="1" x:Name="FindDeleteUserButton" Content="Find" Click="FindDeleteUserButton_Click"/>
+                            </Grid>
+                            <ComboBox x:Name="DeleteUserInput" PlaceholderText="Select an Account" DisplayMemberPath="Username" HorizontalAlignment="Stretch" SelectionChanged="DeleteUserInput_SelectionChanged" AutomationProperties.Name="Account to delete"/>
+                            <TextBlock x:Name="DeleteUserDetailsText" Text="Select a user. Current and protected accounts cannot be deleted." FontSize="13" TextWrapping="Wrap"/>
+                            <Button x:Name="DeleteUserButton" Content="Delete Selected User" Click="DeleteUserButton_Click" IsEnabled="False"/>
+                            <TextBlock Text="Saved Laboratory Records, Staff Names, License Details and activity history remain. Login credentials and password-recovery requests are removed." FontSize="12" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="10">
+                            <TextBlock Text="Delete a Laboratory Entry" FontSize="16" FontWeight="SemiBold"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <TextBox x:Name="DeleteEntrySearchInput" PlaceholderText="Find Patient ID, Name or Laboratory" MaxLength="100" AutomationProperties.Name="Find Laboratory Entry to Delete"/>
+                                <Button Grid.Column="1" x:Name="FindDeleteEntryButton" Content="Find" Click="FindDeleteEntryButton_Click"/>
+                            </Grid>
+                            <ComboBox x:Name="DeleteEntryInput" PlaceholderText="Select an Entry (Latest 200 Matches)" DisplayMemberPath="PatientId" HorizontalAlignment="Stretch" SelectionChanged="DeleteEntryInput_SelectionChanged" AutomationProperties.Name="Laboratory Entry to Delete"/>
+                            <TextBlock x:Name="DeleteEntryDetailsText" Text="Select a Laboratory Entry." FontSize="13" TextWrapping="Wrap"/>
+                            <Button x:Name="DeleteEntryButton" Content="Delete Selected Entry" Click="DeleteEntryButton_Click" IsEnabled="False"/>
+                            <TextBlock Text="The Selected Entry, Results and Saved Signatories are Removed. Activity logs, other requests and previously exported PDF's are not deleted." FontSize="12" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

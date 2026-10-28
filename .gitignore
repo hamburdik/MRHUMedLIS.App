@@ -1,0 +1,27 @@
+# Build output and intermediates
+bin/
+obj/
+Debug/
+Release/
+x64/
+Win32/
+publish/
+packages/
+AppPackages/
+Generated Files/
+
+# IDE / tooling
+.vs/
+*.user
+*.suo
+*.assets.cache
+
+# Logs and upgrade reports
+*.log
+UpgradeLog*.htm
+
+# Local data — databases and encryption keys must never be committed
+*.db
+*.db-shm
+*.db-wal
+database-key.bin

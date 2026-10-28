@@ -1,0 +1,591 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Web.WebView2.Core;
+using MSHCMedLIS.App.Models;
+using MSHCMedLIS.App.Services;
+using Windows.Storage.Pickers;
+
+namespace MSHCMedLIS.App;
+
+public sealed partial class ReportWindow : Window
+{
+    private readonly int _actorId;
+    private readonly int _entryId;
+    private readonly List<SignatoryEditor> _editors = new();
+    private List<LabSignatory> _choices = new();
+    private List<LabSignatory> _saved = new();
+    private List<LabSignatoryUser> _staff = new();
+    private LabSignatoryUser? _creator;
+    private int _creatorId;
+    private bool _includeVerifier = true;
+    private bool _busy;
+    private bool _sessionExpired;
+    private bool _ready;
+    private bool _signatoriesLoaded;
+    private string? _reportUri;
+    private string _resultsRevision = string.Empty;
+
+    private sealed class SignatoryEditor
+    {
+        public required string Role { get; init; }
+        public required ComboBox NameInput { get; init; }
+        public required FrameworkElement Panel { get; init; }
+        public required Image Preview { get; init; }
+        public required TextBlock Status { get; init; }
+        public required Button AttachButton { get; init; }
+        public required Button RemoveButton { get; init; }
+        public byte[]? Signature { get; set; }
+        public bool NameLocked { get; set; }
+        public bool SignatureLocked { get; set; }
+        public string CurrentName { get; set; } = string.Empty;
+        public int? UserId { get; set; }
+        public string PrcLicenseNumber { get; set; } = string.Empty;
+        public string UserRoleName { get; set; } = string.Empty;
+    }
+
+    public ReportWindow(int actorId, int entryId)
+    {
+        InitializeComponent();
+        WindowBranding.Apply(this, "PDF Preview");
+        _actorId = actorId;
+        _entryId = entryId;
+        BuildSignatoryEditors();
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = Math.Min(1040, area.WorkArea.Width), Height = Math.Min(980, area.WorkArea.Height) });
+        AppWindow.Move(new Windows.Graphics.PointInt32 { X = area.WorkArea.X + (area.WorkArea.Width - AppWindow.Size.Width) / 2, Y = area.WorkArea.Y + (area.WorkArea.Height - AppWindow.Size.Height) / 2 });
+        AppWindow.Closing += (_, args) => args.Cancel = _busy;
+        Closed += (_, _) => ReportBrowser.Close();
+        ((FrameworkElement)Content).Loaded += async (_, _) =>
+        {
+            await RunAsync(async () =>
+            {
+                await ReportBrowser.EnsureCoreWebView2Async();
+                ReportBrowser.CoreWebView2.Settings.IsScriptEnabled = false;
+                ReportBrowser.CoreWebView2.Settings.AreDevToolsEnabled = false;
+                ReportBrowser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+                ReportBrowser.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
+                ReportBrowser.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                ReportBrowser.CoreWebView2.NavigationStarting += (_, args) => args.Cancel = args.Uri != "about:blank" && args.Uri != _reportUri;
+                ReportBrowser.CoreWebView2.NewWindowRequested += (_, args) => args.Handled = true;
+                await LoadSignatoriesAsync();
+                await DecideVerifierAsync();
+                await LoadReportAsync();
+                _ready = true;
+                ReportBrowser.Opacity = 1;
+                PreparingPdfText.Visibility = Visibility.Collapsed;
+                ReportStatusText.Text = "Review the report, then select Save PDF to choose where to save it.";
+            });
+            if (_ready && _includeVerifier) AskForVerifier();
+        };
+    }
+
+    public void ExpireSession()
+    {
+        _sessionExpired = true;
+        SessionDialogs.Expire(this);
+        AppWindow.Hide();
+        if (!_busy) Close();
+    }
+
+    private SignatoryEditor Editor(string role) => _editors.First(editor => editor.Role == role);
+
+    private static string NameOf(SignatoryEditor editor)
+    {
+        var name = editor.NameInput.SelectedItem switch { LabSignatoryUser user => user.Name, string text => text, _ => string.Empty };
+        return editor.SignatureLocked ? name : name.Trim();
+    }
+
+    private void ShowName(SignatoryEditor editor)
+    {
+        editor.NameInput.SelectedItem = editor.Role == LabSignatory.Pathologist
+            ? LabSignatory.PathologistName
+            : ((List<LabSignatoryUser>)editor.NameInput.ItemsSource).FirstOrDefault(user => user.Id == editor.UserId);
+    }
+
+    private List<LabSignatoryUser> VerifierCandidates()
+    {
+        var candidates = _staff.Where(user => user.Id != _actorId && user.Id != _creatorId).ToList();
+        if (_saved.FirstOrDefault(signatory => signatory.Role == LabSignatory.Verifier) is { UserId: { } id } saved
+            && candidates.All(user => user.Id != id))
+            candidates.Add(new LabSignatoryUser(id, saved.Name, saved.PrcLicenseNumber) { UserRoleName = saved.UserRoleName });
+        return candidates;
+    }
+
+    private async Task DecideVerifierAsync()
+    {
+        // A request saved earlier without a VALIDATOR keeps that choice; the checkbox can still add one.
+        if (_saved.Any(signatory => signatory.Role == LabSignatory.Verifier)) _includeVerifier = true;
+        else if (_saved.Count > 0) _includeVerifier = false;
+        else
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "Available VALIDATOR?",
+                Content = "The VALIDATOR is Available for this Patient Laboratory Request?\n\n" +
+                    "Yes: select another Medical Laboratory Scientist(MLS)/Medical Technologist(MT) user as VALIDATOR.\n" +
+                    "No: remove the VALIDATOR from this report. The PATHOLOGIST stays on the left and the EXAMINER moves to the right.",
+                PrimaryButtonText = "Yes", CloseButtonText = "No", DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = Content.XamlRoot
+            };
+            _includeVerifier = await SessionDialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
+        }
+        UpdateVerifierLayout();
+    }
+
+    private void AskForVerifier()
+    {
+        if (_sessionExpired) return;
+        var verifier = Editor(LabSignatory.Verifier);
+        if (NameOf(verifier).Length > 0) return;
+        if (VerifierCandidates().Count == 0)
+        {
+            ReportStatusText.Text = "No other active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) user is available. Clear Include VALIDATOR to remove the VALIDATOR.";
+            return;
+        }
+        ReportStatusText.Text = "Select the VALIDATOR from the MLS/MT Users, then select Apply Signatories.";
+        verifier.NameInput.Focus(FocusState.Programmatic);
+        verifier.NameInput.IsDropDownOpen = true;
+    }
+
+    private void UpdateVerifierLayout()
+    {
+        var verifier = Editor(LabSignatory.Verifier);
+        var examiner = Editor(LabSignatory.Examiner);
+        verifier.Panel.Visibility = _includeVerifier ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetColumn(examiner.Panel, _includeVerifier ? 1 : 2);
+        examiner.NameInput.Header = $"{LabSignatory.Examiner} ({(_includeVerifier ? "center" : "right")})";
+        IncludeVerifierInput.IsChecked = _includeVerifier;
+    }
+
+    private async void IncludeVerifierInput_Click(object sender, RoutedEventArgs e)
+    {
+        await RunAsync(async () =>
+        {
+            _includeVerifier = IncludeVerifierInput.IsChecked == true;
+            UpdateVerifierLayout();
+            await LoadReportAsync();
+            ReportStatusText.Text = _includeVerifier
+                ? "VALIDATOR added to this report."
+                : "VALIDATOR removed from this report. Select Apply signatories, Save PDF or Print to keep this change.";
+        });
+        if (_includeVerifier) AskForVerifier();
+    }
+
+    private void BuildSignatoryEditors()
+    {
+        string[] positions = ["left", "center", "right"];
+        for (var column = 0; column < LabSignatory.Roles.Count; column++)
+        {
+            var role = LabSignatory.Roles[column];
+            var displayRole = LabSignatory.DisplayRoleName(role);
+            var nameInput = new ComboBox
+            {
+                Header = $"{displayRole} ({positions[column]})",
+                PlaceholderText = role == LabSignatory.Pathologist ? "Select the Pathologist" : "Select an MLS/MT User",
+                IsEditable = false, IsEnabled = false, HorizontalAlignment = HorizontalAlignment.Stretch,
+                DisplayMemberPath = role == LabSignatory.Pathologist ? string.Empty : nameof(LabSignatoryUser.Name)
+            };
+            var attach = new Button { Content = "Attach Signatory", IsEnabled = false };
+            var remove = new Button { Content = "Remove", IsEnabled = false };
+            var preview = new Image { Height = 36, MaxWidth = 140, Stretch = Stretch.Uniform };
+            var status = new TextBlock
+            {
+                Text = "No Signature Attached", Style = (Style)((FrameworkElement)Content).Resources["SignatoryStatusStyle"],
+                TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
+            };
+            AutomationProperties.SetAutomationId(nameInput, role + "NameInput");
+            AutomationProperties.SetAutomationId(attach, role + "AttachSignatureButton");
+            AutomationProperties.SetAutomationId(remove, role + "RemoveSignatureButton");
+            AutomationProperties.SetName(attach, $"Attach {displayRole.ToLowerInvariant()} signature");
+            AutomationProperties.SetName(remove, $"Remove {displayRole.ToLowerInvariant()} signature");
+            AutomationProperties.SetName(preview, $"{displayRole} signature preview");
+
+            var panel = new StackPanel { Spacing = 6 };
+            var editor = new SignatoryEditor
+            {
+                Role = role, NameInput = nameInput, Panel = panel, Preview = preview, Status = status, AttachButton = attach, RemoveButton = remove
+            };
+            nameInput.SelectionChanged += async (_, args) =>
+            {
+                if (args.AddedItems.Count > 0) await UseNameSafelyAsync(editor);
+            };
+            attach.Click += async (_, _) => await RunAsync(() => AttachSignatureAsync(editor));
+            remove.Click += async (_, _) => await RunAsync(async () =>
+            {
+                await SetSignatureAsync(editor, null, fromChoice: false);
+                editor.Status.Text = "Signature Removed. Select Apply Signatories to Update the Report.";
+            });
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            buttons.Children.Add(attach);
+            buttons.Children.Add(remove);
+            var previewRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, MinHeight = 36 };
+            previewRow.Children.Add(preview);
+            previewRow.Children.Add(status);
+            panel.Children.Add(nameInput);
+            panel.Children.Add(buttons);
+            panel.Children.Add(previewRow);
+            Grid.SetColumn(panel, column);
+            SignatoriesPanel.Children.Add(panel);
+            _editors.Add(editor);
+        }
+    }
+
+    private async Task LoadSignatoriesAsync()
+    {
+        var actorId = _actorId;
+        var entryId = _entryId;
+        _choices = await Task.Run(() => LabAdminService.GetSignatoryChoicesAsync(actorId));
+        _staff = await Task.Run(() => LabAdminService.GetMlsStaffAsync(actorId));
+        var entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
+        if (entry.DateTimeReleased is null)
+            throw new InvalidOperationException("This Entry is not released. Close the report, review the corrected results and release it again.");
+        _resultsRevision = entry.ResultsRevision;
+        _saved = entry.Signatories;
+        _creatorId = entry.CreatedByUserId;
+        var archivedExaminer = _saved.FirstOrDefault(signatory => signatory.Role == LabSignatory.Examiner
+            && signatory.UserId == _creatorId && signatory.IsUserDeleted);
+        _creator = new LabSignatoryUser(_creatorId, archivedExaminer?.Name ?? entry.EnteredByName.Trim(), entry.EnteredByPrcLicenseNumber)
+        {
+            UserRoleName = archivedExaminer?.UserRoleName ?? entry.EnteredByRoleName
+        };
+        foreach (var editor in _editors)
+        {
+            var saved = _saved.FirstOrDefault(signatory => signatory.Role == editor.Role);
+            editor.SignatureLocked = editor.Role == LabSignatory.Examiner ? entry.IsCreatorDeleted : saved?.IsUserDeleted == true;
+            if (editor.Role == LabSignatory.Pathologist)
+            {
+                editor.CurrentName = LabSignatory.PathologistName;
+                if (saved?.Name != LabSignatory.PathologistName)
+                    saved = _choices.FirstOrDefault(choice => choice.Role == editor.Role && choice.Name == LabSignatory.PathologistName);
+            }
+            else if (editor.Role == LabSignatory.Examiner)
+            {
+                editor.CurrentName = _creator.Name;
+                editor.UserId = _creator.Id;
+                editor.PrcLicenseNumber = _creator.PrcLicenseNumber;
+                editor.UserRoleName = _creator.UserRoleName;
+                editor.NameLocked = true;
+                if (saved?.UserId is { } userId ? userId != _creator.Id : saved?.Name != _creator.Name)
+                    saved = editor.SignatureLocked ? null
+                        : _choices.FirstOrDefault(choice => choice.Role == editor.Role && choice.UserId == _creator.Id && !choice.IsUserDeleted);
+            }
+            else
+            {
+                editor.CurrentName = saved?.Name ?? string.Empty;
+                editor.UserId = saved?.UserId;
+                editor.PrcLicenseNumber = saved?.PrcLicenseNumber ?? string.Empty;
+                editor.UserRoleName = saved?.UserRoleName ?? string.Empty;
+            }
+            RefreshChoices(editor);
+            ShowName(editor);
+            await SetSignatureAsync(editor, saved?.Signature, fromChoice: false);
+        }
+        _signatoriesLoaded = true;
+    }
+
+    private void RefreshChoices(SignatoryEditor editor)
+    {
+        if (editor.Role == LabSignatory.Pathologist)
+        {
+            editor.NameInput.ItemsSource = new List<string> { LabSignatory.PathologistName };
+            return;
+        }
+        editor.NameInput.ItemsSource = editor.Role == LabSignatory.Examiner
+            ? new List<LabSignatoryUser> { _creator! }
+            : VerifierCandidates();
+    }
+
+    private async Task UseNameSafelyAsync(SignatoryEditor editor)
+    {
+        try { await UseNameAsync(editor); }
+        catch (Exception ex) { ReportStatusText.Text = ex.Message; }
+    }
+
+    private async Task UseNameAsync(SignatoryEditor editor)
+    {
+        var account = editor.NameInput.SelectedItem as LabSignatoryUser;
+        var archived = account is null ? null : _saved.FirstOrDefault(s => s.Role == editor.Role
+            && s.UserId == account.Id && s.IsUserDeleted);
+        if (editor.Role != LabSignatory.Examiner) editor.SignatureLocked = archived is not null;
+        var name = NameOf(editor);
+        editor.UserRoleName = account?.UserRoleName ?? string.Empty;
+        if (name == editor.CurrentName && account?.Id == editor.UserId) return;
+        editor.CurrentName = name;
+        editor.UserId = account?.Id;
+        editor.PrcLicenseNumber = account?.PrcLicenseNumber ?? string.Empty;
+        var choice = archived ?? _choices.FirstOrDefault(c => !c.IsUserDeleted && c.Role == editor.Role &&
+            (account is not null ? c.UserId == account.Id : c.Name == name && c.UserId is null));
+        await SetSignatureAsync(editor, choice?.Signature, fromChoice: true);
+        SetControlsEnabled(!_busy);
+    }
+
+    private async Task SetSignatureAsync(SignatoryEditor editor, byte[]? signature, bool fromChoice)
+    {
+        editor.Signature = signature;
+        editor.RemoveButton.IsEnabled = signature is not null && !_busy && _signatoriesLoaded && !editor.SignatureLocked;
+        if (signature is null)
+        {
+            editor.Preview.Source = null;
+            editor.Status.Text = editor.SignatureLocked ? "Deleted Account — No Signature Attached" : "No Signature Attached";
+            return;
+        }
+        editor.Status.Text = editor.SignatureLocked ? "Historical Signature — read only"
+            : fromChoice ? "Previously Used Signature Attached" : "Signature Attached";
+        var image = new BitmapImage();
+        try
+        {
+            using var stream = new MemoryStream(signature, writable: false);
+            await image.SetSourceAsync(stream.AsRandomAccessStream());
+        }
+        catch (Exception ex)
+        {
+            if (editor.Signature == signature) await SetSignatureAsync(editor, null, fromChoice: false);
+            throw new InvalidOperationException($"The {LabSignatory.DisplayRoleName(editor.Role).ToLowerInvariant()} signature image could not be read.", ex);
+        }
+        if (editor.Signature == signature) editor.Preview.Source = image;
+    }
+
+    private async Task AttachSignatureAsync(SignatoryEditor editor)
+    {
+        await UseNameAsync(editor);
+        if (editor.CurrentName.Length == 0)
+            throw new InvalidOperationException($"Enter or select the {LabSignatory.DisplayRoleName(editor.Role).ToLowerInvariant()} name before attaching a signature.");
+        if (_sessionExpired) return;
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary, ViewMode = PickerViewMode.Thumbnail };
+        foreach (var extension in new[] { ".png", ".jpg", ".jpeg" }) picker.FileTypeFilter.Add(extension);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var file = await picker.PickSingleFileAsync();
+        if (file is null || _sessionExpired) return;
+        var limit = $"The signature image must be {LabSignatory.MaxSignatureBytes / 1024} KB or smaller and must have a Transparent Background.";
+        if (new FileInfo(file.Path).Length > LabSignatory.MaxSignatureBytes) throw new InvalidOperationException(limit);
+        var bytes = await File.ReadAllBytesAsync(file.Path);
+        if (bytes.Length > LabSignatory.MaxSignatureBytes) throw new InvalidOperationException(limit);
+        if (LabSignatory.ImageType(bytes) is null) throw new InvalidOperationException("Select a PNG or JPEG Signature Image with a Transparent Background.");
+        await SetSignatureAsync(editor, bytes, fromChoice: false);
+        editor.Status.Text = "Signature Attached. Select Apply Signatories to Update the Report.";
+        ReportStatusText.Text = $"{LabSignatory.DisplayRoleName(editor.Role)} Signature Attached for {editor.CurrentName}.";
+    }
+
+    private async Task<List<LabSignatory>> CollectSignatoriesAsync()
+    {
+        var signatories = new List<LabSignatory>();
+        foreach (var editor in _editors)
+        {
+            if (editor.Role == LabSignatory.Verifier && !_includeVerifier) continue;
+            // An unsigned deleted creator is display-only attribution, not a newly assigned signatory.
+            if (editor.Role == LabSignatory.Examiner && editor.SignatureLocked
+                && !_saved.Any(s => s.Role == editor.Role && s.UserId == editor.UserId)) continue;
+            await UseNameAsync(editor);
+            var name = NameOf(editor);
+            if (name.Length == 0)
+            {
+                if (editor.Role == LabSignatory.Verifier)
+                    throw new InvalidOperationException("Select the VALIDATOR, or clear Include VALIDATOR to remove the VALIDATOR from this report.");
+                if (editor.Signature is not null)
+                    throw new InvalidOperationException($"Enter the {LabSignatory.DisplayRoleName(editor.Role).ToLowerInvariant()} Name or Remove the Attached Signature.");
+                continue;
+            }
+            signatories.Add(new LabSignatory
+            {
+                Role = editor.Role, Name = name, Signature = editor.Signature,
+                UserId = editor.UserId, PrcLicenseNumber = editor.PrcLicenseNumber, UserRoleName = editor.UserRoleName, IsUserDeleted = editor.SignatureLocked
+            });
+        }
+        if (signatories.FirstOrDefault(s => s.Role == LabSignatory.Verifier) is { } verifier
+            && signatories.Any(s => s.Role == LabSignatory.Examiner && s.UserId == verifier.UserId))
+            throw new InvalidOperationException("The VALIDATOR must be a different user from the EXAMINER.");
+        return signatories;
+    }
+
+    private List<LabSignatory> PreviewSignatories() => _editors
+        .Where(editor => editor.Role != LabSignatory.Verifier || _includeVerifier)
+        .Select(editor => new LabSignatory
+        {
+            Role = editor.Role, Name = NameOf(editor), Signature = editor.Signature,
+            UserId = editor.UserId, PrcLicenseNumber = editor.PrcLicenseNumber, UserRoleName = editor.UserRoleName, IsUserDeleted = editor.SignatureLocked
+        })
+        .Where(signatory => signatory.Name.Length > 0)
+        .ToList();
+
+    private async Task<bool> SaveSignatoriesIfChangedAsync()
+    {
+        var signatories = await CollectSignatoriesAsync();
+        var unchanged = signatories.Count == _saved.Count && signatories.All(current => _saved.Any(saved =>
+            saved.Role == current.Role && saved.Name == current.Name && saved.UserId == current.UserId
+            && (saved.Signature ?? Array.Empty<byte>()).AsSpan().SequenceEqual(current.Signature ?? Array.Empty<byte>())));
+        if (unchanged) return false;
+        var actorId = _actorId;
+        var entryId = _entryId;
+        var expectedRevision = _resultsRevision;
+        _resultsRevision = await Task.Run(() => LabAdminService.UpdateSignatoriesAsync(actorId, entryId, signatories, expectedRevision));
+        _saved = signatories;
+        _choices = await Task.Run(() => LabAdminService.GetSignatoryChoicesAsync(actorId));
+        foreach (var editor in _editors)
+        {
+            editor.CurrentName = signatories.FirstOrDefault(signatory => signatory.Role == editor.Role)?.Name
+                ?? (editor.Role == LabSignatory.Examiner && editor.SignatureLocked ? _creator!.Name : string.Empty);
+            RefreshChoices(editor);
+            ShowName(editor);
+        }
+        return true;
+    }
+
+    private async void ApplySignatoriesButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        var changed = await SaveSignatoriesIfChangedAsync();
+        await LoadReportAsync();
+        ReportStatusText.Text = changed
+            ? "Signatories saved to this laboratory request. Select Save PDF or Print to output the updated report."
+            : "Signatories are unchanged.";
+    });
+
+    private async Task<LabEntryRecord> LoadReportAsync()
+    {
+        var actorId = _actorId;
+        var entryId = _entryId;
+        var entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
+        if (entry.ResultsRevision != _resultsRevision)
+            throw new InvalidOperationException("This Laboratory Entry Changed. Close the Report and Reopen it to Review the Latest Results and Signatories.");
+        // The preview shows the signatories as currently edited; Save PDF and Print save them first.
+        if (_signatoriesLoaded) entry.Signatories = PreviewSignatories();
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Loaded(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+        {
+            if (args.IsSuccess) completion.TrySetResult(true);
+            else completion.TrySetException(new InvalidOperationException("Could Not Render the Report Preview."));
+        }
+        ReportBrowser.CoreWebView2.NavigationCompleted += Loaded;
+        try
+        {
+            _reportUri = "data:text/html;charset=utf-8;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(LabReportHtml.Build(entry, _includeVerifier)));
+            ReportBrowser.CoreWebView2.Navigate(_reportUri);
+            await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally { ReportBrowser.CoreWebView2.NavigationCompleted -= Loaded; }
+        return entry;
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (_busy || _sessionExpired) return;
+        _busy = true;
+        SetControlsEnabled(false);
+        try { await action(); }
+        catch (Exception ex) { ReportStatusText.Text = ex.Message; }
+        finally
+        {
+            _busy = false;
+            SetControlsEnabled(!_sessionExpired);
+            if (_sessionExpired) Close();
+        }
+    }
+
+    private void SetControlsEnabled(bool enabled)
+    {
+        SavePdfButton.IsEnabled = PrintReportButton.IsEnabled = enabled && _ready;
+        var editing = enabled && _signatoriesLoaded;
+        ApplySignatoriesButton.IsEnabled = IncludeVerifierInput.IsEnabled = editing;
+        foreach (var editor in _editors)
+        {
+            editor.NameInput.IsEnabled = editing && !editor.NameLocked;
+            editor.AttachButton.IsEnabled = editing && !editor.SignatureLocked;
+            editor.RemoveButton.IsEnabled = editing && !editor.SignatureLocked && editor.Signature is not null;
+        }
+    }
+
+    private async void SavePdfButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        await SaveSignatoriesIfChangedAsync();
+        await SaveReportAsync();
+    });
+
+    private async Task SaveReportAsync()
+    {
+        var entry = await LoadReportAsync();
+        var actorIdForFolder = _actorId;
+        var root = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorIdForFolder));
+        if (_sessionExpired) return;
+        var suggested = LabReportFiles.SuggestPdfPath(root, DateTime.Now, LabReportFiles.PdfBaseName(entry));
+        var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(AppWindow.Id)
+        {
+            SuggestedFolder = Path.GetDirectoryName(suggested)!,
+            SuggestedFileName = Path.GetFileNameWithoutExtension(suggested),
+            DefaultFileExtension = ".pdf"
+        };
+        picker.FileTypeChoices.Add("PDF Document", new List<string> { ".pdf" });
+        var picked = await picker.PickSaveFileAsync();
+        if (picked is null || string.IsNullOrWhiteSpace(picked.Path))
+        {
+            ReportStatusText.Text = "Save Cancelled; No PDF Was Saved.";
+            return;
+        }
+        var path = picked.Path;
+        var generated = false;
+        try
+        {
+            if (_sessionExpired) return;
+            var latest = await Task.Run(() => LabAdminService.GetEntryAsync(_actorId, _entryId));
+            if (_sessionExpired) return;
+            if (latest.ResultsRevision != entry.ResultsRevision)
+                throw new InvalidOperationException("This laboratory entry changed. Close the report and reopen it before saving a PDF.");
+            var settings = ReportBrowser.CoreWebView2.Environment.CreatePrintSettings();
+            settings.ShouldPrintBackgrounds = true;
+            settings.ShouldPrintHeaderAndFooter = false;
+            // Portrait 8.5 x 13 in long bond, matching the report's @page rule.
+            settings.Orientation = CoreWebView2PrintOrientation.Portrait;
+            settings.PageWidth = 8.5;
+            settings.PageHeight = 13;
+            settings.MarginTop = settings.MarginLeft = settings.MarginRight = 8 / 25.4;
+            settings.MarginBottom = 6 / 25.4;
+            if (!await ReportBrowser.CoreWebView2.PrintToPdfAsync(path, settings))
+                throw new IOException("The PDF was not generated. Check the selected folder and try again.");
+            generated = true;
+            var actorId = _actorId;
+            var entryId = _entryId;
+            try { await Task.Run(() => LabAdminService.RecordPdfAsync(actorId, entryId)); }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException($"PDF saved: {path}. The activity log could not be updated: {ex.Message}", ex);
+            }
+            ReportStatusText.Text = $"PDF saved: {path}";
+        }
+        finally
+        {
+            // Only discard an empty placeholder; never delete a file that already had content.
+            if (!generated && File.Exists(path) && new FileInfo(path).Length == 0) File.Delete(path);
+        }
+    }
+
+    private async void PrintReportButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    {
+        await SaveSignatoriesIfChangedAsync();
+        await LoadReportAsync();
+        var actorId = _actorId;
+        var entryId = _entryId;
+        await Task.Run(async () =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            await connection.OpenAsync();
+            await AuditService.AuthorizeLaboratoryStaffAsync(connection, null, actorId);
+        });
+        if (_sessionExpired) return;
+        Activate();
+        var before = DialogFocus.VisibleWindows();
+        DialogFocus.AllowAnyForeground();
+        ReportBrowser.CoreWebView2.ShowPrintUI(CoreWebView2PrintDialogKind.System);
+        await Task.Run(async () =>
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            await connection.OpenAsync();
+            await AuditService.RecordAsync(connection, null, actorId, "Print dialog opened", entryId: entryId);
+        });
+        ReportStatusText.Text = await DialogFocus.BringNewWindowToFrontAsync(before, "Print", TimeSpan.FromSeconds(10))
+            ? "System print dialog opened; printing is controlled by the selected printer."
+            : "The print dialog was requested. If it is not visible, select it on the taskbar.";
+    });
+}
