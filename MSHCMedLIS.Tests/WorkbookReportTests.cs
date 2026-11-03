@@ -150,8 +150,8 @@ public static class WorkbookReportTests
             });
         }
 
-        foreach (var code in new[] { "LABGRAM", "LABCLCH", "LABHEMA", "LABHGB" })
-            await runner.RunAsync($"Workbook report: {code} REMARKS values are bold without changing saved characters", () =>
+        foreach (var (code, bold) in new[] { ("LABGRAM", false), ("LABCLCH", false), ("LABHEMA", true), ("LABHGB", true) })
+            await runner.RunAsync($"Workbook report: {code} REMARKS values keep their requested weight without changing saved characters", () =>
             {
                 foreach (var value in new[] { "Mixed CASE remark", "123.45", "  aB <5 & >2 +/% #µ  \nNext line" })
                 {
@@ -162,19 +162,27 @@ public static class WorkbookReportTests
                     var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
                     var html = LabReportHtml.Build(entry);
                     var table = Worksheet(html);
-                    var result = Cell(table, ReportResultCell(code, Category(code).Fields.Single(field => field.Test == "REMARKS")))
-                        .Elements("span").First();
-                    Equal(value, result.Value, "Entire remarks value retains case, whitespace and symbols");
-                    Check(((string?)result.Attribute("class"))?.Split(' ').Contains("remarks-value") == true, "Remarks result has bold styling");
+                    var cell = Cell(table, ReportResultCell(code, Category(code).Fields.Single(field => field.Test == "REMARKS")));
+                    var result = cell.Descendants("span").SingleOrDefault(span => ((string?)span.Attribute("class"))?.Split(' ').Contains("remarks-value") == true);
                     Contains(html, ".remarks-value { font-weight: bold; }", "Bold applies to screen and print");
-                    Equal(1, table.Descendants().Count(element => ((string?)element.Attribute("class"))?.Split(' ').Contains("remarks-value") == true),
+                    if (bold)
+                    {
+                        Check(result is not null, "Remarks finding keeps its bold printing");
+                        Equal(value, result!.Value, "Entire remarks value retains case, whitespace and symbols");
+                    }
+                    else
+                    {
+                        Check(result is null, "Remarks finding prints in normal weight");
+                        Equal(value, cell.Descendants("span").First().Value, "Entire remarks value retains case, whitespace and symbols");
+                    }
+                    Equal(bold ? 1 : 0, table.Descendants().Count(element => ((string?)element.Attribute("class"))?.Split(' ').Contains("remarks-value") == true),
                         "Only the remarks value is restyled");
                     Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Rendering never mutates saved results");
                 }
             });
         foreach (var (code, bold) in new[]
                  {
-                     ("LABGRAM", true), ("LABCLCH", true), ("LABHEMA", true), ("LABHGB", true), ("LABURIA", true),
+                     ("LABGRAM", false), ("LABCLCH", false), ("LABHEMA", true), ("LABHGB", true), ("LABURIA", true),
                      ("LABSTOE", false), ("LABASSS", false), ("LABIMSER", false), ("LABMAHP", false), ("LABCODP", false), ("LEGACY", false)
                  })
             await runner.RunAsync($"Workbook report: partial and historical {code} remarks use only the requested bold scope", () =>
@@ -587,7 +595,8 @@ public static class WorkbookReportTests
         foreach (var (code, normal, bold) in new[]
         {
             ("LABCLCH", new[] { "A14", "A15", "A16", "A18", "A19", "A21", "A22", "A24", "A26" }, new[] { "A28" }),
-            ("LABSTOE", new[] { "A15", "A16" }, new[] { "A14", "A17", "A19" }),
+            ("LABHEMA", new[] { "A14", "A16", "A17", "A19", "A20", "A21", "A22", "A23", "A24", "A25", "A26", "D14", "D16", "D17", "D18", "D19", "D21" }, new[] { "D24" }),
+            ("LABSTOE", new[] { "A15", "A16", "A17", "A19" }, new[] { "A14" }),
             ("LABASSS", new[] { "A16", "A17", "A18", "A19", "A20", "A21" }, new[] { "A13", "C22" })
         })
             await runner.RunAsync($"Workbook report: {code} uses only the requested bold labels", () =>
@@ -692,7 +701,7 @@ public static class WorkbookReportTests
             Equal("DESCRIPTION", Cell(table, "B15").Value, "Description header stays unchanged");
             Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Treatment alignment leaves saved results intact");
         });
-        await runner.RunAsync("Hematology: remarks finding occupies the Basophils row without a multirow merge", () =>
+        await runner.RunAsync("Hematology: remarks label and finding print on one line at the top of the remarks box", () =>
         {
             foreach (var value in new[] { "Normal cells", "MiXeD <saved> & 123", new string('X', 2000) + " END-REMARKS", "First line\nSecond line" })
             {
@@ -701,14 +710,16 @@ public static class WorkbookReportTests
                 entry.Results.Single(row => row.Test == "REMARKS").Result = value;
                 var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
                 var table = Worksheet(LabReportHtml.Build(entry));
-                var result = Cell(table, "D26");
-                Equal(value, result.Value, "Entire remarks finding prints beside Basophils");
-                Check(ReferenceEquals(Cell(table, "A26").Parent, result.Parent) && ReferenceEquals(Cell(table, "B26").Parent, result.Parent),
-                    "Remarks and Basophils label/result share one row");
+                var result = Cell(table, "D24");
+                Check(result.Value.StartsWith("REMARKS:", StringComparison.Ordinal), "Remarks label leads the line");
+                Equal(value, result.Descendants().Single(element =>
+                    ((string?)element.Attribute("class"))?.Split(' ').Contains("remarks-value") == true).Value,
+                    "Entire remarks finding prints beside its label");
+                Check(ReferenceEquals(Cell(table, "A24").Parent, result.Parent), "Remarks share the Eosinophils row");
                 Equal(3, (int?)result.Attribute("colspan"), "Remarks use the full right report half");
                 Equal(1, (int?)result.Attribute("rowspan") ?? 1, "Remarks do not vertically center across several rows");
-                Contains(Cell(table, "D24").Value, "REMARKS", "Remarks label stays above");
                 Equal("", Cell(table, "E25").Value, "Old remarks result location is empty");
+                Equal("", Cell(table, "D26").Value, "Remarks no longer occupy the Basophils row");
                 Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "No remarks content is truncated or rewritten");
             }
         });
@@ -967,7 +978,7 @@ public static class WorkbookReportTests
     private static string ReportResultCell(string code, LaboratoryField field) => (code, field.Test) switch
     {
         ("LABURIA", "PREGNANCY TEST") => "F28",
-        ("LABHEMA", "REMARKS") => "D26",
+        ("LABHEMA", "REMARKS") => "D24",
         _ => field.ResultCell
     };
 

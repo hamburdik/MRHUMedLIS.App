@@ -69,9 +69,9 @@ public static class LabReportHtml
             .worksheet[data-sheet="SSS"] [data-cell="A13"] { white-space: nowrap; }
             .treatment-result { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
             .treatment-offset { visibility: hidden; font-weight: bold; white-space: pre; }
-            .worksheet[data-sheet="HEMA"] [data-row="26"] td { vertical-align: top; }
+            .worksheet[data-sheet="HEMA"] [data-row="24"] td { vertical-align: top; }
             /* Long remarks must not redistribute the auto-sized worksheet columns. */
-            .worksheet[data-sheet="HEMA"] [data-cell="D26"] > .remarks-value { display: block; width: 0; min-width: 100%; }
+            .worksheet[data-sheet="HEMA"] [data-cell="D24"] > .remarks-line { display: block; width: 0; min-width: 100%; }
             .empty-results { margin: 1mm; }
             /* Sits two table-cell heights below the last test entry instead of the foot of the sheet. */
             .signatures { display: flex; justify-content: space-between; margin-top: 3mm; padding-top: 1mm; break-inside: avoid; }
@@ -152,7 +152,7 @@ public static class LabReportHtml
             html.Append("<tr><td><").Append(labelTag).Append(" class=\"value\">").Append(Encode(row.Test))
                 .Append("</").Append(labelTag).Append("></td>");
             html.Append("<td class=\"value").Append(row.RangePosition switch { < 0 => " below", > 0 => " above", _ => string.Empty });
-            if (LaboratoryCategory.HasBoldRemarks(laboratoryCode, row.Test)) html.Append(" remarks-value");
+            if (BoldRemarksValue(laboratoryCode, row.Test)) html.Append(" remarks-value");
             var pregnancy = laboratoryCode == "LABURIA" && row.Test.Trim().Equals("PREGNANCY TEST", StringComparison.OrdinalIgnoreCase);
             html.Append("\">");
             if (pregnancy) html.Append("<strong>");
@@ -191,6 +191,10 @@ public static class LabReportHtml
 
     private static bool HasEntry(LabTestRow row) =>
         !string.IsNullOrWhiteSpace(row.Result) || !string.IsNullOrWhiteSpace(row.Description) || !string.IsNullOrWhiteSpace(row.AfbField);
+
+    // Gram stain and clinical chemistry print the remarks box like the paper form: the label is bold, the typed finding is not.
+    private static bool BoldRemarksValue(string laboratoryCode, string test) =>
+        LaboratoryCategory.HasBoldRemarks(laboratoryCode, test) && laboratoryCode is not ("LABGRAM" or "LABCLCH");
 
     private static bool TryAppendWorksheet(StringBuilder html, LabEntryRecord entry)
     {
@@ -253,7 +257,7 @@ public static class LabReportHtml
         if (category.Code == "LABHEMA")
         {
             merges.RemoveAll(merge => merge.Contains(5, 25));
-            merges.Add(new WorksheetMerge(4, 26, 6, 26));
+            merges.Add(new WorksheetMerge(4, 24, 6, 24));
         }
         string Anchor(string address)
         {
@@ -299,7 +303,7 @@ public static class LabReportHtml
             var pregnancy = category.Code == "LABURIA" && field.Test == "PREGNANCY TEST";
             var resultTag = pregnancy ? "strong" : "span";
             result.Append('<').Append(resultTag).Append(" class=\"value").Append(color);
-            if (LaboratoryCategory.HasBoldRemarks(category.Code, row.Test)) result.Append(" remarks-value");
+            if (BoldRemarksValue(category.Code, row.Test)) result.Append(" remarks-value");
             result.Append("\">").Append(Encode(row.Result)).Append("</").Append(resultTag).Append('>');
             if (category.Code == "LABSTOE")
                 SetText(field.ResultCell == "C20" ? "E19" : "E" + ParseAddress(field.ResultCell).Row, row.Unit);
@@ -320,12 +324,15 @@ public static class LabReportHtml
                     SetText(field.ReferenceCells[index], index >= lines.Length ? string.Empty :
                         index == field.ReferenceCells.Length - 1 ? string.Join("\n", lines.Skip(index)) : lines[index]);
             }
-            var resultAddress = pregnancy ? "F28" : category.Code == "LABHEMA" && field.Test == "REMARKS" ? "D26"
+            var remarks = category.Code == "LABHEMA" && field.Test == "REMARKS";
+            var resultAddress = pregnancy ? "F28" : remarks ? "D24"
                 : !compactReferences && entry.Sex.Equals("Female", StringComparison.OrdinalIgnoreCase) && field.FemaleCell is { } female
                     ? female : field.ResultCell;
-            SetMarkup(resultAddress, category.Code == "LABASSS" && field.Test == "ONGOING TREATMENT"
-                ? "<div class=\"treatment-result\"><span class=\"treatment-offset\" aria-hidden=\"true\">DESCRIPTIO</span><div>" + result + "</div></div>"
-                : result.ToString());
+            SetMarkup(resultAddress, remarks
+                ? "<span class=\"remarks-line\">" + Encode(cells.GetValueOrDefault("D24")) + " " + result + "</span>"
+                : category.Code == "LABASSS" && field.Test == "ONGOING TREATMENT"
+                    ? "<div class=\"treatment-result\"><span class=\"treatment-offset\" aria-hidden=\"true\">DESCRIPTIO</span><div>" + result + "</div></div>"
+                    : result.ToString());
         }
 
         var html = new StringBuilder("<table class=\"worksheet\" aria-label=\"Saved laboratory results\" data-sheet=\"");
@@ -360,7 +367,8 @@ public static class LabReportHtml
                     "LABIMSER" => false,
                     "LABURIA" => address != "E28",
                     "LABCLCH" => address == "A28",
-                    "LABSTOE" => address is not ("A15" or "A16"),
+                    "LABHEMA" => address == "D24",
+                    "LABSTOE" => false,
                     "LABASSS" => row is < 16 or > 21,
                     _ => true
                 };
