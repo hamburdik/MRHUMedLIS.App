@@ -14,6 +14,7 @@ public static class AccountWorkflowTests
         var runner = new TestRunner();
         await ContractsAsync(runner);
         await ValidationAsync(runner);
+        await runner.RunAsync("Accounts: seeded default credentials are detected and forced to change", DefaultSeedGuardAsync);
         await runner.RunAsync("SQLite: isolated schemas and seed are repeatable without changing accounts", SeedSmokeAsync);
         await runner.RunAsync("Accounts: SQLite prerequisites and exact-ID fixture cleanup", () => IntegrationAsync(runner));
         Console.WriteLine($"Accounts: {runner.Passed} passed, {runner.Failed} failed, {runner.Skipped} skipped.");
@@ -561,6 +562,24 @@ public static class AccountWorkflowTests
         try { await action(); }
         catch (T error) { return error; }
         throw new TestFailure("Expected " + typeof(T).Name + ".");
+    }
+
+    private static async Task DefaultSeedGuardAsync()
+    {
+        var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Database", "UserDatabase.sql"));
+        var seeded = System.Text.RegularExpressions.Regex.Matches(sql, @"\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}")
+            .Cast<System.Text.RegularExpressions.Match>().Select(match => match.Value).ToArray();
+        Check(seeded.Length == 2, $"Expected the two seeded privileged accounts in UserDatabase.sql, found {seeded.Length}.");
+        var known = (string[])typeof(DatabaseService)
+            .GetField("DefaultSeedPasswordHashes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        Check(known.OrderBy(value => value, StringComparer.Ordinal).SequenceEqual(seeded.OrderBy(value => value, StringComparer.Ordinal)),
+            "The default-credential guard is out of step with the hashes shipped in UserDatabase.sql.");
+        var user = new User { PasswordHash = seeded[0] };
+        Check((bool)typeof(DatabaseService).GetMethod("UsesDefaultSeedPassword", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, [user])!, "A seeded account password must require replacement.");
+        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword("Replaced-pass1!A", workFactor: 12);
+        Check(!(bool)typeof(DatabaseService).GetMethod("UsesDefaultSeedPassword", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, [user])!, "A replaced password must not be treated as a default credential.");
     }
 
     private static async Task ContractsAsync(TestRunner runner)

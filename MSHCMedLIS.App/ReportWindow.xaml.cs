@@ -28,6 +28,10 @@ public sealed partial class ReportWindow : Window
     private bool _signatoriesLoaded;
     private string? _reportUri;
     private string _resultsRevision = string.Empty;
+    private readonly PdfPreviewCloseCoordinator _closeCoordinator = new();
+    private bool _closeApproved;
+    private bool _closePending;
+    private string _previewIdentity = string.Empty;
 
     private sealed class SignatoryEditor
     {
@@ -57,7 +61,7 @@ public sealed partial class ReportWindow : Window
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
         AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = Math.Min(1040, area.WorkArea.Width), Height = Math.Min(980, area.WorkArea.Height) });
         AppWindow.Move(new Windows.Graphics.PointInt32 { X = area.WorkArea.X + (area.WorkArea.Width - AppWindow.Size.Width) / 2, Y = area.WorkArea.Y + (area.WorkArea.Height - AppWindow.Size.Height) / 2 });
-        AppWindow.Closing += (_, args) => args.Cancel = _busy;
+        AppWindow.Closing += OnClosing;
         Closed += (_, _) => ReportBrowser.Close();
         ((FrameworkElement)Content).Loaded += async (_, _) =>
         {
@@ -89,6 +93,64 @@ public sealed partial class ReportWindow : Window
         SessionDialogs.Expire(this);
         AppWindow.Hide();
         if (!_busy) Close();
+    }
+
+    private async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (_sessionExpired || _closeApproved)
+        {
+            args.Cancel = _busy;
+            return;
+        }
+        // Cancel synchronously: AppWindow does not wait for asynchronous event handlers.
+        args.Cancel = _busy || _ready;
+        if (_busy || !_ready || _closePending) return;
+        _closePending = true;
+        try
+        {
+            var shouldClose = false;
+            await RunAsync(async () => shouldClose = await _closeCoordinator.RequestCloseAsync(
+                () => _sessionExpired, AskToSaveOnCloseAsync,
+                async () => { await SaveSignatoriesIfChangedAsync(); },
+                () => SaveReportAsync(automatic: true), WarnNoNewPdfAsync,
+                message => ReportStatusText.Text = message));
+            if (shouldClose && !_sessionExpired)
+            {
+                _closeApproved = true;
+                Close();
+            }
+        }
+        finally { _closePending = false; }
+    }
+
+    private async Task<PdfPreviewCloseChoice> AskToSaveOnCloseAsync()
+    {
+        var result = await SessionDialogs.ShowAsync(new ContentDialog
+        {
+            Title = "Save PDF?",
+            Content = _previewIdentity + "\n\nSave a new PDF to the configured PDF folder before closing?",
+            PrimaryButtonText = "Yes", SecondaryButtonText = "No", CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot
+        });
+        return result switch
+        {
+            ContentDialogResult.Primary => PdfPreviewCloseChoice.Save,
+            ContentDialogResult.Secondary => PdfPreviewCloseChoice.Discard,
+            _ => PdfPreviewCloseChoice.Cancel
+        };
+    }
+
+    private async Task WarnNoNewPdfAsync()
+    {
+        var root = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(_actorId));
+        if (_sessionExpired) return;
+        await SessionDialogs.ShowAsync(new ContentDialog
+        {
+            Title = "No new PDF will be saved",
+            Content = _previewIdentity + $"\n\nConfigured PDF folder: {root}\n\n" +
+                "No NEW PDF will be saved when this preview closes. Results stored in the database and any existing PDFs remain unchanged.",
+            CloseButtonText = "OK", DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot
+        });
     }
 
     private SignatoryEditor Editor(string role) => _editors.First(editor => editor.Role == role);
@@ -467,6 +529,8 @@ public sealed partial class ReportWindow : Window
             await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
         }
         finally { ReportBrowser.CoreWebView2.NavigationCompleted -= Loaded; }
+        _previewIdentity = $"Patient: {entry.PatientName} ({entry.PatientId})\n" +
+            $"Laboratory: {entry.LaboratoryName} ({entry.LaboratoryCode})\nEntry: {entry.EntryId}";
         return entry;
     }
 
@@ -504,61 +568,76 @@ public sealed partial class ReportWindow : Window
         await SaveReportAsync();
     });
 
-    private async Task SaveReportAsync()
+    private async Task<bool> SaveReportAsync(bool automatic = false)
     {
+        if (_sessionExpired) return false;
         var entry = await LoadReportAsync();
+        if (_sessionExpired) return false;
         var actorIdForFolder = _actorId;
         var root = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorIdForFolder));
-        if (_sessionExpired) return;
-        var suggested = LabReportFiles.SuggestPdfPath(root, DateTime.Now, LabReportFiles.PdfBaseName(entry));
-        var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(AppWindow.Id)
+        if (_sessionExpired) return false;
+        string? path;
+        if (automatic)
         {
-            SuggestedFolder = Path.GetDirectoryName(suggested)!,
-            SuggestedFileName = Path.GetFileNameWithoutExtension(suggested),
-            DefaultFileExtension = ".pdf"
-        };
-        picker.FileTypeChoices.Add("PDF Document", new List<string> { ".pdf" });
-        var picked = await picker.PickSaveFileAsync();
-        if (picked is null || string.IsNullOrWhiteSpace(picked.Path))
-        {
-            ReportStatusText.Text = "Save Cancelled; No PDF Was Saved.";
-            return;
+            path = await LabReportFiles.SaveNewPdfAsync(root, DateTime.Now, LabReportFiles.PdfBaseName(entry),
+                temporary => PrintPdfAsync(entry, temporary), () => _sessionExpired);
+            if (path is null) return false;
         }
-        var path = picked.Path;
-        var generated = false;
-        try
+        else
         {
-            if (_sessionExpired) return;
-            var latest = await Task.Run(() => LabAdminService.GetEntryAsync(_actorId, _entryId));
-            if (_sessionExpired) return;
-            if (latest.ResultsRevision != entry.ResultsRevision)
-                throw new InvalidOperationException("This laboratory entry changed. Close the report and reopen it before saving a PDF.");
-            var settings = ReportBrowser.CoreWebView2.Environment.CreatePrintSettings();
-            settings.ShouldPrintBackgrounds = true;
-            settings.ShouldPrintHeaderAndFooter = false;
-            // Portrait 8.5 x 13 in long bond, matching the report's @page rule.
-            settings.Orientation = CoreWebView2PrintOrientation.Portrait;
-            settings.PageWidth = 8.5;
-            settings.PageHeight = 13;
-            settings.MarginTop = settings.MarginLeft = settings.MarginRight = 8 / 25.4;
-            settings.MarginBottom = 6 / 25.4;
-            if (!await ReportBrowser.CoreWebView2.PrintToPdfAsync(path, settings))
-                throw new IOException("The PDF was not generated. Check the selected folder and try again.");
-            generated = true;
-            var actorId = _actorId;
-            var entryId = _entryId;
-            try { await Task.Run(() => LabAdminService.RecordPdfAsync(actorId, entryId)); }
-            catch (Exception ex)
+            var suggested = LabReportFiles.SuggestPdfPath(root, DateTime.Now, LabReportFiles.PdfBaseName(entry));
+            var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(AppWindow.Id)
             {
-                throw new InvalidOperationException($"PDF saved: {path}. The activity log could not be updated: {ex.Message}", ex);
+                SuggestedFolder = Path.GetDirectoryName(suggested)!,
+                SuggestedFileName = Path.GetFileNameWithoutExtension(suggested),
+                DefaultFileExtension = ".pdf"
+            };
+            picker.FileTypeChoices.Add("PDF Document", new List<string> { ".pdf" });
+            var picked = await picker.PickSaveFileAsync();
+            if (_sessionExpired) return false;
+            if (picked is null || string.IsNullOrWhiteSpace(picked.Path))
+            {
+                ReportStatusText.Text = "Save Cancelled; No PDF Was Saved.";
+                return false;
             }
-            ReportStatusText.Text = $"PDF saved: {path}";
+            path = picked.Path;
+            if (!await PrintPdfAsync(entry, path)) return false;
         }
-        finally
+        if (_sessionExpired) return false;
+        var actorId = _actorId;
+        var entryId = _entryId;
+        try { await Task.Run(() => LabAdminService.RecordPdfAsync(actorId, entryId)); }
+        catch (Exception ex)
         {
-            // Only discard an empty placeholder; never delete a file that already had content.
-            if (!generated && File.Exists(path) && new FileInfo(path).Length == 0) File.Delete(path);
+            // Keep the exported PDF, but do not report success or approve closing after a failed audit.
+            throw new InvalidOperationException($"PDF saved: {path}. The activity log could not be updated: {ex.Message}", ex);
         }
+        if (_sessionExpired) return false;
+        ReportStatusText.Text = $"PDF saved: {path}";
+        return true;
+    }
+
+    private async Task<bool> PrintPdfAsync(LabEntryRecord entry, string path)
+    {
+        if (_sessionExpired) return false;
+        var latest = await Task.Run(() => LabAdminService.GetEntryAsync(_actorId, _entryId));
+        if (_sessionExpired) return false;
+        if (latest.ResultsRevision != entry.ResultsRevision)
+            throw new InvalidOperationException("This laboratory entry changed. Close the report and reopen it before saving a PDF.");
+        var settings = ReportBrowser.CoreWebView2.Environment.CreatePrintSettings();
+        settings.ShouldPrintBackgrounds = true;
+        settings.ShouldPrintHeaderAndFooter = false;
+        // Portrait 8.5 x 13 in long bond, matching the report's @page rule.
+        settings.Orientation = CoreWebView2PrintOrientation.Portrait;
+        settings.PageWidth = 8.5;
+        settings.PageHeight = 13;
+        settings.MarginTop = 0.02 / 2.54;
+        settings.MarginLeft = settings.MarginRight = 8 / 25.4;
+        settings.MarginBottom = 6 / 25.4;
+        var generated = await ReportBrowser.CoreWebView2.PrintToPdfAsync(path, settings);
+        if (_sessionExpired) return false;
+        if (!generated) throw new IOException("The PDF was not generated. Check the selected folder and try again.");
+        return true;
     }
 
     private async void PrintReportButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>

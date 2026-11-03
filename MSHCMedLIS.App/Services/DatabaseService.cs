@@ -81,6 +81,39 @@ public static class DatabaseService
         return userId;
     }
 
+    // The seeded privileged accounts in Database/UserDatabase.sql carry hashes that are public in
+    // the repository, so every fresh database starts with the same known passwords until changed.
+    private static readonly string[] DefaultSeedPasswordHashes =
+    [
+        "$2a$12$IGR4bamPbo.fL5BQsrdmYuX9q0rPbO2v1x8MCBsZFyMBH79puolO.",
+        "$2a$12$0TiByqhLMQM22f.PqZrjP.rN/TZoxAVuHgLvn4dF0hpGav0DgW/M.",
+    ];
+
+    internal static bool UsesDefaultSeedPassword(User user) =>
+        DefaultSeedPasswordHashes.Contains(user.PasswordHash, StringComparer.Ordinal);
+
+    public static async Task ChangeOwnDefaultPasswordAsync(int userId, string currentPassword, string newPassword)
+    {
+        ValidatePassword(newPassword);
+        if (BCrypt.Net.BCrypt.Verify(newPassword, currentPassword))
+            throw new InvalidOperationException("Choose a password different from the initial one.");
+        var hash = BCrypt.Net.BCrypt.HashPassword(newPassword, workFactor: 12);
+        using var connection = CreateConnection();
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var command = new SqliteCommand("""
+            UPDATE Users SET PasswordHash = @hash, UpdatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now')
+            WHERE Id = @id AND PasswordHash = @current;
+            """, connection, transaction);
+        command.Parameters.Add("@hash", SqliteType.Text, 100).Value = hash;
+        command.Parameters.Add("@id", SqliteType.Integer).Value = userId;
+        command.Parameters.Add("@current", SqliteType.Text, 100).Value = currentPassword;
+        if (await command.ExecuteNonQueryAsync() != 1)
+            throw new InvalidOperationException("The initial password no longer matches. Sign in again.");
+        await AuditService.RecordAsync(connection, transaction, userId, "InitialPasswordChanged", userId);
+        await transaction.CommitAsync();
+    }
+
     internal static bool IsPermanentUsername(string username) =>
         string.Equals(username, "mshc.superuser", StringComparison.OrdinalIgnoreCase);
 

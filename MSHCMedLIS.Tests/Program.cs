@@ -55,7 +55,7 @@ internal static class LabRequestTests
     private static readonly (string Code, string Name)[] Categories =
     [
         ("LABCLCH", "CLINICAL CHEMISTRY"),
-        ("LABIMSER", "RAPID SYPHILIS"),
+        ("LABIMSER", "IMMUNOSEROLOGY"),
         ("LABMAHP", "MATERNAL HEALTH PROGRAM"),
         ("LABCODP", "COMMUNICABLE DISEASE PROGRAM"),
         ("LABHEMA", "HEMATOLOGY"),
@@ -89,6 +89,7 @@ internal static class LabRequestTests
         var runner = new TestRunner();
         await ContractTestsAsync(runner);
         await NameTestsAsync(runner);
+        await PatientProperCaseTestsAsync(runner);
         await ValidationTestsAsync(runner);
         await RowTestsAsync(runner);
         await CategoryTestsAsync(runner);
@@ -198,7 +199,7 @@ internal static class LabRequestTests
             Set(request, "MiddleName", " \t ");
             Set(request, "LastName", "  de la Cruz ");
             Set(request, "Suffix", " III ");
-            Equal("Maria Luisa de la Cruz III", Get<string>(request, "PatientName"), "Trimmed nonblank parts");
+            Equal("Maria Luisa De La Cruz III", Get<string>(request, "PatientName"), "Trimmed nonblank parts");
             AssertValid(request);
         });
         await runner.RunAsync("Names: PatientName recomputes after every name edit", () =>
@@ -218,6 +219,112 @@ internal static class LabRequestTests
         });
         await runner.RunAsync("Names: an empty draft has an empty computed name", () =>
             Equal("", Get<string>(New(ModelName), "PatientName"), "Default PatientName"));
+    }
+
+    private static async Task PatientProperCaseTestsAsync(TestRunner runner)
+    {
+        foreach (var (input, expected) in new[]
+                 {
+                     ("juan dela cruz", "Juan Dela Cruz"),
+                     ("MARIA SANTOS", "Maria Santos"),
+                     ("juan CARLOS dela CRUZ", "Juan Carlos Dela Cruz"),
+                     ("PUROK 2, BARANGAY SAN ISIDRO", "Purok 2, Barangay San Isidro"),
+                     ("GENERAL SANTOS CITY, SOUTH COTABATO", "General Santos City, South Cotabato"),
+                     ("123 PUROK 1, BRGY. SAN JOSE", "123 Purok 1, Brgy. San Jose"),
+                     ("  maria   santos  ", "Maria Santos"),
+                     ("juan\tdela\r\ncruz", "Juan Dela Cruz"),
+                     ("MARIA ,  SANTOS", "Maria, Santos"),
+                     ("iligan-city, lanuza", "Iligan-City, Lanuza"),
+                     ("o'connell street, davao", "O'Connell Street, Davao"),
+                     ("P.O. BOX 14, general magsaysay", "P.O. Box 14, General Magsaysay"),
+                     ("purok 2nd, sitio 3b", "Purok 2nd, Sitio 3b"),
+                     ("malungon, south cotabato 9400", "Malungon, South Cotabato 9400"),
+                     ("", ""),
+                     ("   ", ""),
+                     ("123 456", "123 456")
+                 })
+            await runner.RunAsync($"Proper case: '{input}'", () =>
+            {
+                var formatted = MSHCMedLIS.App.Models.PatientTextField.ProperCase(input);
+                Equal(expected, formatted, "Formatted patient text");
+                Equal(formatted, MSHCMedLIS.App.Models.PatientTextField.ProperCase(formatted), "Formatting is idempotent");
+            });
+        await runner.RunAsync("Proper case: a null patient text becomes empty", () =>
+            Equal(string.Empty, MSHCMedLIS.App.Models.PatientTextField.ProperCase(null), "Null input"));
+        foreach (var (input, expected) in new[]
+                 {
+                     ("juan ", "Juan "),
+                     ("juan  ", "Juan  "),
+                     ("MARIA santos ", "Maria Santos "),
+                     ("  maria   santos \t", "Maria Santos \t"),
+                     ("   ", "   "),
+                     ("juan", "Juan")
+                 })
+            await runner.RunAsync($"Proper case while typing: '{input}'", () =>
+                Equal(expected, MSHCMedLIS.App.Models.PatientTextField.ProperCaseForTyping(input), "Typed text keeps the trailing space"));
+        await runner.RunAsync("Proper case while typing: a second word can still be composed", () =>
+        {
+            var typed = string.Empty;
+            foreach (var character in "juan dela cruz")
+                typed = MSHCMedLIS.App.Models.PatientTextField.ProperCaseForTyping(typed + character);
+            Equal("Juan Dela Cruz", MSHCMedLIS.App.Models.PatientTextField.ProperCase(typed), "Focus loss finishes the collapse");
+        });
+        await runner.RunAsync("Proper case while typing: suffix III stays uppercase without applying the exception to names", () =>
+        {
+            var typed = string.Empty;
+            foreach (var character in "iii")
+                typed = MSHCMedLIS.App.Models.PatientTextField.ProperCaseForTyping(typed + character, isSuffix: true);
+            Equal("III", typed, "Typed suffix");
+            Equal("III ", MSHCMedLIS.App.Models.PatientTextField.ProperCaseForTyping(typed + " ", isSuffix: true), "Trailing space is kept during typing");
+            Equal("Jr.", MSHCMedLIS.App.Models.PatientTextField.ProperCaseForTyping("JR.", isSuffix: true), "Ordinary suffix while typing");
+            Equal("Iii", MSHCMedLIS.App.Models.PatientTextField.ProperCase("III"), "Names still follow the ordinary rule");
+        });
+        await runner.RunAsync("Proper case: the six entered patient fields save formatted", () =>
+        {
+            var request = ValidRequest();
+            Set(request, "FirstName", "juan CARLOS");
+            Set(request, "MiddleName", "dela  cruz");
+            Set(request, "LastName", "MARIA SANTOS");
+            Set(request, "PatientAddress", "PUROK 1, BRGY. SAN JOSE, malungon, south cotabato");
+            Equal("Juan Carlos", Get<string>(request, "FirstName"), "First name");
+            Equal("Dela Cruz", Get<string>(request, "MiddleName"), "Middle name");
+            Equal("Maria Santos", Get<string>(request, "LastName"), "Last name");
+            Equal("Purok 1, Brgy. San Jose, Malungon, South Cotabato", Get<string>(request, "PatientAddress"), "Composed address");
+            Equal("Juan Carlos Dela Cruz Maria Santos Jr.", Get<string>(request, "PatientName"), "Computed name uses the formatted parts");
+            AssertValid(request);
+        });
+        foreach (var (input, expected) in new (string? Input, string Expected)[]
+                 {
+                     ("jr.", "Jr."), ("JR.", "Jr."), ("sR.", "Sr."),
+                     ("iii", "III"), ("Iii", "III"), ("iIi", "III"), ("III", "III"),
+                     ("  iii  ", "III"), ("  JUNIOR   SMITH  ", "Junior Smith"),
+                     ("3RD", "3rd"), ("", ""), ("   ", ""), (null, "")
+                 })
+            await runner.RunAsync($"Proper case: suffix '{input}' is normalized with uppercase III", () =>
+            {
+                var request = ValidRequest();
+                Set(request, "Suffix", input);
+                Equal(expected, Get<string>(request, "Suffix"), "Formatted suffix");
+                Equal(expected.Length == 0 ? "Maria Isabel Santos" : "Maria Isabel Santos " + expected,
+                    Get<string>(request, "PatientName"), "Full name includes the formatted suffix");
+                AssertValid(request);
+            });
+        await runner.RunAsync("Proper case: unrelated fields keep the entered text", () =>
+        {
+            var request = ValidRequest();
+            Set(request, "PhysicianId", "dr. juan dela cruz");
+            Set(request, "Specimen", "WHOLE BLOOD");
+            Equal("dr. juan dela cruz", Get<string>(request, "PhysicianId"), "Requesting physician keeps its text");
+            Equal("WHOLE BLOOD", Get<string>(request, "Specimen"), "Specimen keeps its text");
+            AssertValid(request);
+        });
+        await runner.RunAsync("Proper case: an empty middle name stays optional", () =>
+        {
+            var request = ValidRequest();
+            Set(request, "MiddleName", "   ");
+            Equal(string.Empty, Get<string>(request, "MiddleName"), "Blank middle name collapses to empty");
+            AssertValid(request);
+        });
     }
 
     private static async Task ValidationTestsAsync(TestRunner runner)
@@ -818,6 +925,88 @@ internal static class LabRequestTests
         return saved;
     }
 
+    private static async Task PregnancyIntegrationAsync(TestRunner runner, SqliteConnection connection, int technicianRole,
+        List<(int Id, string Username)> users)
+    {
+        foreach (var (sex, status) in new[]
+        {
+            ("Female", ""), ("Female", "Pregnant"), ("Female", "Not pregnant"), ("Female", "Unknown"), ("Male", "")
+        })
+            await runner.RunAsync($"Integration: {sex} pregnancy '{status}' persists, retries exactly and participates in payload identity", async () =>
+            {
+                var userId = await CreateUserAsync(connection, "pregnancy", technicianRole, users);
+                var request = ValidRequest(userId);
+                Set(request, "Sex", sex);
+                if (status.Length > 0) Set(request, "PregnancyStatus", status); // Also exercise callers omitting the optional field.
+                var saved = await CreateAsync(request);
+                await AssertPregnancyStoredAsync(connection, userId, saved, sex, status);
+                var before = await SnapshotAsync(connection, userId);
+                var nextEntry = await NextEntryIdAsync(connection);
+                var retry = ValidRequest(userId);
+                Set(retry, "SubmissionId", Get<Guid>(request, "SubmissionId"));
+                Set(retry, "Sex", sex);
+                Set(retry, "PregnancyStatus", status);
+                Equal(saved, await CreateAsync(retry), "Identical pregnancy payload returns the original saved request");
+                Equal(before, await SnapshotAsync(connection, userId), "Pregnancy retry changes no parent, child, serial or audit");
+                if (sex == "Female")
+                {
+                    Set(retry, "PregnancyStatus", status == "Pregnant" ? "Not pregnant" : "Pregnant");
+                    AssertValid(retry); // A valid clinical edit must conflict with the saved token, not fail local validation.
+                    await ExpectExceptionAsync<InvalidOperationException>(async () => { _ = await CreateAsync(retry); }, "Changed pregnancy with a saved submission token");
+                    Equal(before, await SnapshotAsync(connection, userId), "Rejected pregnancy edit leaves persisted data and audit untouched");
+                    Equal(saved, await CreateAsync(request), "Original pregnancy payload remains retryable after rejection");
+                }
+                Equal(nextEntry, await NextEntryIdAsync(connection), "Pregnancy retries and rejected edits allocate no request number");
+                await AssertPregnancyStoredAsync(connection, userId, saved, sex, status);
+            });
+
+        await runner.RunAsync("Integration: invalid pregnancy values reject single and batch submissions without partial writes", async () =>
+        {
+            var userId = await CreateUserAsync(connection, "pregnancy_invalid", technicianRole, users);
+            var before = await SnapshotAsync(connection, userId);
+            var nextEntry = await NextEntryIdAsync(connection);
+            var invalid = new string?[] { null, " ", "\t\r\n", "pregnant", "Not Pregnant", "unknown", "Pregnant ", " Pregnant", "Unsupported" }
+                .Select(status => (Sex: "Female", Status: status))
+                .Concat(new[] { "Pregnant", "Not pregnant", "Unknown" }.Select(status => (Sex: "Male", Status: (string?)status)));
+            foreach (var (sex, status) in invalid)
+            {
+                var request = ValidRequest(userId);
+                Set(request, "Sex", sex);
+                Set(request, "PregnancyStatus", status);
+                await ExpectExceptionAsync<ArgumentException>(async () => { _ = await CreateAsync(request); }, "Invalid pregnancy single submission");
+                await ExpectExceptionAsync<ArgumentException>(async () => { _ = await CreateManyAsync(ValidRequest(userId, "LABURIA"), request); }, "Invalid pregnancy batch submission");
+                Equal(before, await SnapshotAsync(connection, userId), "Invalid pregnancy never writes a partial batch or audit");
+                Equal(nextEntry, await NextEntryIdAsync(connection), "Invalid pregnancy never consumes a request number");
+                Equal(sex, Get<string>(request, "Sex"), "Rejected submission never changes sex");
+                Equal<object?>(status, Get(request, "PregnancyStatus"), "Rejected submission never normalizes or clears pregnancy status");
+            }
+        });
+
+        await runner.RunAsync("Integration: pregnancy round-trips across a multi-form batch and a changed token rolls back the batch", async () =>
+        {
+            var userId = await CreateUserAsync(connection, "pregnancy_batch", technicianRole, users);
+            var requests = new[] { "LABURIA", "LABIMSER", "LABHEMA" }.Select(code => ValidRequest(userId, code)).ToArray();
+            foreach (var request in requests) Set(request, "PregnancyStatus", "Pregnant");
+            var saved = await CreateManyAsync(requests);
+            for (var index = 0; index < saved.Length; index++)
+                await AssertPregnancyStoredAsync(connection, userId, saved[index], "Female", "Pregnant");
+            var before = await SnapshotAsync(connection, userId);
+            var nextEntry = await NextEntryIdAsync(connection);
+            var retried = await CreateManyAsync(requests);
+            Check(saved.SequenceEqual(retried), "Identical pregnancy batch returns the original identifiers in input order.");
+            Equal(before, await SnapshotAsync(connection, userId), "Batch retry changes no data or audit");
+            Set(requests[0], "PregnancyStatus", "Unknown");
+            // Chemistry precedes urinalysis in catalog order, so this tests rollback after a real insert.
+            await ExpectExceptionAsync<InvalidOperationException>(async () =>
+                { _ = await CreateManyAsync(ValidRequest(userId), requests[0]); }, "Changed pregnancy token after an earlier batch insert");
+            Equal(before, await SnapshotAsync(connection, userId), "Pregnancy token conflict rolls back the entire batch");
+            Equal(nextEntry, await NextEntryIdAsync(connection), "Rolled-back pregnancy batch consumes no request number");
+            Set(requests[0], "PregnancyStatus", "Pregnant");
+            retried = await CreateManyAsync(requests);
+            Check(saved.SequenceEqual(retried), "Original batch remains retryable after a conflict.");
+        });
+    }
+
     private static async Task AssertPregnancyStoredAsync(SqliteConnection connection, int actorId, SavedValue saved, string sex, string status)
     {
         var rows = await ReadRowsAsync(connection, "SELECT Sex, PregnancyStatus FROM laboratoryrequest WHERE EntryId=@id;", ("@id", saved.EntryId));
@@ -1186,7 +1375,7 @@ internal static class LabRequestTests
                 Set(request, "FirstName", "Ana Luisa");
                 Set(request, "MiddleName", "Beatriz");
                 Set(request, "LastName", "de la Cruz");
-                Set(request, "Suffix", "III");
+                Set(request, "Suffix", "iii");
                 Set(request, "PatientAddress", "17 O'Connell Road, Quezon City");
                 Set(request, "DateOfBirth", new DateTime(1991, 2, 3));
                 Set(request, "Sex", "Male");
@@ -1225,7 +1414,7 @@ internal static class LabRequestTests
                     // Independent expected literals: never use the model as the persistence oracle. New requests are not yet released.
                     object[] expected =
                     [
-                        saved.EntryId, saved.PatientId, "Ana Luisa Beatriz de la Cruz III", "Ana Luisa", "Beatriz", "de la Cruz", "III",
+                        saved.EntryId, saved.PatientId, "Ana Luisa Beatriz De La Cruz III", "Ana Luisa", "Beatriz", "De La Cruz", "III",
                         "LABHEMA", baseSerial + 1, "17 O'Connell Road, Quezon City", new DateTime(1991, 2, 3), "Male", "Separated",
                         "MD-EDIT-09", new DateTime(2022, 8, 9, 7, 12, 34), DBNull.Value,
                         "Edited whole blood (EDTA); patient's specimen", userId

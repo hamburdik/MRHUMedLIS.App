@@ -38,11 +38,13 @@ public sealed class EntryDraftLab
         var restored = new ObservableCollection<LabTestRow>();
         foreach (var saved in Rows)
         {
+            // Persisted drafts retain the spelling used by the original serology template.
+            var templateTest = Code == "LABIMSER" && saved.Test == "Rapid Syphilisis Test" ? "Rapid Syphilis Test" : saved.Test;
             var row = saved.IsSkinSlitSmearSite && Code == "LABASSS"
                 ? LaboratoryCategory.CreateAdditionalSkinSlitSmearRow()
                 : saved.IsTestEditable && Code == "LABSTOE"
                     ? LaboratoryCategory.CreateAdditionalFecalSmearRow()
-                    : templates.Single(row => row.Test == saved.Test && row.Section == saved.Section);
+                    : templates.Single(row => row.Test == templateTest && row.Section == saved.Section);
             row.ApplySex(sex);
             row.Test = saved.Test;
             row.Section = saved.Section;

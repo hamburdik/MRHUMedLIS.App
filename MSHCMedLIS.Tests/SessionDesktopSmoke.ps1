@@ -21,7 +21,9 @@ foreach ($path in @($AppPath, $HarnessPath)) {
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
 $script:SqliteSmokeHarnessPath = $HarnessPath
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Data
-Add-Type -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next/4.0.3/lib/net20/BCrypt.Net-Next.dll')
+$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+Add-Type -Path $bcryptDll.FullName
 if (!('SessionSmokeNative' -as [type])) {
     Add-Type -TypeDefinition @'
 public static class SessionSmokeNative {
@@ -168,7 +170,7 @@ function Set-Value($control, [string]$value) {
     (Value-Control $control).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
     [void](Wait-For { (Get-Value $control) -ceq $value } 'value readback')
 }
-function Type-Value($control, [string]$value) {
+function Type-Value($control, [string]$value, [string]$expected = $value) {
     # Actual golden-path keyboard input, including editable-combo commit on TAB.
     # Restrict text to SendKeys literals so fixture strings cannot send commands.
     Assert ($value -notmatch '[+^%~(){}\[\]]') 'Type-Value requires literal smoke text.'
@@ -178,9 +180,10 @@ function Type-Value($control, [string]$value) {
     [void](Wait-For { Focus-IsWithin $edit } 'intended Edit has keyboard focus')
     Assert-OwnedControl $edit
     Assert ([SessionSmokeNative]::GetForegroundWindow() -eq [IntPtr]$window.Current.NativeWindowHandle -and (Focus-IsWithin $edit)) 'Refusing SendKeys outside the intended owned Edit.'
-    [Windows.Forms.SendKeys]::SendWait('^a' + $value + '{TAB}')
-    try { [void](Wait-For { (Get-Value $control) -ceq $value } 'typed value committed') }
-    catch { throw "Typed fixture readback failed in $($control.Current.AutomationId): expected '$value'; actual '$(Get-Value $control)'." }
+    $keys = if ($value.Length -eq 0) { '{BACKSPACE}' } else { $value }
+    [Windows.Forms.SendKeys]::SendWait('^a' + $keys + '{TAB}')
+    try { [void](Wait-For { (Get-Value $control) -ceq $expected } 'typed value committed') }
+    catch { throw "Typed fixture readback failed in $($control.Current.AutomationId): expected '$expected'; actual '$(Get-Value $control)'." }
 }
 function Invoke-Control($control) {
     Assert-OwnedControl $control
@@ -336,6 +339,7 @@ function Assert-GoldenDraft($payload) {
     Assert (![string]::IsNullOrWhiteSpace($payload)) 'Sign-out did not store a draft.'
     $draft = ConvertFrom-Json $payload
     Assert ($draft.FirstName -ceq 'Session' -and $draft.LastName -ceq 'Synthetic' -and $draft.Municipality -ceq 'Smoke Municipality' -and $draft.PhysicianId -ceq 'Smoke Physician') 'Stored patient/editable combo values differ from actual UI input.'
+    Assert ($draft.Suffix -ceq 'III') 'Stored suffix lost uppercase III.'
     $labs = @($draft.Labs)
     Assert ($labs.Count -eq 1 -and $labs[0].Code -ceq 'LABASSS' -and $labs[0].IsSelected -and $draft.SelectedCode -ceq 'LABASSS') 'Stored skin smear selection is wrong.'
     $sites = @($labs[0].Rows | Where-Object { $_.Test -ceq 'Smoke skin site' })
@@ -343,7 +347,7 @@ function Assert-GoldenDraft($payload) {
 }
 function Assert-GoldenUI {
     Entry-Ready
-    foreach ($pair in @(@('PatientFirstNameInput','Session'), @('PatientLastNameInput','Synthetic'), @('MunicipalityInput','Smoke Municipality'), @('PhysicianIdInput','Smoke Physician'))) {
+    foreach ($pair in @(@('PatientFirstNameInput','Session'), @('PatientLastNameInput','Synthetic'), @('PatientSuffixInput','III'), @('MunicipalityInput','Smoke Municipality'), @('PhysicianIdInput','Smoke Physician'))) {
         Assert ((Get-Value (Find-Id $pair[0])) -ceq $pair[1]) "Resume lost $($pair[0])."
     }
     Assert ((Find-Id 'LaboratoryCode_LABASSS').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [Windows.Automation.ToggleState]::On) 'Resume lost skin smear selection.'
@@ -384,6 +388,12 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     $manualApp = Start-App
     Login $accounts.mls
     Assert-Blank
+    foreach ($pair in @(@('JR.','Jr.'), @('sr.','Sr.'), @('iii','III'), @('Iii','III'), @('III','III'), @('',''))) {
+        Type-Value (Find-Id 'PatientSuffixInput') $pair[0] $pair[1]
+        Assert ((Get-Value (Find-Id 'PatientSuffixInput')) -ceq $pair[1]) "Suffix formatting failed for '$($pair[0])'."
+    }
+    Type-Value (Find-Id 'PatientSuffixInput') 'iii' 'III'
+    Write-Output 'PASS Suffix keyboard input formats Jr./Sr., preserves III, and allows blank input.'
     Type-Value (Find-Id 'PatientFirstNameInput') 'Session'
     Type-Value (Find-Id 'PatientLastNameInput') 'Synthetic'
     Type-Value (Find-Id 'MunicipalityInput') 'Smoke Municipality'
@@ -429,7 +439,7 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     Assert-NoDraft $accounts.mls
     Write-Output 'PASS Secondary Start new entry deletes the database draft and resets the form.'
 
-    Type-Value (Find-Id 'PatientFirstNameInput') 'Native close draft'
+    Type-Value (Find-Id 'PatientFirstNameInput') 'Native Close Draft'
     $entryHandle = [IntPtr]$window.Current.NativeWindowHandle
     $lockProcess = Start-SqliteWriteLock
     try {
@@ -452,10 +462,10 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     [void](Wait-For { ![SessionSmokeNative]::IsWindow($entryHandle) } 'entry closes after draft save')
     Assert (@(App-Windows).Count -eq 1) 'Native close left duplicate windows.'
     $closeDraft = Draft-Payload $accounts.mls
-    Assert ((ConvertFrom-Json $closeDraft).FirstName -ceq 'Native close draft') 'Native close lost the draft.'
+    Assert ((ConvertFrom-Json $closeDraft).FirstName -ceq 'Native Close Draft') 'Native close lost the draft.'
     Login $accounts.mls
     Resume-Choice 'Resume entry'
-    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Native close draft') 'Native-close draft did not resume.'
+    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Native Close Draft') 'Native-close draft did not resume.'
     Write-Output 'PASS WM_CLOSE awaits the locked save, returns one login window, and draft resumes.'
 
     $competingApp = Start-App
@@ -464,14 +474,14 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     Post-Close
     Assert ($competingApp.WaitForExit(15000)) 'Blocked duplicate login app did not close.'
     Use-Window 'SubmitEntryButton' $manualApp
-    Type-Value (Find-Id 'PatientFirstNameInput') 'Revoked session draft'
+    Type-Value (Find-Id 'PatientFirstNameInput') 'Revoked Session Draft'
     $null = Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Inactive' WHERE Id=@id;" @{id=$accounts.mls.Id}
     Sign-Out
-    Assert ((ConvertFrom-Json (Draft-Payload $accounts.mls)).FirstName -ceq 'Revoked session draft') 'Deactivation prevented sign-out draft preservation.'
+    Assert ((ConvertFrom-Json (Draft-Payload $accounts.mls)).FirstName -ceq 'Revoked Session Draft') 'Deactivation prevented sign-out draft preservation.'
     $null = Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Active' WHERE Id=@id;" @{id=$accounts.mls.Id}
     Login $accounts.mls
     Resume-Choice 'Resume entry'
-    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Revoked session draft') 'Reactivated account did not recover its draft.'
+    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Revoked Session Draft') 'Reactivated account did not recover its draft.'
     Write-Output 'PASS Duplicate account login is blocked; deactivated session can sign out and preserve its draft.'
 
     Invoke-Id 'ClearEntryButton'
@@ -589,7 +599,7 @@ VALUES(@entry,1,'','RIGHT EARLOBE','0','','','','','NEGATIVE FOR ACID FAST BACIL
         Invoke-Id 'DeactivateUserButton'
         [void](Wait-For { Find-Name 'Deactivate account?' } 'administrator confirmation left open for idle expiry')
         Use-Window 'SubmitEntryButton' $mlsApp
-        Type-Value (Find-Id 'PatientFirstNameInput') 'Idle preserved draft'
+        Type-Value (Find-Id 'PatientFirstNameInput') 'Idle Preserved Draft'
         $auditStart = [long](Invoke-SqliteScalar 'SELECT COALESCE(MAX(Id),0) FROM ActivityLog;')
         $lastTick = [SessionSmokeNative]::LastInputTick()
         $initialIdle = [SessionSmokeNative]::IdleMilliseconds()
@@ -623,11 +633,11 @@ VALUES(@entry,1,'','RIGHT EARLOBE','0','','','','','NEGATIVE FOR ACID FAST BACIL
         }
         Assert ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$accounts.other.Id}) -ceq 'Active') 'Idle expiry executed an unconfirmed administrator action.'
         $idleDraft = Draft-Payload $accounts.mls
-        Assert ((ConvertFrom-Json $idleDraft).FirstName -ceq 'Idle preserved draft') 'Idle logout lost the MLS database draft.'
+        Assert ((ConvertFrom-Json $idleDraft).FirstName -ceq 'Idle Preserved Draft') 'Idle logout lost the MLS database draft.'
         Use-Window 'LoginButton' $mlsApp
         Login $accounts.mls
         Resume-Choice 'Resume entry'
-        Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Idle preserved draft') 'Idle draft failed to resume after relogin.'
+        Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Idle Preserved Draft') 'Idle draft failed to resume after relogin.'
         Write-Output ('PASS Both owned windows idle-logout with timeout audits; MLS draft resumes ({0:N1}s).' -f $idleTimer.Elapsed.TotalSeconds)
     } else { Write-Output 'SKIP Idle timeout case (run with -Idle on an untouched desktop).' }
 } catch {

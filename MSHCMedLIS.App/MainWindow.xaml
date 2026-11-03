@@ -12,18 +12,21 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" RequestedTheme="Light" Background="White" UseLayoutRounding="True">
         <StackPanel Width="320" Margin="0,40,0,24" Spacing="0">
 
-            <Grid Margin="-24,0,-24,28">
+            <Grid Margin="-24,0,-24,28" RowDefinitions="Auto,Auto" RowSpacing="6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Image Source="ms-appx:///Assets/MALUNGON.png"
+                <TextBlock Grid.Column="2" x:Name="VersionText" TextAlignment="Center" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                <Image Grid.Row="1" Source="ms-appx:///Assets/MALUNGON.png"
                        Width="64" Height="64"
+                       Stretch="Uniform"
                        VerticalAlignment="Center"/>
 
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <StackPanel Grid.Row="1" Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="Malungon"
                        FontSize="28"
                        FontWeight="SemiBold"
@@ -37,8 +40,9 @@
                        TextAlignment="Center"/>
                 </StackPanel>
 
-                <Image Grid.Column="2" Source="ms-appx:///Assets/MSHC_Logo.png"
-                       Width="80" Height="80"
+                <Image Grid.Row="1" Grid.Column="2" Source="ms-appx:///Assets/MSHC_Logo.png"
+                       Height="64"
+                       Stretch="Uniform"
                        VerticalAlignment="Center"
                        AutomationProperties.Name="Malungon Super Health Center logo"/>
             </Grid>
@@ -131,6 +135,17 @@
                              HorizontalAlignment="Center"
                              Margin="0,2,0,0"
                              Click="CreateAccountLink_Click"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
+                <HyperlinkButton x:Name="LoginEmailLink"
+                                 Content="busines.michaelehidio@gmail.com"
+                                 NavigateUri="https://gmail.com"
+                                 Foreground="#EBE6E6" FontSize="12"
+                                 Padding="0" Margin="0"/>
+                <TextBlock Text="  &#169; Copyright 2026"
+                           Foreground="#EBE6E6" FontSize="12"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </Window>

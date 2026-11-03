@@ -1,6 +1,6 @@
 param(
-    [ValidateSet('All', 'LoginRegistration')][string]$Case = 'All',
-    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
+    [ValidateSet('All', 'LoginRegistration', 'LoginClose')][string]$Case = 'All',
+    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
 )
 # Tests real HWND titles, WM_GETICON and executable resources. Only this run's process and exact-ID fixtures are changed.
 $ErrorActionPreference = 'Stop'
@@ -131,8 +131,28 @@ try {
     }
     $process = Start-Process -FilePath $AppPath -PassThru
     Use-Window 'LoginButton'; Check-Window 'Login'
+    $logos = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Image))
+    Check ($logos.Count -eq 2) 'login displays both logos'
+    if ($logos.Count -eq 2) {
+        $left = $logos[0].Current.BoundingRectangle
+        $right = $logos[1].Current.BoundingRectangle
+        Check ($left.Height -gt 0 -and [Math]::Abs($left.Height - $right.Height) -le 1 -and [Math]::Abs($left.Y - $right.Y) -le 1) 'rendered login logos have equal heights and vertical alignment'
+    }
+    if ($Case -eq 'LoginClose') {
+        [void][BrandingNative]::SendMessage([IntPtr]$window.Current.NativeWindowHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+        Check ($process.WaitForExit(5000)) 'closing the login window exits the process instead of hiding it'
+        if ($failures.Count) { throw "$($failures.Count) native branding assertion(s) failed." }
+        return
+    }
     Invoke-Id 'CreateAccountLink'
     Use-Window 'RegisterButton'; Check-Window 'Create Account'
+    if ($Case -eq 'LoginRegistration') {
+        [void](Wait-For { (Find-Id 'RoleInput').Current.IsEnabled } 'registration roles available')
+        Invoke-Id 'CancelButton'; Use-Window 'LoginButton'
+        [void][BrandingNative]::SendMessage([IntPtr]$window.Current.NativeWindowHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+        Check ($process.WaitForExit(5000)) 'closing login after registration navigation leaves no hidden windows'
+    }
     if ($Case -eq 'All') {
         $roles = (Find-Id 'RoleInput').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
         $roles.Expand()
@@ -143,7 +163,9 @@ try {
         } 'registration roles loaded' 60)
         $roles.Collapse()
         Invoke-Id 'CancelButton'; Use-Window 'LoginButton'
-        Add-Type -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next/4.0.3/lib/net20/BCrypt.Net-Next.dll')
+        $bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+        if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+        Add-Type -Path $bcryptDll.FullName
         $password = 'Brand!26-' + [Guid]::NewGuid().ToString('N')
         $userId = Invoke-SqliteScalar @'
 INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus)

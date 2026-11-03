@@ -7,11 +7,62 @@ internal static class WorkbookPreviewSmoke
 {
     public static async Task<int> RunAsync()
     {
-        var reports = new Dictionary<string, string>(StringComparer.Ordinal);
+        var reports = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [""] = "<!DOCTYPE html><html lang=\"en\"><head><title>Synthetic report checks</title></head><body><h1>Synthetic report checks</h1></body></html>"
+        };
         foreach (var category in LaboratoryCategory.All)
         {
             var entry = Entry(category, "Female");
             reports[category.Code] = LabReportHtml.Build(entry);
+            var remarks = Entry(category, "Female");
+            remarks.Results = [new() { Test = "REMARKS", Result = "MiXeD <remark & saved> 123.45 +/% #" }, new() { Test = "Other", Result = "Other 123" }];
+            reports[category.Code + "-remarks"] = LabReportHtml.Build(remarks);
+            remarks.Results[0].Result = "123.45";
+            reports[category.Code + "-remarks-numeric"] = LabReportHtml.Build(remarks);
+            var partial = Entry(category, "Female");
+            foreach (var row in partial.Results) row.Result = row.Description = row.AfbField = string.Empty;
+            partial.Results[0].Result = "Saved partial 123";
+            reports[category.Code + "-partial"] = LabReportHtml.Build(partial);
+            if (category.Code == "LABURIA")
+            {
+                var reference = Entry(category, "Female");
+                var values = new Dictionary<string, string>
+                {
+                    ["Color"] = "Yellow", ["Transparency"] = "Hazy", ["pH"] = "6", ["Specific Gravity"] = "1.025",
+                    ["Protein"] = "Negative", ["Glucose"] = "Negative", ["RBC"] = "0-2", ["Pus Cells"] = "0-2",
+                    ["Mucus Threads"] = "Moderate", ["Epithelial Cells"] = "Moderate"
+                };
+                foreach (var row in reference.Results) row.Result = values.GetValueOrDefault(row.Test, "");
+                reports[category.Code + "-reference"] = LabReportHtml.Build(reference);
+                reference.Results.Single(row => row.Test == "Bacteria").Result = "Mixed <saved> & " + new string('X', 120);
+                reports[category.Code + "-long"] = LabReportHtml.Build(reference);
+                reference.Results.Single(row => row.Test == "PREGNANCY TEST").Result = "NEGATIVE";
+                reports[category.Code + "-pregnancy-negative"] = LabReportHtml.Build(reference);
+                reference.Results = [new() { Test = "Historical RBC", Result = "0-2", Unit = "/hpf" }];
+                reports[category.Code + "-historical"] = LabReportHtml.Build(reference);
+            }
+            if (category.Code is "LABCLCH" or "LABHEMA")
+            {
+                var longReference = Entry(category, "Female");
+                longReference.Results[0].ReferenceRange = "Saved long reference " + new string('X', 2000) + " END-REFERENCE";
+                reports[category.Code + "-long-reference"] = LabReportHtml.Build(longReference);
+                foreach (var row in longReference.Results) row.Result = row.Description = row.AfbField = string.Empty;
+                longReference.Results[0].Result = "123";
+                reports[category.Code + "-partial"] = LabReportHtml.Build(longReference);
+            }
+            if (category.Code == "LABHEMA")
+            {
+                var longRemarks = Entry(category, "Female");
+                longRemarks.Results.Single(row => row.Test == "REMARKS").Result = "Mixed <saved> & " + new string('X', 2000) + " END-REMARKS";
+                reports[category.Code + "-long-remarks"] = LabReportHtml.Build(longRemarks);
+            }
+            if (category.Code == "LABASSS")
+            {
+                var longTreatment = Entry(category, "Female");
+                longTreatment.Results.Single(row => row.Test == "ONGOING TREATMENT").Result = "Treatment <saved> & " + new string('X', 500) + " END-TREATMENT";
+                reports[category.Code + "-long-treatment"] = LabReportHtml.Build(longTreatment);
+            }
             foreach (var row in entry.Results) row.Result = row.Description = row.AfbField = string.Empty;
             reports[category.Code + "-blank"] = LabReportHtml.Build(entry, includeVerifier: false);
         }
@@ -27,9 +78,23 @@ internal static class WorkbookPreviewSmoke
         legacy.Results = [new LabTestRow { Test = "Legacy result", Result = "<saved & unchanged>", ReferenceRange = "Stored reference", Description = "Stored description", Unit = "saved unit" }];
         reports["legacy"] = LabReportHtml.Build(legacy);
         using var listener = new HttpListener();
-        listener.Prefixes.Add("http://127.0.0.1:8766/");
-        listener.Start();
-        Console.WriteLine("Synthetic workbook previews ready at http://127.0.0.1:8766/LABHEMA");
+        // Windows reserves dynamic port blocks, so the fixed starting port can already be taken.
+        bool listening = false;
+        foreach (var port in Enumerable.Range(8766, 20))
+        {
+            try
+            {
+                listener.Prefixes.Clear();
+                listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                listener.Start();
+                listening = true;
+                break;
+            }
+            catch (HttpListenerException) when (port < 8785) { }
+        }
+        if (!listening) throw new InvalidOperationException("No free loopback port between 8766 and 8785.");
+        var previewBase = listener.Prefixes.Cast<string>().First().TrimEnd('/');
+        Console.WriteLine($"Synthetic workbook previews ready at {previewBase}/LABHEMA");
         while (true)
         {
             var context = await listener.GetContextAsync();
@@ -74,7 +139,7 @@ internal static class WorkbookPreviewSmoke
         {
             LaboratoryCode = category.Code, PatientId = "SYNTHETIC-001", PatientName = "Synthetic Preview Patient",
             PatientAddress = "Synthetic address only", DateOfBirth = new DateTime(1991, 2, 3), Sex = sex,
-            CivilStatus = "Single", PhysicianId = "Synthetic Physician", Specimen = category.Code == "LABURIA" ? "Urine" : "Synthetic specimen",
+            CivilStatus = "Single", PhysicianId = "Synthetic Physician", Specimen = category.Code switch { "LABURIA" => "Urine", "LABGRAM" => "Whole blood", _ => "Synthetic specimen" },
             DateTimeReceived = new DateTime(2026, 10, 22, 9, 26, 0), DateTimeReleased = new DateTime(2026, 10, 22, 10, 51, 0),
             Results = rows.ToList(), Signatories =
             [

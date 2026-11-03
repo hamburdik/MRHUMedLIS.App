@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />
+    <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <Compile Include="../MSHCMedLIS.App/Services/Account*.cs" Link="Services/%(Filename)%(Extension)" />
     <Compile Include="../MSHCMedLIS.App/Services/AuditService.cs" Link="Services/AuditService.cs" Condition="Exists('../MSHCMedLIS.App/Services/AuditService.cs')" />
     <Compile Include="../MSHCMedLIS.App/Services/LabAdminService.cs" Link="Services/LabAdminService.cs" Condition="Exists('../MSHCMedLIS.App/Services/LabAdminService.cs')" />

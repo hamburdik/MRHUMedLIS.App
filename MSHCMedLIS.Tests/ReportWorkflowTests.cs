@@ -19,7 +19,7 @@ public static class ReportWorkflowTests
         ["Section", "Test", "Result", "Unit", "ReferenceRange", "LowerLimit", "UpperLimit", "Description", "AfbField"];
     private static readonly (string Code, string Name)[] Categories =
     [
-        ("LABCLCH", "CLINICAL CHEMISTRY"), ("LABIMSER", "RAPID SYPHILIS"),
+        ("LABCLCH", "CLINICAL CHEMISTRY"), ("LABIMSER", "IMMUNOSEROLOGY"),
         ("LABMAHP", "MATERNAL HEALTH PROGRAM"), ("LABCODP", "COMMUNICABLE DISEASE PROGRAM"),
         ("LABHEMA", "HEMATOLOGY"), ("LABASSS", "ACID-FAST STAINING FOR SKIN SLIT SMEAR"),
         ("LABSTOE", "FECALYSIS"), ("LABURIA", "URINALYSIS"),
@@ -88,10 +88,7 @@ public static class ReportWorkflowTests
                 Contains(html, "DOH Accredited (License No. 12-0025-2628-PCF-1)", "Workbook facility letterhead");
                 Contains(html, "Laboratory Test Report", "Form heading");
                 Check(!html.Contains("Laboratory Result Form", StringComparison.Ordinal), "Previous form heading is removed.");
-                if (code == "LABURIA")
-                    Check(!html.Contains("<h3>URINALYSIS</h3>", StringComparison.Ordinal), "Urinalysis is removed from the report title.");
-                else
-                    Contains(html, $"<h3>{name}</h3>", "Saved category heading");
+                Contains(html, $"<h3>{name}</h3>", "Saved category heading, including urinalysis");
                 foreach (var text in new[] { "Pathologist", LabSignatory.PathologistName, "aria-label=\"Examiner\"", "aria-label=\"Validator\"", "PRC License No. 0057095" })
                     Contains(html, text, "Signatory line");
                 Check(!html.Contains("Medical Technologist", StringComparison.Ordinal), "Unassigned staff lines do not invent a profession.");
@@ -155,7 +152,7 @@ public static class ReportWorkflowTests
             Check(!html.Contains("Other pathologist", StringComparison.Ordinal), "Other pathologist names cannot appear.");
             Check(!html.Contains("image/jpeg;base64", StringComparison.Ordinal), "A different pathologist's signature cannot appear below the fixed name.");
             foreach (var signatory in entry.Signatories.Skip(1))
-                Contains(html, $"{signatory.Name}, RMT</div><div class=\"license\">PRC License No. {signatory.PrcLicenseNumber}</div><div class=\"role\">Medical Technologist</div>", "Staff footer order");
+                Contains(html, $"{signatory.Name}, RMT</div><div class=\"license\">PRC License No. {signatory.PrcLicenseNumber}</div><div class=\"role\">{(signatory.Role == LabSignatory.Verifier ? "Validator" : "Examiner")}</div>", "Staff name, license and signing role order");
             Contains(html, "aria-label=\"Validator\"", "Display role is Validator");
             Check(!html.Contains("Verifier", StringComparison.OrdinalIgnoreCase), "Persisted Verifier role is not a report label.");
             Check(html.IndexOf("aria-label=\"Pathologist\"", StringComparison.Ordinal) < html.IndexOf("aria-label=\"Examiner\"", StringComparison.Ordinal)
@@ -208,15 +205,14 @@ public static class ReportWorkflowTests
                         var before = (staff.Role, staff.Name, staff.UserRoleName, staff.UserId, staff.PrcLicenseNumber, staff.IsUserDeleted, Bytes: Convert.ToBase64String(staff.Signature!));
                         var expected = name.Trim();
                         if (role == AccountRoles.Mls && (expected == "Full Middle Name" || expected == "Full Middle Name ARMT")) expected += ", RMT";
-                        var profession = role == AccountRoles.Mls ? "Medical Technologist" : role;
                         var html = LabReportHtml.Build(entry);
-                        Contains(html, $"<div class=\"name\">{expected}</div><div class=\"license\">PRC License No. 0001234</div><div class=\"role\">{WebUtility.HtmlEncode(profession)}</div>",
-                            "Only known MLS roles gain RMT and the Medical Technologist profession, including deleted accounts");
+                        Contains(html, $"<div class=\"name\">{expected}</div><div class=\"license\">PRC License No. 0001234</div><div class=\"role\">Examiner</div>",
+                            "Only known MLS roles gain RMT, while the signing role remains Examiner, including deleted accounts");
                         Check(!html.Contains(LabSignatory.PathologistName + ", RMT", StringComparison.Ordinal), "Pathologist never gains RMT.");
                         Equal(before, (staff.Role, staff.Name, staff.UserRoleName, staff.UserId, staff.PrcLicenseNumber, staff.IsUserDeleted, Convert.ToBase64String(staff.Signature!)), "Report leaves every source signatory field unchanged");
                         Equal(html, LabReportHtml.Build(entry), "Repeated rendering is stable");
                         staff.Role = LabSignatory.Verifier;
-                        Contains(LabReportHtml.Build(entry), $"<div class=\"name\">{expected}</div><div class=\"license\">PRC License No. 0001234</div><div class=\"role\">{WebUtility.HtmlEncode(profession)}</div>",
+                        Contains(LabReportHtml.Build(entry), $"<div class=\"name\">{expected}</div><div class=\"license\">PRC License No. 0001234</div><div class=\"role\">Validator</div>",
                             "Validator uses the same role-conditional credential and duplicate rules");
                         Equal(name, staff.Name, "Validator rendering leaves the raw name unchanged");
                     }
@@ -265,7 +261,14 @@ public static class ReportWorkflowTests
         });
         await runner.RunAsync("PDF files: comma-separated patient name and full laboratory name", PdfExportTests.FileNames);
         await runner.RunAsync("PDF files: new naming preserves dated folders and duplicate protection", PdfExportTests.DuplicatePaths);
-        await runner.RunAsync("Report HTML: top margin matches both side margins", PdfExportTests.Layout);
+        await runner.RunAsync("PDF close: Yes waits for validated export/audit and ignores repeated close", PdfExportTests.CloseSaveWaitsForSuccessAsync);
+        await runner.RunAsync("PDF close: No waits for warning acknowledgement without saving", PdfExportTests.CloseNoWaitsForAcknowledgementAsync);
+        await runner.RunAsync("PDF close: Cancel and unsuccessful save stay open and prompt again", PdfExportTests.CloseCancelAndUnsuccessfulSaveStayOpenAsync);
+        await runner.RunAsync("PDF close: validation, export/audit and dialog errors stay visible and allow retry", PdfExportTests.CloseErrorsStayVisibleAndCanRetryAsync);
+        await runner.RunAsync("PDF close: expiry bypasses confirmation and stops subsequent operations", PdfExportTests.CloseExpiryStopsFurtherWorkAsync);
+        await runner.RunAsync("PDF auto-save: concurrent exports and racing files never overwrite existing PDFs", PdfExportTests.AutomaticSaveNeverOverwritesAsync);
+        await runner.RunAsync("PDF auto-save: failure and expiry leave no new PDF or temporary files", PdfExportTests.AutomaticSaveFailuresAndExpiryLeaveNoNewPdfAsync);
+        await runner.RunAsync("Report HTML: municipality line uses a 0.02 cm top margin in print and preview", PdfExportTests.Layout);
         await runner.RunAsync("Report HTML: an unreleased entry prints 'Not yet released'", () =>
         {
             var entry = Entry();
@@ -323,7 +326,8 @@ public static class ReportWorkflowTests
             foreach (var required in new[] { "charset=\"utf-8\"", "size: 8.5in 13in", "<thead", "table-header-group", "overflow-wrap", "pre-wrap", "END-SPECIMEN" })
                 Contains(html, required, "Printable local document");
             Check(!html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !html.Contains("<link", StringComparison.OrdinalIgnoreCase), "No executable or external assets.");
-            Check(!html.Contains("overflow: hidden", StringComparison.OrdinalIgnoreCase) && !html.Contains("max-height", StringComparison.OrdinalIgnoreCase), "No clipped print content.");
+            var contentStyles = System.Text.RegularExpressions.Regex.Replace(html, @"\.signature img\s*\{[^}]*\}", "");
+            Check(!contentStyles.Contains("overflow: hidden", StringComparison.OrdinalIgnoreCase) && !contentStyles.Contains("max-height", StringComparison.OrdinalIgnoreCase), "Only signature images may have a maximum height; patient and result content must not be clipped.");
         });
         await FileTestsAsync(runner);
         await runner.RunAsync("Report SQLite: migrated prerequisites and isolated fixture cleanup", () => IntegrationAsync(runner));
@@ -758,7 +762,7 @@ public static class ReportWorkflowTests
                     {
                         var slices = await LabAdminService.GetStatusAsync(actor, grouping);
                         Equal(expected.Count, slices.Count, "One slice per exact key");
-                        Equal((long)fixtures.Count, slices.Sum(slice => slice.Count), "Full dataset, never latest 200");
+                        Equal((long)expected.Values.Sum(ids => ids.Count), slices.Sum(slice => slice.Count), "Full matching dataset, never latest 200");
                         foreach (var slice in slices)
                         {
                             Check(expected.TryGetValue(slice.Key, out var ids), "No invented slice keys");

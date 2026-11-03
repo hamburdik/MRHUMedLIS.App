@@ -1,12 +1,14 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
+    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
 if (!(Test-Path $OutputDirectory -PathType Container)) { throw 'Output directory must exist.' }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
-Add-Type -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next/4.0.3/lib/net20/BCrypt.Net-Next.dll')
+$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+Add-Type -Path $bcryptDll.FullName
 Add-Type -TypeDefinition 'public static class AdminFrameSync { [System.Runtime.InteropServices.DllImport("dwmapi.dll")] public static extern int DwmFlush(); }'
 $fixture = 'adminui_' + [Guid]::NewGuid().ToString('N').Substring(0,16)
 $password = 'Ui!26-' + [Guid]::NewGuid().ToString('N')

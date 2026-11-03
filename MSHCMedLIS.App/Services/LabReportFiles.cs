@@ -5,6 +5,39 @@ namespace MSHCMedLIS.App.Services;
 
 public static class LabReportFiles
 {
+    public static async Task<string?> SaveNewPdfAsync(string root, DateTime saveDate, string fileName,
+        Func<string, Task<bool>> export, Func<bool> isExpired)
+    {
+        if (isExpired()) return null;
+        var path = SuggestPdfPath(root, saveDate, fileName);
+        var temporary = Path.Combine(Path.GetDirectoryName(path)!, $".pdf-{Guid.NewGuid():N}.tmp");
+        // Reserve only our temporary output. Native printing never receives an existing PDF path.
+        using (new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+        try
+        {
+            if (isExpired()) return null;
+            var generated = await export(temporary);
+            if (isExpired()) return null;
+            if (!generated || !File.Exists(temporary) || new FileInfo(temporary).Length == 0)
+                throw new IOException("The PDF was not generated. Check the configured folder and try again.");
+            while (true)
+            {
+                if (isExpired()) return null;
+                try
+                {
+                    // The final move, not the name suggestion, is the no-overwrite guarantee.
+                    File.Move(temporary, path, overwrite: false);
+                    return path;
+                }
+                catch (IOException) when (File.Exists(path) || Directory.Exists(path))
+                {
+                    path = SuggestPdfPath(root, saveDate, fileName);
+                }
+            }
+        }
+        finally { File.Delete(temporary); }
+    }
+
     public static string PdfBaseName(LabEntryRecord entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -35,7 +68,7 @@ public static class LabReportFiles
         for (var number = 1; ; number++)
         {
             var path = Path.Combine(directory, (number == 1 ? fileName : $"{fileName} ({number})") + ".pdf");
-            if (!File.Exists(path)) return path;
+            if (!File.Exists(path) && !Directory.Exists(path)) return path;
         }
     }
 }

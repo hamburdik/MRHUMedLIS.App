@@ -1,5 +1,6 @@
 using BCryptHasher = BCrypt.Net.BCrypt;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -28,9 +29,10 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AccountSession.End();
         WindowBranding.Apply(this, "Login");
-        SetWindowSize(460, 700);
+        SetWindowSize(460, 750);
         CenterOnScreen();
         RegenerateCaptcha();
+        VersionText.Text = "v" + GetType().Assembly.GetName().Version?.ToString(3);
     }
 
     private void SetWindowSize(int width, int height)
@@ -169,15 +171,26 @@ public sealed partial class MainWindow : Window
             if (user.RoleName is not (AccountRoles.Mls or AccountRoles.Administrator or AccountRoles.Superuser))
                 throw new InvalidOperationException("This account has no authorized landing page.");
 
+            // Seeded privileged accounts ship with repository-known passwords and cannot open the app
+            // until the password is replaced.
+            if (DatabaseService.UsesDefaultSeedPassword(user) &&
+                !await ChangeInitialPasswordAsync(user.Id, password))
+            {
+                await ShowMessageAsync("Initial password required",
+                    "This account still uses its initial password. Sign in again after setting a new one.");
+                RegenerateCaptcha();
+                return;
+            }
+
             await AccountSession.StartAsync(user.Id);
             var actorId = user.Id;
+            user.PasswordHash = string.Empty;
             await Task.Run(async () =>
             {
                 using var connection = new SqliteConnection(AppConfig.ConnectionString);
                 await connection.OpenAsync();
                 await AuditService.RecordAsync(connection, null, actorId, "Login");
             });
-            user.PasswordHash = string.Empty;
             Window landing = user.RoleName == AccountRoles.Mls ? new LabEntryWindow(user) : new AdministratorWindow(user);
             landing.Activate();
             Close();
@@ -205,6 +218,56 @@ public sealed partial class MainWindow : Window
         var registerWindow = new RegisterWindow();
         registerWindow.Activate();
         Close();
+    }
+
+    private async Task<bool> ChangeInitialPasswordAsync(int userId, string currentPassword)
+    {
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var newPassword = new PasswordBox { Header = "New password (at least 8 characters)", MaxLength = 72 };
+        var confirmPassword = new PasswordBox { Header = "Confirm new password", MaxLength = 72 };
+        AutomationProperties.SetAutomationId(newPassword, "InitialPasswordInput");
+        AutomationProperties.SetAutomationId(confirmPassword, "InitialPasswordConfirmInput");
+        AutomationProperties.SetAutomationId(status, "InitialPasswordStatusText");
+        var form = new StackPanel { Spacing = 12 };
+        form.Children.Add(new TextBlock
+        {
+            Text = "This account is still using the password it was created with. Set a new password before the laboratory data is opened.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        form.Children.Add(status);
+        form.Children.Add(newPassword);
+        form.Children.Add(confirmPassword);
+        var changed = false;
+        var dialog = new ContentDialog
+        {
+            Title = "Set a new password",
+            Content = new ScrollViewer { Content = form, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            PrimaryButtonText = "Change password",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (newPassword.Password != confirmPassword.Password)
+            {
+                status.Text = "The new passwords do not match.";
+                return;
+            }
+            try
+            {
+                await Task.Run(() => DatabaseService.ChangeOwnDefaultPasswordAsync(userId, currentPassword, newPassword.Password));
+                changed = true;
+                dialog.Hide();
+            }
+            catch (Exception ex)
+            {
+                status.Text = ex.Message;
+            }
+        };
+        await dialog.ShowAsync();
+        return changed;
     }
 
     private async Task ShowMessageAsync(string title, string message)

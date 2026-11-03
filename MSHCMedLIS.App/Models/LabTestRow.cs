@@ -27,6 +27,8 @@ public sealed class LabTestRow : INotifyPropertyChanged
     public string AfbField { get => _afbField; set => Set(ref _afbField, value); }
 
     public int TemplateColumn { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsBoldResult { get; init; }
     public bool IsTestEditable { get; init; }
     public bool IsTestReadOnly => !IsTestEditable;
     public bool IsSkinSlitSmearSite { get; init; }
@@ -43,6 +45,7 @@ public sealed class LabTestRow : INotifyPropertyChanged
     public bool HasAfbField { get; init; }
     public IReadOnlyList<string> DescriptionChoices { get; init; } = [];
     public IReadOnlyList<string> AfbFieldChoices { get; init; } = [];
+    public bool HasReferenceRangeColumn => !IsSkinSlitSmearSite;
 
     private string _differentialTotal = string.Empty;
 

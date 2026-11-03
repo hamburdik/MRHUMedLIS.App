@@ -2,15 +2,40 @@ namespace MSHCMedLIS.App.Models;
 
 public sealed class LabRequest
 {
+    private string _firstName = string.Empty;
+    private string _middleName = string.Empty;
+    private string _lastName = string.Empty;
+    private string _suffix = string.Empty;
+    private string _patientAddress = string.Empty;
+
     public Guid SubmissionId { get; set; } = Guid.NewGuid();
     public string LaboratoryCode { get; set; } = string.Empty;
-    public string FirstName { get; set; } = string.Empty;
-    public string MiddleName { get; set; } = string.Empty;
-    public string LastName { get; set; } = string.Empty;
-    public string Suffix { get; set; } = string.Empty;
-    public string PatientName => string.Join(" ", new[] { FirstName, MiddleName, LastName, Suffix }
-        .Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part.Trim()));
-    public string PatientAddress { get; set; } = string.Empty;
+    public string FirstName
+    {
+        get => _firstName;
+        set => _firstName = PatientTextField.ProperCase(value);
+    }
+    public string MiddleName
+    {
+        get => _middleName;
+        set => _middleName = PatientTextField.ProperCase(value);
+    }
+    public string LastName
+    {
+        get => _lastName;
+        set => _lastName = PatientTextField.ProperCase(value);
+    }
+    public string Suffix
+    {
+        get => _suffix;
+        set => _suffix = PatientTextField.ProperCase(value, isSuffix: true);
+    }
+    public string PatientName => PatientTextField.ComposeName(FirstName, MiddleName, LastName, Suffix);
+    public string PatientAddress
+    {
+        get => _patientAddress;
+        set => _patientAddress = PatientTextField.ProperCase(value);
+    }
     public DateTime DateOfBirth { get; set; }
     public string Sex { get; set; } = string.Empty;
     public string PregnancyStatus { get; set; } = string.Empty;

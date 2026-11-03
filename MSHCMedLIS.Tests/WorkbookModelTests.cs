@@ -59,6 +59,28 @@ internal static class WorkbookModelTests
                 }
             });
         }
+        await runner.RunAsync("Workbook: only supported REMARKS inputs are bold and styling never enters saved data", () =>
+        {
+            foreach (var category in LaboratoryCategory.All)
+            {
+                var rows = category.CreateRows();
+                foreach (var row in rows)
+                {
+                    var expected = category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" && row.Test == "REMARKS";
+                    Equal(expected, row.IsBoldResult);
+                    Check(!System.Text.Json.JsonSerializer.Serialize(row).Contains("\"IsBoldResult\"", StringComparison.Ordinal), "Presentation flags must not change serialized results or submission hashes.");
+                }
+                if (LaboratoryCategory.EntryOptions.Contains(category))
+                {
+                    var draft = new EntryDraftLab { Code = category.Code, Rows = rows.Select(EntryDraftRow.Capture).ToList() };
+                    var restored = draft.RestoreRows("Female");
+                    foreach (var row in restored)
+                        Equal(category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" && row.Test == "REMARKS",
+                            row.IsBoldResult);
+                }
+            }
+            Check(Rows("LABURIA").All(row => row.Test != "REMARKS"), "Urinalysis must not gain a new field or layout change.");
+        });
         await runner.RunAsync("Workbook: reference dropdowns normalize quotes and numeric cells", () =>
         {
             Equal("O+|A+|B+|AB+|O-|A-|B-|AB-", string.Join('|', LaboratoryReferenceData.BloodTypes));
@@ -287,7 +309,7 @@ internal static class WorkbookModelTests
                 Equal(16, row.ResultChoices.Count);
                 Check(row.ResultChoices.SequenceEqual(LaboratoryReferenceData.List("C", 32, 47)), "Site result suggestions retain workbook order.");
                 Check(row.DescriptionChoices.SequenceEqual(LaboratoryCategory.SkinSlitSmearDescriptions), "Site descriptions offer the three fixed findings.");
-                Check(row.AfbFieldChoices.SequenceEqual(LaboratoryReferenceData.List("D", 34, 35)), "AFB suggestions retain workbook order.");
+                Check(row.AfbFieldChoices.SequenceEqual(new[] { "1 field", "10 fields", "100 fields", "no bacilli in 100 fields" }), "AFB suggestions retain the configured field counts in order.");
                 Check(row.IsSkinSlitSmearSite && row.IsTestEditable && !row.IsTestReadOnly, "Every site can be renamed or removed.");
                 Check(row.HasDescription && row.HasInlineDescription && !row.HasSeparateDescription, "Site descriptions appear only beneath TEST.");
                 Check(!row.IsRemovableFecalSmear && !row.IsUnitEditable, "Sites do not inherit fecal smear controls.");
@@ -386,6 +408,13 @@ internal static class WorkbookModelTests
             Equal("RIGHT EARLOBE", fresh[1].Test);
             Check(fresh.All(row => row.Result.Length == 0 && row.Description.Length == 0 && row.AfbField.Length == 0), "Fresh drafts do not inherit site edits.");
             Check(Rows("LABSTOE").All(row => !row.IsSkinSlitSmearSite), "Fecalysis drafts do not inherit skin sites.");
+        });
+        await runner.RunAsync("Workbook: Gram stain maps result and remarks to their bundled label anchors", () =>
+        {
+            var category = LaboratoryCategory.All.Single(category => category.Code == "LABGRAM");
+            Equal("A13/B13|A16/B16", string.Join('|', category.Fields.Select(field => $"{field.LabelCell}/{field.ResultCell}")));
+            Equal("RESULT:", category.Worksheet.Cell("A13"));
+            Equal("REMARKS:", category.Worksheet.Cell("A16"));
         });
         await runner.RunAsync("Workbook: fecalysis and Gram findings use supplied reference lists", () =>
         {
@@ -524,7 +553,7 @@ internal static class WorkbookModelTests
             var category = LaboratoryCategory.All.Single(category => category.Code == "LABIMSER");
             var rows = category.CreateRows();
             Equal(8, rows.Count);
-            Equal("HBsAG|Rapid Syphilisis Test|HIV 1/2|Dengue NS1 Antigen|Dengue IgG|Dengue IgM|Typhidot|Rapid Malaria Test",
+            Equal("HBsAG|Rapid Syphilis Test|HIV 1/2|Dengue NS1 Antigen|Dengue IgG|Dengue IgM|Typhidot|Rapid Malaria Test",
                 string.Join('|', rows.Select(row => row.Test)));
             Equal("A14/D14|A15/D15|A16/D16|A17/D17|A18/D18|A19/D19|A20/D20|A21/D21",
                 string.Join('|', category.Fields.Select(field => $"{field.LabelCell}/{field.ResultCell}")));

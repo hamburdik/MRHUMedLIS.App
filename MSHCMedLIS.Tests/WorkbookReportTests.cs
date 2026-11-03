@@ -10,8 +10,8 @@ public static class WorkbookReportTests
     private static readonly (string Code, string Sheet, int LastRow, int Columns)[] Layouts =
     [
         ("LABCLCH", "CHEM", 28, 4), ("LABHEMA", "HEMA", 26, 6), ("LABHGB", "HGB only", 26, 6),
-        ("LABURIA", "UA", 30, 6), ("LABSTOE", "STOOL EXAM", 20, 5), ("LABASSS", "SSS", 21, 4),
-        ("LABGRAM", "GRAM STAIN", 18, 4), ("LABIMSER", "SERO", 21, 4), ("LABCODP", "SERO", 20, 4)
+        ("LABURIA", "UA", 29, 6), ("LABSTOE", "STOOL EXAM", 20, 5), ("LABASSS", "SSS", 22, 4),
+        ("LABGRAM", "GRAM STAIN", 17, 4), ("LABIMSER", "SERO", 21, 4), ("LABCODP", "SERO", 20, 4)
     ];
 
     // Pure HTML/model tests: no application startup, login, configuration or database access.
@@ -39,20 +39,28 @@ public static class WorkbookReportTests
                 var html = LabReportHtml.Build(entry);
                 var table = Worksheet(html);
                 Equal(layout.Sheet, (string?)table.Attribute("data-sheet"), "Worksheet name");
+                var compact = layout.Code is "LABCLCH" or "LABHEMA" or "LABHGB";
+                int[] omitted = layout.Code switch { "LABCLCH" => [17, 20, 23, 25, 27], "LABHEMA" or "LABHGB" => [15], _ => [] };
                 Check(table.Elements("tbody").Single().Elements("tr").Select(row => (int)row.Attribute("data-row")!)
-                    .SequenceEqual(Enumerable.Range(12, layout.LastRow - 11)), "Only the requested result rows are copied.");
+                    .SequenceEqual(Enumerable.Range(13, layout.LastRow - 12).Except(omitted)), "Only result rows remain, without redundant heading and alternate-reference rows.");
                 Equal(layout.Columns, table.Element("colgroup")!.Elements("col").Count(), "Column count");
-                var widths = Enumerable.Range(1, layout.Columns).Select(column => category.Worksheet.ColumnWidths.GetValueOrDefault(column, 8.43)).ToArray();
-                var printedWidths = table.Element("colgroup")!.Elements("col").Select(column => double.Parse(
-                    ((string)column.Attribute("style")!)[6..^1], CultureInfo.InvariantCulture)).ToArray();
-                for (var index = 0; index < widths.Length; index++)
-                    Check(Math.Abs(100 * widths[index] / widths.Sum() - printedWidths[index]) < 0.000001, "Workbook column proportions are preserved.");
+                if (compact)
+                    Check(table.Element("colgroup")!.Elements("col").All(column => column.Attribute("style") is null), "Compact columns size from their contents, not workbook percentages.");
+                else
+                {
+                    var widths = Enumerable.Range(1, layout.Columns).Select(column => category.Worksheet.ColumnWidths.GetValueOrDefault(column, 8.43)).ToArray();
+                    var printedWidths = table.Element("colgroup")!.Elements("col").Select(column => double.Parse(
+                        ((string)column.Attribute("style")!)[6..^1], CultureInfo.InvariantCulture)).ToArray();
+                    for (var index = 0; index < widths.Length; index++)
+                        Check(Math.Abs(100 * widths[index] / widths.Sum() - printedWidths[index]) < 0.000001, "Other workbook column proportions are preserved.");
+                }
                 foreach (var mergeText in category.Worksheet.Merges)
                 {
                     var parts = mergeText.Split(':');
                     var first = Coordinate(parts[0]);
                     var last = Coordinate(parts[^1]);
-                    if (first.Row < 12 || last.Row > layout.LastRow || last.Column > layout.Columns) continue;
+                    if (first.Row < 13 || last.Row > layout.LastRow || last.Column > layout.Columns || omitted.Contains(first.Row)) continue;
+                    if (layout.Code == "LABASSS" && first.Row == 13 || layout.Code == "LABHEMA" && mergeText == "E24:F26") continue;
                     if (layout.Code == "LABIMSER" && last.Row >= 21)
                     {
                         Equal(3, (int?)Cell(table, "A21").Attribute("colspan"), "Old footer merges become one test-label cell");
@@ -62,7 +70,7 @@ public static class WorkbookReportTests
                     }
                     var cell = Cell(table, parts[0]);
                     Equal(last.Column - first.Column + 1, (int?)cell.Attribute("colspan") ?? 1, "Column merge " + mergeText);
-                    Equal(last.Row - first.Row + 1, (int?)cell.Attribute("rowspan") ?? 1, "Row merge " + mergeText);
+                    Equal(last.Row - first.Row + 1 - omitted.Count(row => row >= first.Row && row <= last.Row), (int?)cell.Attribute("rowspan") ?? 1, "Row merge shrinks around removed reference rows " + mergeText);
                     for (var row = first.Row; row <= last.Row; row++)
                         for (var column = first.Column; column <= last.Column; column++)
                             if (row != first.Row || column != first.Column)
@@ -71,18 +79,21 @@ public static class WorkbookReportTests
                 foreach (var field in fields)
                 {
                     var row = entry.Results.Single(item => item.Test == field.Test);
-                    var resultCell = Cell(table, field.ResultCell);
+                    var resultCell = Cell(table, ReportResultCell(layout.Code, field));
                     Contains(resultCell.Value, row.Result, "Result is mapped by saved test, not saved position");
                     if (layout.Code == "LABSTOE")
                         Equal(row.Unit, Cell(table, field.ResultCell switch { "C18" => "E17", "C20" => "E19", _ => "E" + Coordinate(field.ResultCell).Row }).Value, "Saved fecal unit");
+                    else if (layout.Code == "LABURIA")
+                        Check(!resultCell.Value.Contains(row.Unit, StringComparison.Ordinal), "Urinalysis units are not printed");
                     else Contains(resultCell.Value, row.Unit, "Saved unit");
                     Contains(field.DescriptionCell is { } description ? Cell(table, description).Value : resultCell.Value, row.Description, "Saved description");
                     Contains(field.AfbCell is { } afb ? Cell(table, afb).Value : resultCell.Value, row.AfbField, "Saved AFB field");
                     if (field.ReferenceCells.Length == 0) Contains(resultCell.Value, row.ReferenceRange, "Reference without a dedicated cell is retained");
+                    else if (compact) Equal(row.ReferenceRange.Replace("\n", " | "), Cell(table, field.ReferenceCells[0]).Value, "Every saved reference line shares the first reference cell");
                     else Equal(row.ReferenceRange, string.Join("\n", field.ReferenceCells.Select(address => Cell(table, address).Value)), "All saved reference lines");
                 }
                 Check(!table.Value.Contains("LOIS CAITLIN", StringComparison.Ordinal) && !table.Value.Contains("PRC No.", StringComparison.Ordinal), "Workbook signatories are outside the copied result area.");
-                if (layout.Code == "LABGRAM") Equal(entry.Specimen, Cell(table, "B14").Value, "Gram specimen");
+                if (layout.Code == "LABGRAM") Check(!table.Value.Contains(entry.Specimen, StringComparison.Ordinal), "Gram specimen is not repeated in the result area");
             });
             await runner.RunAsync($"Workbook report: empty {layout.Code} displays no test details", () =>
             {
@@ -90,6 +101,7 @@ public static class WorkbookReportTests
                 Contains(html, "No test results entered.", "Empty report message");
                 Check(!html.Contains("aria-label=\"Saved laboratory results\"", StringComparison.Ordinal), "Empty report has no result table.");
             });
+            if (layout.Code != "LABURIA")
             await runner.RunAsync($"Workbook report: partial {layout.Code} displays only tests with entered data", () =>
             {
                 var entry = Entry(layout.Code);
@@ -129,7 +141,7 @@ public static class WorkbookReportTests
                 Check(!html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !html.Contains("<img src='https", StringComparison.OrdinalIgnoreCase), "Saved data cannot become markup.");
                 foreach (var field in Category(layout.Code).Fields)
                 {
-                    var result = Cell(table, field.ResultCell);
+                    var result = Cell(table, ReportResultCell(layout.Code, field));
                     Contains(result.Value, unsafeText, "Encoded result round-trips");
                     Contains(result.Value, "Section" + unsafeText, "Modified saved section is not discarded");
                     Contains(field.DescriptionCell is { } description ? Cell(table, description).Value : result.Value, unsafeText, "Description round-trips");
@@ -137,6 +149,47 @@ public static class WorkbookReportTests
                 }
             });
         }
+
+        foreach (var code in new[] { "LABGRAM", "LABCLCH", "LABHEMA", "LABHGB" })
+            await runner.RunAsync($"Workbook report: {code} REMARKS values are bold without changing saved characters", () =>
+            {
+                foreach (var value in new[] { "Mixed CASE remark", "123.45", "  aB <5 & >2 +/% #µ  \nNext line" })
+                {
+                    var entry = Entry(code);
+                    foreach (var row in entry.Results) row.Result = "Other finding";
+                    entry.Results.Single(row => row.Test == "REMARKS").Result = value;
+                    entry.Results = entry.Results.Select(SavedCopy).ToList();
+                    var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
+                    var html = LabReportHtml.Build(entry);
+                    var table = Worksheet(html);
+                    var result = Cell(table, ReportResultCell(code, Category(code).Fields.Single(field => field.Test == "REMARKS")))
+                        .Elements("span").First();
+                    Equal(value, result.Value, "Entire remarks value retains case, whitespace and symbols");
+                    Check(((string?)result.Attribute("class"))?.Split(' ').Contains("remarks-value") == true, "Remarks result has bold styling");
+                    Contains(html, ".remarks-value { font-weight: bold; }", "Bold applies to screen and print");
+                    Equal(1, table.Descendants().Count(element => ((string?)element.Attribute("class"))?.Split(' ').Contains("remarks-value") == true),
+                        "Only the remarks value is restyled");
+                    Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Rendering never mutates saved results");
+                }
+            });
+        foreach (var (code, bold) in new[]
+                 {
+                     ("LABGRAM", true), ("LABCLCH", true), ("LABHEMA", true), ("LABHGB", true), ("LABURIA", true),
+                     ("LABSTOE", false), ("LABASSS", false), ("LABIMSER", false), ("LABMAHP", false), ("LABCODP", false), ("LEGACY", false)
+                 })
+            await runner.RunAsync($"Workbook report: partial and historical {code} remarks use only the requested bold scope", () =>
+            {
+                var entry = Entry(code);
+                const string value = "MiXeD <saved & unchanged> 123.45 +/% #";
+                entry.Results = [new() { Test = "REMARKS", Result = value }, new() { Test = "Other", Result = "Other 123" }];
+                var html = LabReportHtml.Build(entry);
+                var table = XDocument.Parse(TableFragment(html, "<table aria-label=\"Saved laboratory results\"")).Root!;
+                var cells = table.Element("tbody")!.Elements("tr").Select(row => row.Elements("td").ElementAt(1)).ToArray();
+                Equal(value, cells[0].Value, "Historical remarks are preserved exactly");
+                Equal(bold, ((string?)cells[0].Attribute("class"))?.Split(' ').Contains("remarks-value") == true, "Only specified laboratories have bold remarks");
+                Check(!((string?)cells[1].Attribute("class"))!.Contains("remarks-value", StringComparison.Ordinal), "Other results keep their styling");
+                Equal(value, entry.Results[0].Result, "Stored remarks remain unchanged");
+            });
 
         await runner.RunAsync("Workbook report: retired entry categories retain historical names and saved report mappings", () =>
         {
@@ -343,7 +396,7 @@ public static class WorkbookReportTests
         });
         await runner.RunAsync("Workbook report: all eight current SERO labels and saved findings include row 21 without footer artifacts", () =>
         {
-            string[] tests = ["HBsAG", "Rapid Syphilisis Test", "HIV 1/2", "Dengue NS1 Antigen", "Dengue IgG", "Dengue IgM", "Typhidot", "Rapid Malaria Test"];
+            string[] tests = ["HBsAG", "Rapid Syphilis Test", "HIV 1/2", "Dengue NS1 Antigen", "Dengue IgG", "Dengue IgM", "Typhidot", "Rapid Malaria Test"];
             var entry = Entry("LABIMSER");
             Equal(8, entry.Results.Count, "Eight current serology tests");
             Check(tests.SequenceEqual(entry.Results.Select(row => row.Test)), "Current exact test labels and order");
@@ -396,6 +449,324 @@ public static class WorkbookReportTests
             foreach (var added in new[] { "HBsAG", "Rapid Syphilisis Test", "Typhidot", "Rapid Malaria Test" })
                 Check(!html.Contains(">" + added + "<", StringComparison.Ordinal), "Current panel cannot overwrite or add tests to historical panels.");
         });
+        await runner.RunAsync("Compact reports: sex-specific reference ranges share one row without changing saved values", () =>
+        {
+            foreach (var code in new[] { "LABHEMA", "LABHGB", "LABCLCH" })
+                foreach (var sex in new[] { "Female", "Male", "" })
+                {
+                    var entry = Entry(code);
+                    entry.Sex = sex;
+                    foreach (var row in entry.Results) row.Result = "Saved finding";
+                    var field = Category(code).Fields.First(item => item.FemaleCell is not null);
+                    var saved = entry.Results.Single(row => row.Test == field.Test);
+                    saved.Result = "125";
+                    saved.ReferenceRange = "Male=140-170 g/L\r\nFemale=120-140 g/L";
+                    var before = saved.ReferenceRange;
+                    var table = Worksheet(LabReportHtml.Build(entry));
+                    Equal("Male=140-170 g/L | Female=120-140 g/L", Cell(table, field.ReferenceCells[0]).Value, "Inline references use only a text pipe separator");
+                    Equal("125", Cell(table, field.ResultCell).Value, "The saved result stays alongside both ranges for every sex");
+                    Check(!table.Descendants("tr").Any(row => (int?)row.Attribute("data-row") == Coordinate(field.FemaleCell!).Row), "The redundant alternate-sex row is removed");
+                    Equal(before, saved.ReferenceRange, "Formatting never rewrites saved references");
+                }
+        });
+        await runner.RunAsync("Compact reports: partial chemistry ranges retain all labelled intervals and encoded text", () =>
+        {
+            var entry = Entry("LABCLCH");
+            var saved = entry.Results.Single(row => row.Test == "Fasting Blood Glucose");
+            saved.Result = "95";
+            saved.ReferenceRange = "Normal: <100 mg/dL        Pre-diabetes: 100-125 mg/dL\nDiabetes: >125 mg/dL\r\n\r\nSaved <note> & qualifier";
+            var before = saved.ReferenceRange;
+            var table = XDocument.Parse(TableFragment(LabReportHtml.Build(entry), "<table aria-label=\"Saved laboratory results\"")).Root!;
+            var reference = table.Descendants("td").Single(cell => (string?)cell.Attribute("class") == "reference-range");
+            Equal("Normal: <100 mg/dL | Pre-diabetes: 100-125 mg/dL | Diabetes: >125 mg/dL | Saved <note> & qualifier", reference.Value, "All saved reference intervals survive compact formatting");
+            Equal(before, saved.ReferenceRange, "The source reference is unchanged");
+        });
+        await runner.RunAsync("Report headings: every category includes its laboratory name and omits the redundant findings row", () =>
+        {
+            foreach (var category in LaboratoryCategory.All)
+            {
+                var entry = Entry(category.Code);
+                foreach (var row in entry.Results) row.Result = "Saved finding";
+                var html = LabReportHtml.Build(entry);
+                Contains(html, "<h3>" + WebUtility.HtmlEncode(category.Name) + "</h3>", "Laboratory type is present, including URINALYSIS");
+                Check(!html.Contains("data-row=\"12\"", StringComparison.Ordinal), "The redundant worksheet heading row is not emitted");
+                Check(!Regex.IsMatch(html, @">\s*FINDINGS\s*:?\s*<", RegexOptions.IgnoreCase), "No static FINDINGS label remains");
+                Equal(1, Regex.Matches(html, "role=\"separator\"").Count, "Exactly one patient/results separator remains");
+            }
+        });
+        await runner.RunAsync("Report tables: result grids are borderless while the patient separator and signatures remain", () =>
+        {
+            var html = LabReportHtml.Build(Entry("LABCLCH"));
+            var cells = Regex.Match(html, @"th, td\s*\{([^}]+)\}").Groups[1].Value;
+            Contains(cells, "border: none;", "All default result cells are borderless");
+            Check(!Regex.IsMatch(html, @"\.worksheet[^{}]*\{[^}]*border-(top|bottom):"), "Worksheet headings cannot draw a duplicate separator");
+            Contains(html, ".result-divider { border-top:", "The single patient/results separator remains");
+            Contains(html, ".signatory .name {", "Signature name lines remain");
+        });
+        await runner.RunAsync("Gram stain: updated Excel layout starts with result and omits duplicate specimen", () =>
+        {
+            var entry = Entry("LABGRAM");
+            entry.Specimen = "Whole blood";
+            entry.Results.Single(row => row.Test == "RESULT").Result = "Saved <finding> & result";
+            entry.Results.Single(row => row.Test == "REMARKS").Result = "Saved <remarks> & note";
+            entry.Results = entry.Results.Select(SavedCopy).Reverse().ToList();
+            var html = LabReportHtml.Build(entry);
+            var table = Worksheet(html);
+            Equal("RESULT:", Cell(table, "A13").Value, "Result is the first worksheet label");
+            Equal("Saved <finding> & result", Cell(table, "B13").Value, "Saved result uses the updated Excel anchor");
+            Equal("REMARKS:", Cell(table, "A16").Value, "Remarks move up with the template");
+            Equal("Saved <remarks> & note", Cell(table, "B16").Value, "Saved remarks use the updated Excel anchor");
+            Check(!table.Value.Contains("SPECIMEN:", StringComparison.OrdinalIgnoreCase) && !table.Value.Contains(entry.Specimen, StringComparison.Ordinal),
+                "No separate specimen label or value remains in the result area");
+            Equal(1, Regex.Matches(html, "Whole blood").Count, "Specimen remains only in the patient-details section");
+            Check(!table.Descendants("finding").Any() && !table.Descendants("remarks").Any(), "Saved findings stay encoded");
+        });
+        await runner.RunAsync("Gram stain: patient specimen stays bold in full, partial and empty reports only for Gram stain", () =>
+        {
+            foreach (var code in new[] { "LABGRAM", "LABURIA" })
+                foreach (var filled in new[] { 0, 1, 2 })
+                {
+                    var entry = Entry(code);
+                    entry.Specimen = "Whole blood <saved> & specimen";
+                    for (var index = 0; index < filled; index++) entry.Results[index].Result = "Saved finding";
+                    var patient = XDocument.Parse(TableFragment(LabReportHtml.Build(entry), "<table class=\"patient\"")).Root!;
+                    var specimen = patient.Descendants("td").Single(cell => cell.Element("span")?.Value == "Specimen");
+                    Equal(entry.Specimen, specimen.Elements("span").Last().Value, "Patient specimen stays HTML encoded");
+                    Equal(code == "LABGRAM", specimen.Descendants("strong").Any(), "Gram specimen emphasis is independent of worksheet selection");
+                }
+        });
+        await runner.RunAsync("Immunoserology: test names are regular weight while TEST stays a heading", () =>
+        {
+            var entry = Entry("LABIMSER");
+            foreach (var row in entry.Results) row.Result = "NONREACTIVE";
+            var table = Worksheet(LabReportHtml.Build(entry));
+            Equal("th", Cell(table, "A13").Name.LocalName, "TEST remains a bold column heading");
+            Equal("TEST", Cell(table, "A13").Value, "TEST heading text");
+            for (var row = 14; row <= 21; row++)
+            {
+                var cell = Cell(table, "A" + row);
+                Equal("td", cell.Name.LocalName, "Test names are ordinary cells");
+                Check(!((string?)cell.Attribute("class") ?? "").Contains("worksheet-label", StringComparison.Ordinal), "Test names do not inherit bold label styling");
+            }
+        });
+        await runner.RunAsync("Skin slit smear: updated workbook spacer and site coordinates preserve saved findings", () =>
+        {
+            var entry = Entry("LABASSS");
+            foreach (var row in entry.Results)
+            {
+                row.Result = "Saved " + row.Test;
+                if (row.Test is not ("ONGOING TREATMENT" or "RESULT"))
+                {
+                    row.Description = "Description " + row.Test;
+                    row.AfbField = "AFB " + row.Test;
+                }
+            }
+            entry.Results = entry.Results.Select(SavedCopy).Reverse().ToList();
+            var table = Worksheet(LabReportHtml.Build(entry));
+            Equal("ONGOING TREATMENT:", Cell(table, "A13").Value, "Treatment stays above the gap");
+            var spacer = table.Descendants("tr").Single(row => (string?)row.Attribute("data-row") == "14");
+            Equal("", spacer.Value, "Workbook blank row is not filled by old site labels");
+            Contains((string?)spacer.Attribute("style") ?? "", "height:20.25pt", "Gap retains the workbook row height");
+            foreach (var (address, label) in new[] { ("A15", "SITE"), ("B15", "DESCRIPTION"), ("C15", "BACTERIOLOGICAL INDEX"), ("D15", "AFB FIELD") })
+            {
+                Equal(label, Cell(table, address).Value, "Workbook column heading is not overwritten by a saved finding");
+                Equal("th", Cell(table, address).Name.LocalName, "Site header uses its new row");
+            }
+            string[] sites = ["RIGHT EARLOBE", "LEFT EARLOBE", "RIGHT FOREARM", "LEFT FOREARM", "RIGHT LEG", "LEFT LEG"];
+            for (var index = 0; index < sites.Length; index++)
+            {
+                var row = index + 16;
+                Equal(sites[index], Cell(table, "A" + row).Value, "Each site keeps its own label");
+                Equal("Description " + sites[index], Cell(table, "B" + row).Value, "Saved description matches site");
+                Equal("Saved " + sites[index], Cell(table, "C" + row).Value, "Saved result matches site");
+                Equal("AFB " + sites[index], Cell(table, "D" + row).Value, "Saved AFB matches site");
+            }
+            Equal("RESULT", Cell(table, "C22").Value, "Final result label moves with the worksheet");
+            Equal("Saved RESULT", Cell(table, "D22").Value, "Final saved result is not truncated");
+        });
+        foreach (var (code, normal, bold) in new[]
+        {
+            ("LABCLCH", new[] { "A14", "A15", "A16", "A18", "A19", "A21", "A22", "A24", "A26" }, new[] { "A28" }),
+            ("LABSTOE", new[] { "A15", "A16" }, new[] { "A14", "A17", "A19" }),
+            ("LABASSS", new[] { "A16", "A17", "A18", "A19", "A20", "A21" }, new[] { "A13", "C22" })
+        })
+            await runner.RunAsync($"Workbook report: {code} uses only the requested bold labels", () =>
+            {
+                var entry = Entry(code);
+                foreach (var row in entry.Results) row.Result = "Unchanged <finding> & 123";
+                var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
+                var table = Worksheet(LabReportHtml.Build(entry));
+                foreach (var address in normal)
+                    Check(!((string?)Cell(table, address).Attribute("class") ?? "").Split(' ').Contains("worksheet-label"),
+                        "Normal-weight label at " + address);
+                foreach (var address in bold)
+                    Check(((string?)Cell(table, address).Attribute("class") ?? "").Split(' ').Contains("worksheet-label"),
+                        "Bold label at " + address);
+                Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Formatting preserves stored results");
+            });
+
+        await runner.RunAsync("Clinical chemistry: historical REMARKS labels stay bold while test descriptions stay normal", () =>
+        {
+            var entry = Entry("LABCLCH");
+            entry.Results = [new() { Test = "Cholesterol", Result = "100" }, new() { Test = "REMARKS", Result = "MiXeD 123 <saved>" }];
+            var table = XDocument.Parse(TableFragment(LabReportHtml.Build(entry), "<table aria-label=\"Saved laboratory results\"")).Root!;
+            var rows = table.Element("tbody")!.Elements("tr").ToArray();
+            Check(!rows[0].Elements("td").First().Descendants("strong").Any(), "Ordinary test descriptions stay normal");
+            Equal("REMARKS", rows[1].Elements("td").First().Element("strong")?.Value, "Historical remarks label is bold");
+            Equal("MiXeD 123 <saved>", rows[1].Elements("td").ElementAt(1).Value, "Remarks value remains exact");
+        });
+
+        await runner.RunAsync("Urinalysis: partially filled standard reports keep worksheet positions and empty fields without units", () =>
+        {
+            var entry = Entry("LABURIA");
+            var values = new Dictionary<string, string>
+            {
+                ["Color"] = "Yellow", ["Transparency"] = "Hazy", ["pH"] = "6", ["Specific Gravity"] = "1.025",
+                ["Protein"] = "Negative", ["Glucose"] = "Negative", ["RBC"] = "0-2", ["Pus Cells"] = "0-2",
+                ["Mucus Threads"] = "Moderate", ["Epithelial Cells"] = "Moderate"
+            };
+            foreach (var row in entry.Results)
+            {
+                row.Result = values.GetValueOrDefault(row.Test, "");
+                row.Unit = "/hpf <saved unit>";
+            }
+            entry.Results = entry.Results.Select(SavedCopy).Reverse().ToList();
+            var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
+            var html = LabReportHtml.Build(entry);
+            var table = Worksheet(html);
+            Equal("UA", (string?)table.Attribute("data-sheet"), "Partial urinalysis retains its worksheet");
+            foreach (var (address, value) in new[]
+            {
+                ("C13", "Yellow"), ("C14", "Hazy"), ("C15", "6"), ("C16", "1.025"), ("C19", "Negative"),
+                ("C20", "Negative"), ("C27", "0-2"), ("C28", "0-2"), ("F13", "Moderate"), ("F14", "Moderate"),
+                ("C23", ""), ("C24", ""), ("C25", ""), ("F17", ""), ("F22", ""), ("F24", ""), ("E29", "")
+            }) Equal(value, Cell(table, address).Value, "Saved or blank result at " + address);
+            Contains(Cell(table, "E22").Value, "Amorphous", "Blank-result labels remain present");
+            Check(!table.Value.Contains("/hpf", StringComparison.Ordinal), "No worksheet unit values");
+            Check(!html.Contains("<th scope=\"col\">Unit</th>", StringComparison.Ordinal), "No Unit heading");
+            Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Hidden units remain saved and unchanged");
+        });
+
+        await runner.RunAsync("Urinalysis: pregnancy label and bold saved finding share one worksheet row", () =>
+        {
+            foreach (var value in new[] { "POSITIVE", "NEGATIVE", "Mixed <saved> & 123", "" })
+            {
+                var entry = Entry("LABURIA");
+                entry.Results[0].Result = "Yellow";
+                entry.Results.Single(row => row.Test == "PREGNANCY TEST").Result = value;
+                var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
+                var table = Worksheet(LabReportHtml.Build(entry));
+                var label = Cell(table, "E28");
+                var result = Cell(table, "F28");
+                Equal("PREGNANCY TEST", label.Value, "Pregnancy label retains its text");
+                Contains((string?)label.Attribute("style") ?? "", "font-weight:normal", "Pregnancy label is normal weight");
+                Equal(value, result.Value, "Saved pregnancy finding is next to its label");
+                Check(ReferenceEquals(label.Parent, result.Parent), "Pregnancy finding and label occupy the same row");
+                Equal(value, result.Element("strong")?.Value, "The entire saved finding is bold");
+                Equal("", Cell(table, "E29").Value, "No duplicate finding remains below the label");
+                Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Printing does not rewrite pregnancy findings");
+            }
+        });
+        await runner.RunAsync("Urinalysis: historical pregnancy findings are bold beside a normal label", () =>
+        {
+            var entry = Entry("LABURIA");
+            entry.Results = [new() { Test = "PREGNANCY TEST", Result = "NEGATIVE" }];
+            var table = XDocument.Parse(TableFragment(LabReportHtml.Build(entry), "<table aria-label=\"Saved laboratory results\"")).Root!;
+            var cells = table.Element("tbody")!.Element("tr")!.Elements("td").ToArray();
+            Check(!cells[0].Descendants("strong").Any(), "Historical pregnancy label is not bold");
+            Equal("NEGATIVE", cells[1].Element("strong")?.Value, "Historical pregnancy finding is bold");
+        });
+        await runner.RunAsync("Skin slit smear: treatment finding starts after the DESCRIPTION prefix in its column", () =>
+        {
+            var entry = Entry("LABASSS");
+            foreach (var row in entry.Results) row.Result = "Saved " + row.Test;
+            var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
+            var table = Worksheet(LabReportHtml.Build(entry));
+            Equal(1, (int?)Cell(table, "A13").Attribute("colspan") ?? 1, "Treatment label no longer occupies the description column");
+            var result = Cell(table, "B13");
+            Equal(3, (int?)result.Attribute("colspan"), "Treatment finding has the remaining columns for long text");
+            var offset = result.Descendants("span").SingleOrDefault(span => (string?)span.Attribute("aria-hidden") == "true");
+            Equal("DESCRIPTIO", offset?.Value, "Offset matches the heading up to its final N");
+            Equal("Saved ONGOING TREATMENT", result.Descendants("span").Single(span => (string?)span.Attribute("class") == "value").Value,
+                "Complete saved treatment finding remains visible");
+            Equal("DESCRIPTION", Cell(table, "B15").Value, "Description header stays unchanged");
+            Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Treatment alignment leaves saved results intact");
+        });
+        await runner.RunAsync("Hematology: remarks finding occupies the Basophils row without a multirow merge", () =>
+        {
+            foreach (var value in new[] { "Normal cells", "MiXeD <saved> & 123", new string('X', 2000) + " END-REMARKS", "First line\nSecond line" })
+            {
+                var entry = Entry("LABHEMA");
+                foreach (var row in entry.Results) row.Result = "Saved " + row.Test;
+                entry.Results.Single(row => row.Test == "REMARKS").Result = value;
+                var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
+                var table = Worksheet(LabReportHtml.Build(entry));
+                var result = Cell(table, "D26");
+                Equal(value, result.Value, "Entire remarks finding prints beside Basophils");
+                Check(ReferenceEquals(Cell(table, "A26").Parent, result.Parent) && ReferenceEquals(Cell(table, "B26").Parent, result.Parent),
+                    "Remarks and Basophils label/result share one row");
+                Equal(3, (int?)result.Attribute("colspan"), "Remarks use the full right report half");
+                Equal(1, (int?)result.Attribute("rowspan") ?? 1, "Remarks do not vertically center across several rows");
+                Contains(Cell(table, "D24").Value, "REMARKS", "Remarks label stays above");
+                Equal("", Cell(table, "E25").Value, "Old remarks result location is empty");
+                Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "No remarks content is truncated or rewritten");
+            }
+        });
+
+        await runner.RunAsync("Urinalysis: historical reports hide units without losing custom saved findings", () =>
+        {
+            var entry = Entry("LABURIA");
+            entry.Results =
+            [
+                new() { Test = "Historical RBC", Result = "0-2", Unit = "/hpf" },
+                new() { Test = "Custom <test>", Result = "Mixed & saved", Unit = "unit sentinel" },
+                new() { Test = "Blank", Result = " " }
+            ];
+            var before = System.Text.Json.JsonSerializer.Serialize(entry.Results);
+            var html = LabReportHtml.Build(entry);
+            var table = XDocument.Parse(TableFragment(html, "<table aria-label=\"Saved laboratory results\"")).Root!;
+            Equal(2, table.Element("thead")!.Descendants("th").Count(), "Only Test and Result columns");
+            Equal(2, table.Element("tbody")!.Elements("tr").Count(), "Historical empty rows remain omitted");
+            Check(!table.Value.Contains("/hpf", StringComparison.Ordinal) && !table.Value.Contains("unit sentinel", StringComparison.Ordinal), "No historical unit values");
+            Contains(table.Value, "Custom <test>", "Custom test remains printable");
+            Contains(table.Value, "Mixed & saved", "Custom value remains printable");
+            Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Historical rows remain unchanged");
+        });
+
+        await runner.RunAsync("Urinalysis: Excel alignment, emphasis and row spacing appear in the preview", () =>
+        {
+            var entry = Entry("LABURIA");
+            foreach (var row in entry.Results) row.Result = "Saved " + row.Test;
+            var table = Worksheet(LabReportHtml.Build(entry));
+            foreach (var (address, weight, alignment, size) in new[]
+            {
+                ("A13", "bold", "left", 10), ("B13", "normal", "right", 10), ("C13", "bold", "center", 12),
+                ("A14", "normal", "right", 10), ("E13", "normal", "left", 10), ("E16", "bold", "left", 10),
+                ("E17", "normal", "right", 10), ("F17", "bold", "center", 12), ("A18", "bold", "left", 10),
+                ("A22", "bold", "left", 10), ("E23", "bold", "left", 10)
+            })
+            {
+                var style = (string?)Cell(table, address).Attribute("style") ?? "";
+                Contains(style, "font-weight:" + weight, "Workbook font weight at " + address);
+                Contains(style, "text-align:" + alignment, "Workbook alignment at " + address);
+                Contains(style, "font-size:" + size + "pt", "Workbook font size at " + address);
+            }
+            Equal(2, (int?)Cell(table, "A14").Attribute("colspan"), "Merged left labels retain Excel layout");
+            var first = table.Descendants("tr").Single(row => (string?)row.Attribute("data-row") == "13");
+            Contains((string?)first.Attribute("style") ?? "", "height:17.25pt", "Workbook row spacing");
+            Check(!table.Value.Contains("Moderate", StringComparison.Ordinal), "Workbook sample findings never replace saved values");
+        });
+        await runner.RunAsync("Urinalysis: workbook labels stay paired with their matching saved results", () =>
+        {
+            var entry = Entry("LABURIA");
+            foreach (var row in entry.Results) row.Result = "Saved " + row.Test;
+            var table = Worksheet(LabReportHtml.Build(entry));
+            foreach (var field in Category("LABURIA").Fields)
+            {
+                Equal(field.Test.ToUpperInvariant(), Cell(table, field.LabelCell).Value.Trim().TrimEnd(':').ToUpperInvariant(), "Worksheet label matches the saved test");
+                Contains(Cell(table, ReportResultCell("LABURIA", field)).Value, "Saved " + field.Test, "Finding is beside its own label");
+            }
+        });
         foreach (var code in new[] { "LABHEMA", "LABHGB", "LABCLCH" })
             foreach (var sex in new[] { "Female", "Male", "" })
                 await runner.RunAsync($"Workbook report: {code} {sex} result positions and saved-only colors", () =>
@@ -416,17 +787,14 @@ public static class WorkbookReportTests
                     var table = Worksheet(LabReportHtml.Build(entry));
                     foreach (var field in Category(code).Fields.Where(field => field.FemaleCell is not null))
                     {
-                        var active = sex == "Female" ? field.FemaleCell! : field.ResultCell;
-                        var inactive = sex == "Female" ? field.ResultCell : field.FemaleCell!;
-                        Equal("120", Cell(table, active).Value, "Sex-aware result cell");
-                        Equal("", Cell(table, inactive).Value, "Unused alternate result remains empty");
-                        Contains(Cell(table, active).ToString(), sex == "Male" ? "value below" : "value above", "Color uses persisted limits");
+                        Equal("120", Cell(table, field.ResultCell).Value, "One compact result cell for every sex");
+                        Contains(Cell(table, field.ResultCell).ToString(), sex == "Male" ? "value below" : "value above", "Color uses persisted limits");
                     }
                     Check(before.SequenceEqual(entry.Results.Select(row => (row.LowerLimit, row.UpperLimit, row.ReferenceRange))), "Printing never applies current workbook limits or mutates saved rows.");
                     entry.Results.Single(row => row.Test == sexFields[0].Test).LowerLimit = "";
                     entry.Results.Single(row => row.Test == sexFields[0].Test).UpperLimit = "";
                     table = Worksheet(LabReportHtml.Build(entry));
-                    var activeCell = sex == "Female" ? sexFields[0].FemaleCell! : sexFields[0].ResultCell;
+                    var activeCell = sexFields[0].ResultCell;
                     Check(!Cell(table, activeCell).ToString().Contains("value above", StringComparison.Ordinal) &&
                         !Cell(table, activeCell).ToString().Contains("value below", StringComparison.Ordinal), "Reference text never supplies numeric limits.");
                 });
@@ -555,11 +923,53 @@ public static class WorkbookReportTests
                 Contains(html, "<img class=\"logo logo-mshc\" alt=\"Malungon Super Health Center\"", "Only MSHC uses the larger size");
             }
         });
+        await runner.RunAsync("Workbook report: title places the laboratory type on its own centered line without an em dash", () =>
+        {
+            foreach (var code in new[] { "LABCLCH", "LABHEMA", "LABURIA" })
+            {
+                var html = LabReportHtml.Build(Entry(code));
+                Contains(html, "<div class=\"title\"><h2>Laboratory Test Report</h2><h3>" + WebUtility.HtmlEncode(Category(code).Name) +
+                    "</h3></div><table class=\"patient\"", "Laboratory type is the only text on the centered line below the title");
+                Contains(html, "h3 { font-size: 10pt; margin: 0; display: block; }", "Laboratory type line is a centered block");
+                Check(!html.Contains("—", StringComparison.Ordinal) && !html.Contains("\\2014", StringComparison.Ordinal),
+                    "No em dash remains in the report title or headings.");
+            }
+        });
+        await runner.RunAsync("Workbook report: body text uses 1.15 spacing and the results area uses 1.5 after the separator", () =>
+        {
+            foreach (var code in new[] { "LABCLCH", "LABHEMA", "LABURIA" })
+            {
+                var entry = Entry(code);
+                entry.Results[0].Result = "5.2";
+                var html = LabReportHtml.Build(entry);
+                Contains(html, "font: 9pt Arial, sans-serif; line-height: 1.15;", "Body line spacing is 1.15");
+                Contains(html, ".letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }", "Letterhead line spacing is 1.15");
+                Contains(html, ".results { line-height: 1.5; }", "Results area line spacing is 1.5");
+                var wrapper = html.IndexOf("<div class=\"result-divider\" role=\"separator\"></div><div class=\"results\">", StringComparison.Ordinal);
+                var table = html.IndexOf("aria-label=\"Saved laboratory results\"", StringComparison.Ordinal);
+                var signatures = html.IndexOf("</div><section class=\"signatures\"", StringComparison.Ordinal);
+                Check(wrapper >= 0 && table > wrapper && signatures > table,
+                    $"Results ordering broken for {code}: wrapper={wrapper}, results table={table}, signatories={signatures}");
+            }
+            var blank = Entry("LABCLCH");
+            blank.Results = [];
+            var emptyHtml = LabReportHtml.Build(blank);
+            Contains(emptyHtml, "<div class=\"result-divider\" role=\"separator\"></div><div class=\"results\">" +
+                "<p class=\"empty-results\">No test results entered.</p></div><section class=\"signatures\"",
+                "Empty report message stays inside the spaced results region");
+        });
         Console.WriteLine($"Workbook report results: {runner.Passed} passed, {runner.Failed} failed, {runner.Skipped} skipped.");
         return runner.Failed == 0 ? 0 : 1;
     }
 
     private static LaboratoryCategory Category(string code) => LaboratoryCategory.All.Single(category => category.Code == code);
+
+    private static string ReportResultCell(string code, LaboratoryField field) => (code, field.Test) switch
+    {
+        ("LABURIA", "PREGNANCY TEST") => "F28",
+        ("LABHEMA", "REMARKS") => "D26",
+        _ => field.ResultCell
+    };
 
     private static LabEntryRecord Entry(string code) => new()
     {
@@ -586,8 +996,10 @@ public static class WorkbookReportTests
             var current = html.IndexOf(WebUtility.HtmlEncode(row.Test), StringComparison.Ordinal);
             if (ordered) Check(current > previous, "Saved row order is preserved.");
             previous = current;
-            foreach (var value in new[] { row.Test, row.Section, row.Result, row.Unit, row.ReferenceRange, row.Description, row.AfbField })
+            foreach (var value in new[] { row.Test, row.Section, row.Result, row.Unit, row.Description, row.AfbField })
                 Contains(html, WebUtility.HtmlEncode(value), "No generic saved text is dropped");
+            Contains(html, WebUtility.HtmlEncode(entry.LaboratoryCode is "LABCLCH" or "LABHEMA" or "LABHGB"
+                ? row.ReferenceRange.Replace("\n", " | ") : row.ReferenceRange), "All generic saved reference text is retained");
         }
     }
 
@@ -617,7 +1029,7 @@ public static class WorkbookReportTests
     }
 
     private static XElement Worksheet(string html) => XDocument.Parse(Regex.Replace(
-        TableFragment(html, "<table class=\"worksheet\""), "<col ([^>]+)>", "<col $1 />")).Root!;
+        TableFragment(html, "<table class=\"worksheet\""), @"<col(\s[^>]*)?>", "<col$1 />")).Root!;
 
     private static string TableFragment(string html, string opening)
     {
@@ -628,7 +1040,17 @@ public static class WorkbookReportTests
         return html[start..(end + 8)];
     }
 
-    private static XElement Cell(XElement table, string address) => table.Descendants().Single(item => (string?)item.Attribute("data-cell") == address);
+    private static XElement Cell(XElement table, string address)
+    {
+        var target = Coordinate(address);
+        return table.Descendants().Single(item =>
+        {
+            if ((string?)item.Attribute("data-cell") is not { } anchor) return false;
+            var first = Coordinate(anchor);
+            return target.Column >= first.Column && target.Column < first.Column + ((int?)item.Attribute("colspan") ?? 1)
+                && target.Row >= first.Row && target.Row < first.Row + ((int?)item.Attribute("rowspan") ?? 1);
+        });
+    }
     private static (int Column, int Row) Coordinate(string address) => (address[0] - 'A' + 1, int.Parse(address[1..], CultureInfo.InvariantCulture));
     private static string Address(int column, int row) => ((char)('A' + column - 1)).ToString() + row.ToString(CultureInfo.InvariantCulture);
     private static string Footer(string html) => html[html.IndexOf("<section class=\"signatures\"", StringComparison.Ordinal)..];

@@ -44,6 +44,20 @@ public sealed class LaboratoryWorkbook
         var strings = archive.GetEntry("xl/sharedStrings.xml") is null ? [] : ReadXml("xl/sharedStrings.xml")
             .Root!.Elements(Spreadsheet + "si").Select(element => string.Concat(element.Descendants(Spreadsheet + "t").Select(text => text.Value))).ToArray();
         var relationships = ReadRelationships("xl/_rels/workbook.xml.rels");
+        var styles = archive.GetEntry("xl/styles.xml") is null ? null : ReadXml("xl/styles.xml").Root;
+        var fonts = styles?.Element(Spreadsheet + "fonts")?.Elements(Spreadsheet + "font").ToArray() ?? [];
+        var formats = styles?.Element(Spreadsheet + "cellXfs")?.Elements(Spreadsheet + "xf").Select(style =>
+        {
+            var fontIndex = (int?)style.Attribute("fontId") ?? 0;
+            if (fontIndex < 0 || fontIndex >= fonts.Length) throw new InvalidDataException("Invalid workbook font index.");
+            var font = fonts[fontIndex];
+            var bold = font.Element(Spreadsheet + "b");
+            var size = (double?)font.Element(Spreadsheet + "sz")?.Attribute("val") ?? 11;
+            if (!double.IsFinite(size) || size <= 0) throw new InvalidDataException("Invalid workbook font size.");
+            var alignment = (string?)style.Element(Spreadsheet + "alignment")?.Attribute("horizontal");
+            return new CellFormat(bold is not null && ((bool?)bold.Attribute("val") ?? true), size,
+                alignment is "left" or "center" or "right" ? alignment : "left");
+        }).ToArray() ?? [];
         var workbook = new LaboratoryWorkbook();
         foreach (var sheet in ReadXml("xl/workbook.xml").Descendants(Spreadsheet + "sheet"))
         {
@@ -51,6 +65,7 @@ public sealed class LaboratoryWorkbook
             var part = ResolveRelationship("xl/workbook.xml", relationship, "worksheet");
             var document = ReadXml(part);
             var cells = new Dictionary<string, string>(StringComparer.Ordinal);
+            var cellFormats = new Dictionary<string, CellFormat>(StringComparer.Ordinal);
             foreach (var cell in document.Descendants(Spreadsheet + "c"))
             {
                 var value = cell.Element(Spreadsheet + "v")?.Value ?? string.Concat(cell.Descendants(Spreadsheet + "t").Select(text => text.Value));
@@ -58,7 +73,14 @@ public sealed class LaboratoryWorkbook
                 if (type == "s") value = strings[int.Parse(value, CultureInfo.InvariantCulture)];
                 else if (type is null or "n" && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
                     value = number.ToString("0.###############", CultureInfo.InvariantCulture);
-                cells[(string)cell.Attribute("r")!] = value.Trim();
+                var address = (string)cell.Attribute("r")!;
+                cells[address] = value.Trim();
+                if (formats.Length > 0)
+                {
+                    var formatIndex = (int?)cell.Attribute("s") ?? 0;
+                    if (formatIndex < 0 || formatIndex >= formats.Length) throw new InvalidDataException("Invalid workbook cell format index.");
+                    cellFormats[address] = formats[formatIndex];
+                }
             }
             var drawings = document.Descendants(Spreadsheet + "drawing").ToArray();
             if (drawings.Length > 0)
@@ -77,7 +99,14 @@ public sealed class LaboratoryWorkbook
             foreach (var column in document.Descendants(Spreadsheet + "col"))
                 for (var index = (int)column.Attribute("min")!; index <= Math.Min(6, (int)column.Attribute("max")!); index++)
                     widths[index] = (double)column.Attribute("width")!;
-            workbook._sheets.Add((string)sheet.Attribute("name")!, new Worksheet(cells, merges, widths));
+            var rowHeights = new Dictionary<int, double>();
+            foreach (var row in document.Descendants(Spreadsheet + "row").Where(row => row.Attribute("ht") is not null))
+            {
+                var height = (double)row.Attribute("ht")!;
+                if (!double.IsFinite(height) || height < 0) throw new InvalidDataException("Invalid workbook row height.");
+                rowHeights[(int)row.Attribute("r")!] = height;
+            }
+            workbook._sheets.Add((string)sheet.Attribute("name")!, new Worksheet(cells, merges, widths, cellFormats, rowHeights));
         }
         return workbook;
     }
@@ -179,7 +208,11 @@ public sealed class LaboratoryWorkbook
         return number + "^" + exponent;
     }
 
-    public sealed record Worksheet(IReadOnlyDictionary<string, string> Cells, IReadOnlyList<string> Merges, IReadOnlyDictionary<int, double> ColumnWidths)
+    public sealed record CellFormat(bool Bold, double FontSize, string HorizontalAlignment);
+
+    public sealed record Worksheet(IReadOnlyDictionary<string, string> Cells, IReadOnlyList<string> Merges,
+        IReadOnlyDictionary<int, double> ColumnWidths, IReadOnlyDictionary<string, CellFormat> CellFormats,
+        IReadOnlyDictionary<int, double> RowHeights)
     {
         public string Cell(string address) => Cells.GetValueOrDefault(address) ?? string.Empty;
         public IReadOnlyList<string> List(string column, int first, int last) => Enumerable.Range(first, last - first + 1)

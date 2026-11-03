@@ -8,7 +8,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
     public static IReadOnlyList<LaboratoryCategory> All { get; } = Array.AsReadOnly(new[]
     {
         new LaboratoryCategory("LABCLCH", "CLINICAL CHEMISTRY", "CLINICAL CHEMISTRY.xlsx"),
-        new LaboratoryCategory("LABIMSER", "RAPID SYPHILIS", "IMMUNOSEROLOGY.xlsx"),
+        new LaboratoryCategory("LABIMSER", "IMMUNOSEROLOGY", "IMMUNOSEROLOGY.xlsx"),
         new LaboratoryCategory("LABMAHP", "MATERNAL HEALTH PROGRAM", "HEMOGLOBIN.xlsx / IMMUNOSEROLOGY.xlsx / CLINICAL CHEMISTRY.xlsx / URINALYSIS.xlsx"),
         new LaboratoryCategory("LABCODP", "COMMUNICABLE DISEASE PROGRAM", "IMMUNOSEROLOGY.xlsx"),
         new LaboratoryCategory("LABHEMA", "HEMATOLOGY", "HEMATOLOGY.xlsx"),
@@ -23,8 +23,13 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         All.Where(category => category.Code is not ("LABMAHP" or "LABCODP" or "LABHGB")).ToArray());
 
     public static readonly IReadOnlyList<string> SkinSlitSmearDescriptions =
-        ["Lepromatous Leprosy", "POSITIVE FOR ACID FAST BACILLI", "NEGATIVE FOR ACID FAST BACILLI"];
-    public static readonly IReadOnlyList<string> SkinSlitSmearResults = ["POSITIVE", "NEGATIVE"];
+        ["Borderline Leprosy", "Borderline Lepromatous Leprosy", "Lepromatous Leprosy"];
+    public static readonly IReadOnlyList<string> SkinSlitSmearResults = ["POSITIVE FOR ACID FAST BACILLI", "NEGATIVE FOR ACID FAST BACILLI"];
+    public static readonly IReadOnlyList<string> AfbFieldChoices = ["1 field", "10 fields", "100 fields", "no bacilli in 100 fields"];
+
+    public static bool HasBoldRemarks(string code, string test) =>
+        code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" &&
+        test.Trim().Equals("REMARKS", StringComparison.OrdinalIgnoreCase);
 
     public bool HasTwoColumns => Code is "LABHEMA" or "LABHGB" or "LABURIA";
     public string SheetName => Code switch
@@ -69,26 +74,26 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         ],
         "LABURIA" =>
         [
-            new("Color", "C14", "B14", [], Section: "Physical Examination"),
-            new("Transparency", "C15", "A15", [], Section: "Physical Examination"),
-            new("pH", "C16", "A16", [], Section: "Physical Examination"),
-            new("Specific Gravity", "C17", "A17", [], Section: "Physical Examination"),
-            new("Protein", "C20", "A20", [], Section: "Chemical Reaction"), new("Glucose", "C21", "A21", [], Section: "Chemical Reaction"),
-            new("Hyaline", "C24", "A24", [], Section: "Cast"), new("Coarse Granular", "C25", "A25", [], Section: "Cast"),
-            new("Fine Granular", "C26", "A26", [], Section: "Cast"),
-            new("RBC", "C28", "A28", [], Unit: "/hpf"), new("Pus Cells", "C29", "A29", [], Unit: "/hpf"),
-            new("Mucus Threads", "F14", "E14", [], Column: 1), new("Epithelial Cells", "F15", "E15", [], Column: 1),
-            new("Amorphous Urates", "F18", "E18", [], Section: "Crystals", Column: 1),
-            new("Uric Acid", "F19", "E19", [], Section: "Crystals", Column: 1),
-            new("Calcium Oxalates", "F20", "E20", [], Section: "Crystals", Column: 1),
-            new("Triple Phosphates", "F21", "E21", [], Section: "Crystals", Column: 1),
-            new("Ammonium Biurates", "F22", "E22", [], Section: "Crystals", Column: 1),
-            new("Amorphous Phosphates", "F23", "E23", [], Section: "Crystals", Column: 1),
-            new("Bacteria", "F25", "E25", [], Section: "Others", Column: 1),
-            new("Yeast Cells", "F26", "E26", [], Section: "Others", Column: 1),
-            new("Parasites", "F27", "E27", [], Section: "Others", Column: 1),
-            new("Oil Globules", "F28", "E28", [], Section: "Others", Column: 1),
-            new("PREGNANCY TEST", "E30", "E29", [], Column: 1)
+            new("Color", "C13", "B13", [], Section: "Physical Examination"),
+            new("Transparency", "C14", "A14", [], Section: "Physical Examination"),
+            new("pH", "C15", "A15", [], Section: "Physical Examination"),
+            new("Specific Gravity", "C16", "A16", [], Section: "Physical Examination"),
+            new("Protein", "C19", "A19", [], Section: "Chemical Reaction"), new("Glucose", "C20", "A20", [], Section: "Chemical Reaction"),
+            new("Hyaline", "C23", "A23", [], Section: "Cast"), new("Coarse Granular", "C24", "A24", [], Section: "Cast"),
+            new("Fine Granular", "C25", "A25", [], Section: "Cast"),
+            new("RBC", "C27", "A27", [], Unit: "/hpf"), new("Pus Cells", "C28", "A28", [], Unit: "/hpf"),
+            new("Mucus Threads", "F13", "E13", [], Column: 1), new("Epithelial Cells", "F14", "E14", [], Column: 1),
+            new("Amorphous Urates", "F17", "E17", [], Section: "Crystals", Column: 1),
+            new("Uric Acid", "F18", "E18", [], Section: "Crystals", Column: 1),
+            new("Calcium Oxalates", "F19", "E19", [], Section: "Crystals", Column: 1),
+            new("Triple Phosphates", "F20", "E20", [], Section: "Crystals", Column: 1),
+            new("Ammonium Biurates", "F21", "E21", [], Section: "Crystals", Column: 1),
+            new("Amorphous Phosphates", "F22", "E22", [], Section: "Crystals", Column: 1),
+            new("Bacteria", "F24", "E24", [], Section: "Others", Column: 1),
+            new("Yeast Cells", "F25", "E25", [], Section: "Others", Column: 1),
+            new("Parasites", "F26", "E26", [], Section: "Others", Column: 1),
+            new("Oil Globules", "F27", "E27", [], Column: 1),
+            new("PREGNANCY TEST", "E29", "E28", [], Column: 1)
         ],
         "LABSTOE" =>
         [
@@ -101,18 +106,18 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         "LABASSS" =>
         [
             new("ONGOING TREATMENT", "C13", "A13", []),
-            new("RIGHT EARLOBE", "C15", "A15", [], DescriptionCell: "B15", AfbCell: "D15"),
-            new("LEFT EARLOBE", "C16", "A16", [], DescriptionCell: "B16", AfbCell: "D16"),
-            new("RIGHT FOREARM", "C17", "A17", [], DescriptionCell: "B17", AfbCell: "D17"),
-            new("LEFT FOREARM", "C18", "A18", [], DescriptionCell: "B18", AfbCell: "D18"),
-            new("RIGHT LEG", "C19", "A19", [], DescriptionCell: "B19", AfbCell: "D19"),
-            new("LEFT LEG", "C20", "A20", [], DescriptionCell: "B20", AfbCell: "D20"),
-            new("RESULT", "D21", "C21", [])
+            new("RIGHT EARLOBE", "C16", "A16", [], DescriptionCell: "B16", AfbCell: "D16"),
+            new("LEFT EARLOBE", "C17", "A17", [], DescriptionCell: "B17", AfbCell: "D17"),
+            new("RIGHT FOREARM", "C18", "A18", [], DescriptionCell: "B18", AfbCell: "D18"),
+            new("LEFT FOREARM", "C19", "A19", [], DescriptionCell: "B19", AfbCell: "D19"),
+            new("RIGHT LEG", "C20", "A20", [], DescriptionCell: "B20", AfbCell: "D20"),
+            new("LEFT LEG", "C21", "A21", [], DescriptionCell: "B21", AfbCell: "D21"),
+            new("RESULT", "D22", "C22", [])
         ],
-        "LABGRAM" => [new("RESULT", "B15", "A15", []), new("REMARKS", "B18", "A18", [])],
+        "LABGRAM" => [new("RESULT", "B13", "A13", []), new("REMARKS", "B16", "A16", [])],
         "LABIMSER" =>
         [
-            new("HBsAG", "D14", "A14", []), new("Rapid Syphilisis Test", "D15", "A15", []),
+            new("HBsAG", "D14", "A14", []), new("Rapid Syphilis Test", "D15", "A15", []),
             new("HIV 1/2", "D16", "A16", []), new("Dengue NS1 Antigen", "D17", "A17", []),
             new("Dengue IgG", "D18", "A18", []), new("Dengue IgM", "D19", "A19", []),
             new("Typhidot", "D20", "A20", []), new("Rapid Malaria Test", "D21", "A21", [])
@@ -159,7 +164,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         HasAfbField = true,
         ResultChoices = LaboratoryReferenceData.List("C", 32, 47),
         DescriptionChoices = SkinSlitSmearDescriptions,
-        AfbFieldChoices = LaboratoryReferenceData.List("D", 34, 35)
+        AfbFieldChoices = AfbFieldChoices
     };
 
     private LabTestRow CreateRow(LaboratoryField field)
@@ -174,6 +179,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         var row = new LabTestRow
         {
             Test = field.Test, Section = field.Section, Unit = field.Unit, TemplateColumn = field.Column,
+            IsBoldResult = HasBoldRemarks(Code, field.Test),
             IsTestEditable = isSkinSlitSmearSite || Code == "LABSTOE" && field.Test == "DIRECT FECAL SMEAR (additional)",
             IsSkinSlitSmearSite = isSkinSlitSmearSite,
             IsUnitEditable = Code == "LABSTOE" && field.Unit == "/lpf",
@@ -182,7 +188,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             FemaleLimits = male is null && female is null ? common : Limits(female ?? string.Empty),
             ResultChoices = options, HasDescription = field.DescriptionCell is not null, HasAfbField = field.AfbCell is not null,
             DescriptionChoices = field.DescriptionCell is null ? [] : Code == "LABASSS" ? SkinSlitSmearDescriptions : LaboratoryReferenceData.List("F", 22, 26),
-            AfbFieldChoices = field.AfbCell is null ? [] : LaboratoryReferenceData.List("D", 34, 35)
+            AfbFieldChoices = field.AfbCell is null ? [] : AfbFieldChoices
         };
         row.ApplySex(string.Empty);
         return row;
@@ -209,6 +215,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             "Hyaline" => LaboratoryReferenceData.List("G", 4, 7), "Coarse Granular" => LaboratoryReferenceData.List("H", 4, 7), "Fine Granular" => LaboratoryReferenceData.List("I", 4, 7),
             "RBC" => LaboratoryReferenceData.List("A", 14, 19), "Pus Cells" => LaboratoryReferenceData.List("B", 14, 18),
             "Mucus Threads" => LaboratoryReferenceData.List("C", 14, 17), "Epithelial Cells" => LaboratoryReferenceData.List("D", 14, 17),
+            "PREGNANCY TEST" => ["POSITIVE", "NEGATIVE"],
             _ when field.Section == "Crystals" => LaboratoryReferenceData.List("E", 14, 17),
             _ when field.Section == "Others" => LaboratoryReferenceData.List("F", 14, 17), _ => []
         };

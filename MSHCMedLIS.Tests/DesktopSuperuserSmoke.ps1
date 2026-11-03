@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$Username,
     [Parameter(Mandatory)][string]$Password,
     [switch]$SkipRegistration,
-    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
+    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
 )
 
 $ErrorActionPreference = 'Stop'

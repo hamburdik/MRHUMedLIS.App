@@ -164,18 +164,8 @@ public sealed partial class RegisterWindow : Window
         if (!_isRegistering) ReturnToLogin();
     }
 
-    private static bool IsValidEmail(string email)
-    {
-        try
-        {
-            _ = new MailAddress(email);
-            return true;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-    }
+    private static bool IsValidEmail(string email) =>
+        MailAddress.TryCreate(email, out var address) && address.Address == email;
 
     private async Task ShowMessageAsync(string title, string message)
     {

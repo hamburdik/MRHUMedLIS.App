@@ -7,6 +7,7 @@
     <Grid RequestedTheme="Light" Background="#F3F2F8" RowDefinitions="Auto,Auto,*,Auto" UseLayoutRounding="True">
         <Grid.Resources>
             <local:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
+            <local:BoolToFontWeightConverter x:Key="BoolToFontWeight"/>
             <local:ReadOnlyFieldBackgroundConverter x:Key="ReadOnlyFieldBackground"/>
             <local:ReadOnlyFieldPlaceholderConverter x:Key="ReadOnlyFieldPlaceholder"/>
             <Style x:Key="LabTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource ReadableTextBoxStyle}">
@@ -50,16 +51,17 @@
                             <StackPanel Spacing="6">
                                 <TextBox Text="{Binding Test, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" IsReadOnly="{Binding IsTestReadOnly}" IsTabStop="{Binding IsTestEditable}" MaxLength="200" TextWrapping="Wrap" FontSize="13" Loaded="TestInput_Loaded" AutomationProperties.Name="Test" AutomationProperties.AutomationId="TestInput"/>
                                 <ComboBox Header="Site Description" ItemsSource="{Binding DescriptionChoices}" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasInlineDescription, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="SkinSlitSmearDescriptionInput"/>
+                                <ComboBox Header="AFB Field" ItemsSource="{Binding AfbFieldChoices}" Text="{Binding AfbField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasAfbField, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="AfbFieldInput"/>
                                 <Button Content="Remove Entry" Visibility="{Binding IsRemovableFecalSmear, Converter={StaticResource BoolToVisibility}}" Click="RemoveFecalSmearButton_Click" AutomationProperties.Name="Remove Direct Fecal Smear entry" AutomationProperties.AutomationId="RemoveFecalSmearButton"/>
                                 <Button Content="Remove Site" Visibility="{Binding IsSkinSlitSmearSite, Converter={StaticResource BoolToVisibility}}" Click="RemoveSkinSlitSmearButton_Click" AutomationProperties.Name="Remove Skin Slit Smear site" AutomationProperties.AutomationId="RemoveSkinSlitSmearButton"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Spacing="6">
-                                <local:RangeResultTextBox Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultTextBoxStyle}" Background="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" RangePosition="{Binding RangePosition}" IsReadOnly="{Binding IsResultReadOnly}" Visibility="{Binding IsFreeTextResult, Converter={StaticResource BoolToVisibility}}" MaxLength="200" FontSize="13" TextWrapping="Wrap" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultInput"/>
-                                <local:RangeResultComboBox ItemsSource="{Binding ResultChoices}" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultComboBoxStyle}" RangePosition="{Binding RangePosition}" Visibility="{Binding HasResultChoices, Converter={StaticResource BoolToVisibility}}" IsEditable="True" FontSize="13" MaxDropDownHeight="320" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultChoiceInput"/>
+                                <local:RangeResultTextBox Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultTextBoxStyle}" Background="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" RangePosition="{Binding RangePosition}" FontWeight="{Binding IsBoldResult, Converter={StaticResource BoolToFontWeight}}" IsReadOnly="{Binding IsResultReadOnly}" Visibility="{Binding IsFreeTextResult, Converter={StaticResource BoolToVisibility}}" MaxLength="200" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Stretch" MinHeight="100" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultInput"/>
+                                <local:RangeResultComboBox ItemsSource="{Binding ResultChoices}" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultComboBoxStyle}" RangePosition="{Binding RangePosition}" FontWeight="{Binding IsBoldResult, Converter={StaticResource BoolToFontWeight}}" Visibility="{Binding HasResultChoices, Converter={StaticResource BoolToVisibility}}" IsEditable="True" FontSize="13" MaxDropDownHeight="320" VerticalAlignment="Stretch" MinHeight="100" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultChoiceInput"/>
                                 <TextBox Text="{Binding Unit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" Visibility="{Binding HasUnit, Converter={StaticResource BoolToVisibility}}" IsReadOnly="{Binding IsUnitReadOnly}" IsTabStop="{Binding IsUnitEditable}" MaxLength="50" FontSize="13" AutomationProperties.Name="Result unit" AutomationProperties.AutomationId="UnitInput"/>
                                 <TextBox Header="Total (Seg + Lym + Mono)" Text="{Binding DifferentialTotal}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Visibility="{Binding HasDifferentialTotal, Converter={StaticResource BoolToVisibility}}" IsReadOnly="True" IsTabStop="False" FontSize="13" TextWrapping="Wrap" AutomationProperties.Name="Segmenters, Lymphocytes and Monocytes total" AutomationProperties.AutomationId="DifferentialTotalInput"/>
                             </StackPanel>
-                            <StackPanel Grid.Column="2" Spacing="6">
+                            <StackPanel Grid.Column="2" Spacing="6" Visibility="{Binding HasReferenceRangeColumn, Converter={StaticResource BoolToVisibility}}">
                                 <TextBox Text="{Binding ReferenceRange}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" TextWrapping="Wrap" FontSize="13" AutomationProperties.Name="Reference range" AutomationProperties.AutomationId="ReferenceRangeInput"/>
                                 <TextBox Header="Lower limit" Text="{Binding LowerLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" FontSize="13" AutomationProperties.Name="Lower reference limit" AutomationProperties.AutomationId="LowerLimitInput"/>
                                 <TextBox Header="Upper limit" Text="{Binding UpperLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" FontSize="13" AutomationProperties.Name="Upper reference limit" AutomationProperties.AutomationId="UpperLimitInput"/>
@@ -67,7 +69,6 @@
                             </StackPanel>
                         </Grid>
                         <ComboBox Header="Description / Cell Structure" ItemsSource="{Binding DescriptionChoices}" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasSeparateDescription, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="DescriptionInput"/>
-                        <ComboBox Header="AFB Field" ItemsSource="{Binding AfbFieldChoices}" Text="{Binding AfbField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasAfbField, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="AfbFieldInput"/>
                     </StackPanel>
                 </Border>
             </DataTemplate>
@@ -228,7 +229,7 @@
                                 <x:String>Plasma</x:String>
                                 <x:String>Urine</x:String>
                                 <x:String>Stool</x:String>
-                                <x:String>Urethral/vaginal discharge</x:String>
+                                <x:String>Urethral Discharge</x:String>
                                 <x:String>Sputum</x:String>
                                 <x:String>Skin Slit Smear</x:String>
                             </ComboBox>

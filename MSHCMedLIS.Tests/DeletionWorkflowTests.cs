@@ -24,7 +24,7 @@ public static class DeletionWorkflowTests
                 "Refusing to modify any database outside the isolated runner directory.");
             using var connection = new SqliteConnection(settings.ConnectionString);
             await connection.OpenAsync();
-            Equal(6L, Scalar(connection, "PRAGMA user_version;"), "Version 6 prerequisite");
+            Equal(8L, Scalar(connection, "PRAGMA user_version;"), "Version 8 prerequisite");
             Equal(1L, Scalar(connection, "PRAGMA foreign_keys;"), "Foreign-key enforcement");
             await runner.RunAsync("Deletion: fresh actor authorization, protected accounts and exact target confirmations", () => PermissionsAsync(connection));
             await runner.RunAsync("Deletion: account removal preserves laboratory attribution, signatures, charts and every activity", () => RetentionAsync(connection));
@@ -208,6 +208,69 @@ public static class DeletionWorkflowTests
         var beforeRestore = Snapshot(connection);
         await Reject<ArgumentException>(() => SaveSignatoriesAsync(admin.Id, entry.EntryId, saved.Signatories));
         Equal(beforeRestore, Snapshot(connection), "A removed deleted verifier signature cannot be reattached later");
+    }
+
+    private static async Task NonMlsAttributionAsync(SqliteConnection connection)
+    {
+        var super = User(connection, AccountRoles.Superuser);
+        foreach (var archivedRole in new[] { AccountRoles.Administrator, "" })
+        {
+            var creator = User(connection, AccountRoles.Mls, first: "Historical", middle: null, last: "Creator", license: "0098765");
+            var entry = await LabRequestService.CreateAsync(Request(creator.Id));
+            await SaveSignatoriesAsync(super.Id, entry.EntryId,
+                [new() { Role = LabSignatory.Examiner, UserId = creator.Id, Name = "ignored", Signature = Signature.ToArray() }]);
+            if (archivedRole == AccountRoles.Administrator)
+            {
+                // A formerly authorized creator can now be an administrator; report attribution
+                // must use the actual account role, never infer MLS from its historical entries.
+                Execute(connection, "UPDATE Users SET RoleId=(SELECT RoleId FROM Roles WHERE RoleName=@role) WHERE Id=@id;",
+                    ("@role", archivedRole), ("@id", creator.Id));
+                var live = await LabAdminService.GetEntryAsync(super.Id, entry.EntryId);
+                Equal(archivedRole, live.EnteredByRoleName, "Live administrator creator role");
+                Equal(archivedRole, live.Signatories.Single().UserRoleName, "Live administrator signatory role");
+                Check(!LabReportHtml.Build(live).Contains("Historical Creator, RMT", StringComparison.Ordinal), "A live administrator is not labeled RMT.");
+                await AccountAdminService.DeleteUserAsync(super.Id, creator.Id, creator.Username);
+            }
+            else
+            {
+                // Reproduce a v4 archive, which retained a license and name but no known role.
+                Execute(connection, """
+                    INSERT INTO DeletedUserAttribution (UserId, FullName, PrcLicenseNumber)
+                    SELECT Id, 'Historical Creator', PrcLicenseNumber FROM Users WHERE Id=@id;
+                    DELETE FROM Users WHERE Id=@id;
+                    """, ("@id", creator.Id));
+            }
+            Equal(archivedRole, Text(connection, "SELECT RoleName FROM DeletedUserAttribution WHERE UserId=@id;", ("@id", creator.Id)), "Exact archived role, including unknown");
+            var saved = await LabAdminService.GetEntryAsync(super.Id, entry.EntryId);
+            var listed = (await LabAdminService.GetEntriesAsync(super.Id, entry.PatientId)).Single();
+            foreach (var record in new[] { saved, listed })
+            {
+                Equal(archivedRole, record.EnteredByRoleName, "Loaded historical creator is never inferred as MLS");
+                Equal("Historical Creator", record.EnteredByName, "Historical creator name");
+                Equal("0098765", record.EnteredByPrcLicenseNumber, "A retained PRC license does not imply an MLS role");
+                Check(record.IsCreatorDeleted, "Creator remains explicitly marked as deleted.");
+            }
+            var examiner = saved.Signatories.Single();
+            var choice = (await LabAdminService.GetSignatoryChoicesAsync(super.Id)).Single(item => item.UserId == creator.Id && item.Role == LabSignatory.Examiner);
+            foreach (var signatory in new[] { examiner, choice })
+            {
+                Equal(archivedRole, signatory.UserRoleName, "Historical signatory role comes only from the archive");
+                Equal("Historical Creator", signatory.Name, "Historical signatory name remains undecorated");
+                Equal("0098765", signatory.PrcLicenseNumber, "Historical signatory license survives");
+                Check(signatory.IsUserDeleted && Signature.SequenceEqual(signatory.Signature!), "Historical signature and deletion status survive.");
+            }
+            Check((await LabAdminService.GetMlsStaffAsync(super.Id)).All(item => item.Id != creator.Id), "Historical accounts are not active MLS choices.");
+            var html = LabReportHtml.Build(saved);
+            Check(html.Contains("Historical Creator", StringComparison.Ordinal) && html.Contains("0098765", StringComparison.Ordinal), "Reports retain known attribution.");
+            Check(!html.Contains("Historical Creator, RMT", StringComparison.Ordinal), "Neither an administrator nor an unknown archived role gains MLS credentials.");
+            var rows = LaboratorySnapshot(connection);
+            examiner.UserRoleName = AccountRoles.Mls;
+            examiner.PrcLicenseNumber = "untrusted";
+            await SaveSignatoriesAsync(super.Id, entry.EntryId, saved.Signatories);
+            Equal(archivedRole, examiner.UserRoleName, "Retaining a signature restores the actual archived role, not caller-supplied MLS attribution");
+            Equal("0098765", examiner.PrcLicenseNumber, "Retaining a signature restores the actual archived license");
+            Equal(rows, LaboratorySnapshot(connection), "Retaining non-MLS historical signatures leaves all saved laboratory data untouched");
+        }
     }
 
     private static async Task AccountStatusesAsync(SqliteConnection connection)

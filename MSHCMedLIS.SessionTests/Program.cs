@@ -44,7 +44,7 @@ internal static class SessionTests
     {
         var tests = new List<(string Name, Func<Task> Run)>
         {
-            ("SQLCipher sandbox, v5-to-v6 migration preserves history and is repeatable", MigrationAsync),
+            ("SQLCipher sandbox, v5-to-v8 migration preserves history and is repeatable", MigrationAsync),
             ("Draft Save/Load/Delete, replacement and per-user isolation", DraftCrudAsync),
             ("Inactive, pending and invalid account IDs cannot access drafts", DraftAuthorizationAsync),
             ("Account sessions prevent simultaneous draft writers and release on logout", AccountSessionAsync),
@@ -61,6 +61,7 @@ internal static class SessionTests
             ("JSON and real draft storage preserve every patient field, ID and selection", DraftRoundTripAsync),
             ("Empty/partial forms preserve null dates, empty strings and null specimens", Sync(EmptyDraftRoundTrip)),
             ("Capture snapshots every custom row field without sharing mutable state", Sync(CaptureSnapshot)),
+            ("Historical serology drafts restore without losing saved results", Sync(HistoricalSerologyRestore)),
             ("Added, deleted and renamed skin sites named RESULT cannot overwrite the final RESULT", Sync(SkinSiteRestore)),
             ("Deleting all skin sites does not recreate them or lose the final RESULT", Sync(AllSkinSitesRemoved)),
             ("Removing the fecal extra row cannot shift data into CELL STRUCTURE", Sync(FecalRemovalRestore)),
@@ -98,7 +99,7 @@ internal static class SessionTests
         using (var connection = Open())
         {
             Check(Scalar(connection, "PRAGMA cipher_version;") is string { Length: > 0 }, "SQLCipher must actually be active");
-            Equal(6L, Scalar(connection, "PRAGMA user_version;"), "Fresh schema version");
+            Equal(8L, Scalar(connection, "PRAGMA user_version;"), "Fresh schema version");
             Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM laboratoryrequest;"), "Migration fixture must start with a fresh DB");
         }
         var owner = await StaffAsync();
@@ -130,10 +131,10 @@ internal static class SessionTests
             schema = Schema(connection, excludeDraft: true);
         }
         SqliteDatabase.Initialize(AppConfig.ConnectionString);
-        Equal(before, Snapshot(preserved), "All historical rows must survive v5-to-v6 migration byte-for-byte");
+        Equal(before, Snapshot(preserved), "All historical rows must survive v5-to-v8 migration byte-for-byte");
         using (var connection = Open())
         {
-            Equal(6L, Scalar(connection, "PRAGMA user_version;"), "Migrated version");
+            Equal(8L, Scalar(connection, "PRAGMA user_version;"), "Migrated version");
             Equal(schema, Schema(connection, excludeDraft: true), "Existing table/index definitions must not change");
             Equal("Pregnant", Scalar(connection, "SELECT PregnancyStatus FROM laboratoryrequest WHERE EntryId = $entry;", ("$entry", saved.EntryId)), "Pregnancy status survives");
             Equal("Laboratory Administrator", Scalar(connection, "SELECT RoleName FROM DeletedUserAttribution WHERE UserId = 987654;"), "Archived role survives");
@@ -661,6 +662,17 @@ internal static class SessionTests
         return restored;
     }
 
+    private static void HistoricalSerologyRestore()
+    {
+        var rows = Category("LABIMSER").CreateRows();
+        var row = Find(rows, "Rapid Syphilis Test");
+        row.Test = "Rapid Syphilisis Test";
+        row.Result = "REACTIVE";
+        row.Description = "Saved before the label correction";
+        var restored = RestoreAndAssert("LABIMSER", rows);
+        Equal("REACTIVE", Find(restored, "Rapid Syphilisis Test").Result, "Historical draft result is preserved");
+    }
+
     private static void SkinSiteRestore()
     {
         var rows = Category("LABASSS").CreateRows();
@@ -682,7 +694,7 @@ internal static class SessionTests
         var finalResult = restored.Single(row => row.Test == "RESULT" && !row.IsSkinSlitSmearSite);
         Equal("NEGATIVE", finalResult.Result, "Dynamic sites cannot corrupt the final RESULT");
         Check(!finalResult.IsTestEditable && !finalResult.HasAfbField && !finalResult.HasDescription, "Final RESULT keeps static behavior");
-        Check(finalResult.ResultChoices.SequenceEqual(new[] { "POSITIVE", "NEGATIVE" }), "Final RESULT keeps its distinct dropdown");
+        Check(finalResult.ResultChoices.SequenceEqual(new[] { "POSITIVE FOR ACID FAST BACILLI", "NEGATIVE FOR ACID FAST BACILLI" }), "Final RESULT keeps its distinct dropdown");
         var sites = restored.Where(row => row.IsSkinSlitSmearSite).ToArray();
         Check(sites.All(row => row.IsTestEditable && row.HasInlineDescription && row.HasAfbField
             && row.ResultChoices.Count > 0 && row.DescriptionChoices.Count > 0 && row.AfbFieldChoices.Count > 0), "All dynamic site editors/dropdowns are reconstructed");

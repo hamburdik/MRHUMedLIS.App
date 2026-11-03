@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using MSHCMedLIS.App.Models;
 
 namespace MSHCMedLIS.App.Services;
 
@@ -16,7 +17,7 @@ public static class SqliteDatabase
         if (command.ExecuteScalar() is not string { Length: > 0 })
             throw new InvalidOperationException("The database provider must support SQLCipher encryption.");
         command.CommandText = "PRAGMA user_version;";
-        if (Convert.ToInt32(command.ExecuteScalar()) >= 6) return;
+        if (Convert.ToInt32(command.ExecuteScalar()) >= 8) return;
         command.CommandText = "PRAGMA foreign_keys;";
         var foreignKeys = Convert.ToInt32(command.ExecuteScalar());
         // Disable foreign keys before the transaction so rebuilding the parent cannot cascade into saved children.
@@ -29,7 +30,7 @@ public static class SqliteDatabase
             // Another initializer may have upgraded the database while we waited for the writer lock.
             command.CommandText = "PRAGMA user_version;";
             var version = Convert.ToInt32(command.ExecuteScalar());
-            if (version >= 6) return;
+            if (version >= 8) return;
             if (version == 0)
             {
                 foreach (var file in new[] { "UserDatabase.sql", "LaboratoryEntryDatabase.sql" })
@@ -64,8 +65,10 @@ public static class SqliteDatabase
                         ALTER TABLE laboratoryrequest ADD COLUMN PregnancyStatus TEXT NOT NULL DEFAULT ''
                             CHECK (PregnancyStatus IN ('', 'Pregnant', 'Not pregnant', 'Unknown')
                                 AND (PregnancyStatus = '' OR Sex = 'Female'));
-                        ALTER TABLE DeletedUserAttribution ADD COLUMN RoleName TEXT NOT NULL DEFAULT '';
                         """;
+                    command.ExecuteNonQuery();
+                    // SQLCipher can suppress a later batch error after ADD COLUMN evaluates CHECK constraints.
+                    command.CommandText = "ALTER TABLE DeletedUserAttribution ADD COLUMN RoleName TEXT NOT NULL DEFAULT '';";
                     command.ExecuteNonQuery();
                 }
                 command.CommandText = """
@@ -78,13 +81,14 @@ public static class SqliteDatabase
                     """;
                 command.ExecuteNonQuery();
             }
+            NormalizePatientText(command);
             command.CommandText = "PRAGMA foreign_key_check;";
             using (var violations = command.ExecuteReader())
             {
                 if (violations.Read())
                     throw new InvalidOperationException("The laboratory database migration would leave invalid foreign keys.");
             }
-            command.CommandText = "PRAGMA user_version = 6;";
+            command.CommandText = "PRAGMA user_version = 8;";
             command.ExecuteNonQuery();
             transaction.Commit();
         }
@@ -96,6 +100,60 @@ public static class SqliteDatabase
             command.ExecuteNonQuery();
         }
     }
+
+    private static void NormalizePatientText(SqliteCommand command)
+    {
+        var changes = new List<(int EntryId, string PatientName, object FirstName, object MiddleName, object LastName, string Suffix, object PatientAddress)>();
+        command.CommandText = """
+            SELECT EntryId, PatientName, FirstName, MiddleName, LastName, Suffix, PatientAddress
+            FROM laboratoryrequest ORDER BY EntryId;
+            """;
+        using (var reader = command.ExecuteReader())
+        {
+            while (reader.Read())
+            {
+                var firstName = PatientTextField.ProperCase(Read(reader, 2));
+                var middleName = PatientTextField.ProperCase(Read(reader, 3));
+                var lastName = PatientTextField.ProperCase(Read(reader, 4));
+                var suffix = PatientTextField.ProperCase(Read(reader, 5), isSuffix: true);
+                var address = PatientTextField.ProperCase(Read(reader, 6));
+                var storedName = Read(reader, 1) ?? string.Empty;
+                // Rebuild from the split parts so III remains uppercase in the stored full name.
+                var patientName = firstName.Length > 0 && lastName.Length > 0
+                    ? PatientTextField.ComposeName(firstName, middleName, lastName, suffix)
+                    : PatientTextField.ProperCase(storedName);
+                if (patientName == storedName && firstName == (Read(reader, 2) ?? string.Empty) &&
+                    middleName == (Read(reader, 3) ?? string.Empty) && lastName == (Read(reader, 4) ?? string.Empty) &&
+                    suffix == (Read(reader, 5) ?? string.Empty) && address == (Read(reader, 6) ?? string.Empty)) continue;
+                changes.Add((Convert.ToInt32(reader.GetInt64(0)), patientName, Bind(reader, 2, firstName),
+                    Bind(reader, 3, middleName), Bind(reader, 4, lastName), suffix, Bind(reader, 6, address)));
+            }
+        }
+        if (changes.Count == 0) return;
+        command.CommandText = """
+            UPDATE laboratoryrequest
+            SET PatientName=@name, FirstName=@first, MiddleName=@middle, LastName=@last, Suffix=@suffix, PatientAddress=@address
+            WHERE EntryId=@entryId;
+            """;
+        foreach (var (entryId, patientName, firstName, middleName, lastName, suffix, address) in changes)
+        {
+            command.Parameters.Clear();
+            command.Parameters.Add("@name", SqliteType.Text).Value = patientName;
+            command.Parameters.Add("@first", SqliteType.Text).Value = firstName;
+            command.Parameters.Add("@middle", SqliteType.Text).Value = middleName;
+            command.Parameters.Add("@last", SqliteType.Text).Value = lastName;
+            command.Parameters.Add("@suffix", SqliteType.Text).Value = suffix;
+            command.Parameters.Add("@address", SqliteType.Text).Value = address;
+            command.Parameters.Add("@entryId", SqliteType.Integer).Value = entryId;
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static string? Read(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    // Legacy records without split names stay unset rather than becoming empty strings.
+    private static object Bind(SqliteDataReader reader, int ordinal, string formatted) =>
+        reader.IsDBNull(ordinal) && formatted.Length == 0 ? DBNull.Value : formatted;
 
     private static List<string> SuspendTriggersAndViews(SqliteCommand command)
     {

@@ -10,7 +10,9 @@ if (!(Test-Path -LiteralPath $OutputDirectory -PathType Container)) { throw 'Out
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
-Add-Type -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next/4.0.3/lib/net20/BCrypt.Net-Next.dll')
+$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+Add-Type -Path $bcryptDll.FullName
 if (!('SettingsDesktop' -as [type])) {
     Add-Type -TypeDefinition @'
 public static class SettingsDesktop {

@@ -14,6 +14,15 @@ public sealed partial class BoolToVisibilityConverter : IValueConverter
         value is Visibility.Visible;
 }
 
+public sealed partial class BoolToFontWeightConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language) =>
+        value is true ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
+
 public sealed partial class ReadOnlyFieldBackgroundConverter : IValueConverter
 {
     private static readonly SolidColorBrush ReadOnly = new(Color.FromArgb(0xFF, 0xDE, 0xD9, 0xDB));

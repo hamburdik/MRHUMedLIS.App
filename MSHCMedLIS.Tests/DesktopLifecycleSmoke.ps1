@@ -1,13 +1,15 @@
 param(
     [ValidateSet('All','SignOut','Administration','Registration','Report')][string]$Case = 'All',
-    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
+    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
 )
 # Native UI regression tests. Only this run's exact-ID fixtures and process are changed.
 # Credentials stay in memory; no settings, screenshots, or reports are written.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
-Add-Type -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next/4.0.3/lib/net20/BCrypt.Net-Next.dll')
+$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+Add-Type -Path $bcryptDll.FullName
 Add-Type -TypeDefinition @'
 public static class LifecycleNative {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
@@ -94,7 +96,7 @@ function Open-Laboratory {
     Login-Superuser
     Invoke-Id 'OpenLaboratoryButton'
     Use-Window 'AdministrationButton'
-    Set-Text 'PatientFirstNameInput' 'Unsaved lifecycle draft'
+    Set-Text 'PatientFirstNameInput' 'Unsaved Lifecycle Draft'
 }
 function Lock-User {
     if ((Invoke-SqliteScalar 'SELECT Id FROM Users WHERE Id=@id AND Username=@name;' @{id=$users.super.Id;name=$users.super.Name}) -ne $users.super.Id) {
@@ -180,7 +182,7 @@ SELECT @name,'Lifecycle','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE
                     if (![LifecycleNative]::IsWindow($sourceHandle)) { break }
                     Invoke-Name 'Cancel'
                     [void](Wait-For { (Find-Id 'SubmitEntryButton').Current.IsEnabled })
-                    Check ((Get-Text 'PatientFirstNameInput') -eq 'Unsaved lifecycle draft') 'cancelled administration preserves draft'
+                    Check ((Get-Text 'PatientFirstNameInput') -eq 'Unsaved Lifecycle Draft') 'cancelled administration preserves draft'
                     # BEGIN IMMEDIATE permits authorization reads. Keep the
                     # busy/WM_CLOSE checks at confirmation rather than require a read block.
                     Invoke-Id 'AdministrationButton'
@@ -192,7 +194,7 @@ SELECT @name,'Lifecycle','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE
                     Check (![LifecycleNative]::IsWindow($sourceHandle)) 'successful administration closes original lab window'
                     Check (@(App-Windows).Count -eq 1) 'administration opens exactly one destination'
                     Invoke-Id 'OpenLaboratoryButton'; Use-Window 'AdministrationButton'
-                    Set-Text 'PatientFirstNameInput' 'Preserve rejected navigation'
+                    Set-Text 'PatientFirstNameInput' 'Preserve Rejected Navigation'
                     [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Inactive' WHERE Id=@id AND Username=@name;" @{id=$id;name=$users.super.Name})
                     Invoke-Id 'AdministrationButton'; Invoke-Name 'Switch'
                     [void](Wait-For { Find-Name 'An active administrator account is required.' })
@@ -200,7 +202,7 @@ SELECT @name,'Lifecycle','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE
                     Try-Close 'administration error dialog'
                     Invoke-Name 'OK'
                     [void](Wait-For { (Find-Id 'SubmitEntryButton').Current.IsEnabled })
-                    Check ((Get-Text 'PatientFirstNameInput') -eq 'Preserve rejected navigation') 'authorization error restores controls and preserves draft'
+                    Check ((Get-Text 'PatientFirstNameInput') -eq 'Preserve Rejected Navigation') 'authorization error restores controls and preserves draft'
                     [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Active' WHERE Id=@id AND Username=@name;" @{id=$id;name=$users.super.Name})
                 }
                 'Registration' {

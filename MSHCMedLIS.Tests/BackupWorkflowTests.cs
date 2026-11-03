@@ -38,7 +38,7 @@ public static class BackupWorkflowTests
         Check(string.Equals(Path.GetDirectoryName(new SqliteConnectionStringBuilder(connection.ConnectionString).DataSource),
             configured, StringComparison.OrdinalIgnoreCase), "Only the wrapper's disposable SQLite database may be used.");
         await connection.OpenAsync();
-        Equal(6L, await ScalarAsync(connection, "PRAGMA user_version;"), "Schema 6 pregnancy, role attribution and entry draft prerequisite");
+        Equal(8L, await ScalarAsync(connection, "PRAGMA user_version;"), "Schema 8 pregnancy, role attribution, entry draft and proper-case patient text including suffix prerequisite");
         Equal(1L, await ScalarAsync(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='DeletedUserAttribution';"), "Attribution table prerequisite");
         var root = Path.Combine(configured!, "backup-output-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -89,7 +89,7 @@ public static class BackupWorkflowTests
                         VALUES (@id, @patient, 'Report Fixture', 'Address', @birth, @sex, @pregnancy, 'Single', 'MD-1',
                             @received, @released, 'Blood', @creator, 'Report', 'Fixture', '', @code, @id, @submission);
                         """, ("@id", id), ("@patient", "generated-" + id), ("@birth", birth), ("@sex", sex),
-                        ("@pregnancy", pregnancy), ("@received", received), ("@released", released ? received : null!),
+                        ("@pregnancy", pregnancy), ("@received", received), ("@released", released ? received : DBNull.Value),
                         ("@creator", staff[2]), ("@code", code), ("@submission", Guid.NewGuid().ToString()));
                     for (var index = 0; index < results.Length; index++)
                         await ExecuteAsync(connection, """
@@ -102,7 +102,8 @@ public static class BackupWorkflowTests
                     ("Leukocyte count", "5.0"), ("Hemoglobin", "12.0"), ("Blood Type", "O"));
                 await InsertEntry(10002, "LABIMSER", "2000-01-01", "Female", "Pregnant", "2026-01-20 09:00:00", true,
                     ("HBsAG", "REACTIVE"), ("HIV 1/2", "REACTIVE"), ("Dengue NS! Antigen", "REACTIVE"),
-                    ("Dengue IgM", "NON-REACTIVE"), ("Typhidot", "REACTIVE"), ("Rapid Malaria Test", "NON-REACTIVE"));
+                    ("Dengue IgM", "NON-REACTIVE"), ("Typhidot", "REACTIVE"), ("Rapid Malaria Test", "NON-REACTIVE"),
+                    ("Rapid Syphilisis Test", "REACTIVE"));
                 await InsertEntry(10003, "LABMAHP", "2016-01-01", "Female", "Pregnant", "2026-02-01 09:00:00", true,
                     ("Hemoglobin", "11.0"), ("HBsAg (Hepatitis B Surface Antigen)", "NON-REACTIVE"), ("Blood Type", "A"),
                     ("Rapid Syphilis Test", "REACTIVE"), ("Random Blood Glucose", "5.0"), ("Color", "Yellow"));
@@ -151,6 +152,9 @@ public static class BackupWorkflowTests
                 Equal("1", Value("D64"), "Typhidot reactive total");
                 Equal("1", Value("D70"), "Malaria tested total");
                 Equal("0", Value("D71"), "Non-reactive malaria is not counted as reactive");
+                Equal("1", Value("D28"), "Historical serology spelling contributes to syphilis tested total");
+                Equal("1", Value("D33"), "Historical serology spelling contributes to reactive total");
+                Equal("1", Value("D36"), "Historical serology spelling contributes to pregnant total");
                 Equal("1", Value("E28"), "Maternal syphilis tested total");
                 Equal("1", Value("E33"), "Maternal syphilis reactive total");
                 Equal("1", Value("E36"), "Maternal syphilis reactive pregnant");

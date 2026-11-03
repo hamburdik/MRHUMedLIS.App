@@ -31,7 +31,7 @@
                         <StackPanel Grid.Column="3" Spacing="4">
                             <TextBlock Text="Received" FontWeight="Bold" FontSize="13"/>
                             <TextBlock Text="{Binding DateTimeReceived}"/>
-                            <TextBlock Text="Released" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding ReleasedText}"/></StackPanel>
+                            <TextBlock Text="Released" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding ReleasedText}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}"/></StackPanel>
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>

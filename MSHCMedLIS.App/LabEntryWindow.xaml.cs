@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using MSHCMedLIS.App.Models;
 using MSHCMedLIS.App.Services;
 
@@ -28,6 +29,7 @@ public sealed partial class LabEntryWindow : Window
     private bool _isClosed;
     private bool _updatingLabChoices;
     private bool _updatingSpecimen;
+    private bool _isFormattingPatientText;
     private int _previewRevision;
     private bool IsBusy => _isSubmitting || _isNavigating || _isLoadingEntries || _isRestoringDraft;
     private bool IsLocked => IsBusy || _idleSignOutPending || LaboratoryEntriesSection.HasOpenReport;
@@ -46,6 +48,7 @@ public sealed partial class LabEntryWindow : Window
         LaboratoryEntriesSection.Run = RunEntriesAsync;
         LaboratoryEntriesSection.ReportStateChanged += (_, _) => UpdateBusyState();
         DateOfBirthInput.MaxDate = DateTimeOffset.Now;
+        ApplyPatientTextFormatting();
         BuildLaboratoryChoices();
         ResetEntry();
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(
@@ -215,8 +218,8 @@ public sealed partial class LabEntryWindow : Window
         ResultColumnHeader.Text = selected.Code == "LABASSS" ? "BACTERIOLOGICAL INDEX" : "LABORATORY RESULT";
         SectionLayoutText.Text = selected.Code switch
         {
-            "LABASSS" => "Edit site names under TEST and choose a site description directly below them. The BACTERIOLOGICAL INDEX and AFB FIELD lists follow the workbook; the final RESULT is POSITIVE or NEGATIVE. Every list also accepts a typed finding. Add or remove sites as needed; ONGOING TREATMENT and RESULT remain fixed.",
-            "LABIMSER" => "Enter the eight rapid syphilis tests in the displayed order. Choose NONREACTIVE or REACTIVE, or enter a custom finding.",
+            "LABASSS" => "Edit site names under TEST and choose a site description and AFB FIELD directly below. The final RESULT is POSITIVE FOR ACID FAST BACILLI or NEGATIVE FOR ACID FAST BACILLI. Add or remove sites as needed; ONGOING TREATMENT and RESULT remain fixed.",
+            "LABIMSER" => "Enter the immunoserology tests in the displayed order. Choose NONREACTIVE or REACTIVE, or enter a custom finding.",
             _ => "Enter results in the workbook test order. Dropdown suggestions come from REFERENCE DATA; custom findings remain available."
         };
         ResultsTable.ItemsSource = selected.HasTwoColumns ? rows.Where(row => row.TemplateColumn == 0).ToList() : rows;
@@ -275,6 +278,68 @@ public sealed partial class LabEntryWindow : Window
     }
 
     private static string FormatPatientIdList(IReadOnlyList<string> patientIds) => string.Join("\r", patientIds);
+
+    private void ApplyPatientTextFormatting()
+    {
+        foreach (var box in new[] { PatientFirstNameInput, PatientLastNameInput, PatientMiddleNameInput, PatientSuffixInput, PatientAddressInput })
+        {
+            box.TextChanged += (_, _) => FormatPatientText(box, typing: true);
+            box.LostFocus += (_, _) => FormatPatientText(box, typing: false);
+        }
+        // An editable ComboBox exposes typed text through its Text property, so edits need no template lookup to be noticed.
+        foreach (var combo in new[] { BarangayInput, MunicipalityInput })
+        {
+            combo.RegisterPropertyChangedCallback(ComboBox.TextProperty, (_, _) => FormatPatientText(combo, typing: true));
+            combo.LostFocus += (_, _) => FormatPatientText(combo, typing: false);
+        }
+    }
+
+    private void FormatPatientText(Control input, bool typing)
+    {
+        if (_isFormattingPatientText) return;
+        string text;
+        int caret;
+        Action<string, int> write;
+        switch (input)
+        {
+            case TextBox box:
+                (text, caret, write) = (box.Text, box.SelectionStart,
+                    (value, position) => { box.Text = value; box.Select(position, 0); });
+                break;
+            case ComboBox combo:
+                var editing = EditableTextPart(combo);
+                (text, caret, write) = (combo.Text, editing?.SelectionStart ?? 0,
+                    (value, position) =>
+                    {
+                        if (editing is not null) { editing.Text = value; editing.Select(position, 0); }
+                        else combo.Text = value;
+                    });
+                break;
+            default:
+                return;
+        }
+        var isSuffix = input == PatientSuffixInput;
+        var formatted = typing ? PatientTextField.ProperCaseForTyping(text, isSuffix) : PatientTextField.ProperCase(text, isSuffix);
+        if (formatted == text) return;
+        _isFormattingPatientText = true;
+        try
+        {
+            // Typed characters shift by whatever the formatting added or removed, so the caret stays in place.
+            write(formatted, Math.Clamp(caret + formatted.Length - text.Length, 0, formatted.Length));
+        }
+        finally { _isFormattingPatientText = false; }
+    }
+
+    private static TextBox? EditableTextPart(DependencyObject root)
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            if (child is TextBox box) return box;
+            if (EditableTextPart(child) is { } nested) return nested;
+        }
+        return null;
+    }
 
     private static string ComboText(ComboBox box) =>
         (string.IsNullOrWhiteSpace(box.Text) ? box.SelectedItem as string ?? string.Empty : box.Text).Trim();

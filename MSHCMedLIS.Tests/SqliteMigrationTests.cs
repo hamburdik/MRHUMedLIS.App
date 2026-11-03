@@ -70,6 +70,8 @@ internal static class SqliteMigrationTests
                 UpgradeVersion3Async(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "version3.db") }.ConnectionString));
             await runner.RunAsync("Migration: version 4 adds only pregnancy and archive role columns, preserving all data and dependencies", () =>
                 UpgradeVersion4Async(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "version4.db") }.ConnectionString));
+            await runner.RunAsync("Migration: patient text and version 7 suffixes normalize once with uppercase III", () =>
+                PatientTextNormalizationAsync(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "proper-case.db") }.ConnectionString));
             foreach (var invalidForeignKey in new[] { false, true })
                 await runner.RunAsync($"Migration: version 4 {(invalidForeignKey ? "foreign-key validation" : "second ALTER")} failure rolls back both new columns", () =>
                     FailedVersion4UpgradeAsync(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, $"failed-v4-{invalidForeignKey}.db") }.ConnectionString, invalidForeignKey));
@@ -138,6 +140,8 @@ internal static class SqliteMigrationTests
             // Execute actual pre-v5 definitions, not current tables with a downgraded version stamp.
             schema = schema.Replace("    PregnancyStatus TEXT NOT NULL DEFAULT '' CHECK (PregnancyStatus IN ('', 'Pregnant', 'Not pregnant', 'Unknown') AND (PregnancyStatus = '' OR Sex = 'Female')),\n", "")
                 .Replace("    PrcLicenseNumber TEXT NOT NULL,\n    RoleName TEXT NOT NULL DEFAULT ''", "    PrcLicenseNumber TEXT NOT NULL");
+            if (file == "UserDatabase.sql")
+                schema = schema[..schema.IndexOf("CREATE TABLE IF NOT EXISTS AccountEntryDraft", StringComparison.Ordinal)];
             if (version < 4)
             {
                 schema = schema.Replace("    UserId INTEGER,\n", "    UserId INTEGER REFERENCES Users (Id),\n");
@@ -156,7 +160,7 @@ internal static class SqliteMigrationTests
                 '2026-01-01 00:00:00', '2026-01-02 00:00:00' FROM Roles WHERE RoleName = 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)';
             INSERT INTO laboratoryrequest (EntryId, PatientId, PatientName, PatientAddress, DateOfBirth, Sex, CivilStatus, PhysicianId,
                 DateTimeReceived, Specimen, CreatedByUserId)
-            VALUES (321, 'legacy-patient', 'Legacy Patient', 'Test address', '2000-01-01', 'Female', 'Single', 'doctor',
+            VALUES (321, 'legacy-patient', 'Legacy Patient', 'Test Address', '2000-01-01', 'Female', 'Single', 'doctor',
                 '2026-01-01 00:00:00', 'Blood', 123);
             INSERT INTO LaboratoryRequestSignatory (EntryId, Role, Name, Signature, UpdatedByUserId, UpdatedAt)
             VALUES (321, 'Examiner', 'Legacy Technologist', X'010203', 123, '2026-01-02 00:00:00');
@@ -168,7 +172,7 @@ internal static class SqliteMigrationTests
                 DateTimeReceived, DateTimeReleased, Specimen, CreatedByUserId, CreatedAt, FirstName, MiddleName, LastName, Suffix,
                 LaboratoryCode, SerialNumber, SubmissionId, PayloadHash)
             SELECT 321 + ROW_NUMBER() OVER (ORDER BY LaboratoryCode, CreatedByUserId), 'fixture-' || LaboratoryCode || '-' || CreatedByUserId,
-                'Fixture Middle Patient Jr.', 'Isolated test address', '2000-02-03', 'Male', 'Married', 'fixture-doctor',
+                'Fixture Middle Patient Jr.', 'Isolated Test Address', '2000-02-03', 'Male', 'Married', 'fixture-doctor',
                 '2026-01-01 12:00:00', '2026-01-02 13:14:15', 'Test specimen', CreatedByUserId, '2026-01-01 12:01:02',
                 'Fixture', 'Middle', 'Patient', 'Jr.', LaboratoryCode, LastSerial,
                 printf('%036d', LastSerial), printf('%064d', LastSerial)
@@ -212,6 +216,7 @@ internal static class SqliteMigrationTests
         await command.ExecuteNonQueryAsync();
         AssertScalar(connection, "SELECT COUNT(*) FROM pragma_table_info('laboratoryrequest') WHERE name='PregnancyStatus';", 0);
         AssertScalar(connection, "SELECT COUNT(*) FROM pragma_table_info('DeletedUserAttribution') WHERE name='RoleName';", 0);
+        AssertScalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE name='AccountEntryDraft';", 0);
         AssertScalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('DeletedUserAttribution','ApplicationSettings');", version < 4 ? 0 : 2);
         if (version == 4) AssertRetentionSchema(connection);
         AssertScalar(connection, "SELECT COUNT(*) FROM pragma_table_info('Users') WHERE name='PrcLicenseNumber';", version == 1 ? 0 : 1);
@@ -539,10 +544,51 @@ internal static class SqliteMigrationTests
         var currentSchema = QuerySnapshot(connection, "SELECT rowid, * FROM sqlite_schema ORDER BY name;");
         SqliteDatabase.Initialize(connectionString);
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 6);
+        AssertScalar(connection, "PRAGMA user_version;", 8);
         AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 3);
         AssertSnapshot(currentData, Snapshot(connection, includeRetentionTables: true));
         AssertSnapshot(currentSchema, QuerySnapshot(connection, "SELECT rowid, * FROM sqlite_schema ORDER BY name;"));
+    }
+
+    private static async Task PatientTextNormalizationAsync(string connectionString)
+    {
+        await CreateLegacyFixtureAsync(connectionString, 4);
+        using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        Execute(connection, """
+            UPDATE laboratoryrequest SET FirstName='MARIA LUISA', MiddleName='del  cruz', LastName='DELA CRUZ',
+                PatientName='MARIA LUISA DEL CRUZ DELA CRUZ III', Suffix='III',
+                PatientAddress='PUROK 2, BARANGAY SAN ISIDRO, malungon , SOUTH COTABATO' WHERE EntryId=322;
+            UPDATE laboratoryrequest SET PatientName='LEGACY PATIENT' WHERE EntryId=321;
+            """);
+        SqliteDatabase.Initialize(connectionString);
+        AssertScalar(connection, "PRAGMA user_version;", 8);
+        AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE EntryId=322;", "Maria Luisa Del Cruz Dela Cruz III");
+        AssertText(connection, "SELECT FirstName FROM laboratoryrequest WHERE EntryId=322;", "Maria Luisa");
+        AssertText(connection, "SELECT MiddleName FROM laboratoryrequest WHERE EntryId=322;", "Del Cruz");
+        AssertText(connection, "SELECT LastName FROM laboratoryrequest WHERE EntryId=322;", "Dela Cruz");
+        AssertText(connection, "SELECT Suffix FROM laboratoryrequest WHERE EntryId=322;", "III");
+        AssertText(connection, "SELECT PatientAddress FROM laboratoryrequest WHERE EntryId=322;",
+            "Purok 2, Barangay San Isidro, Malungon, South Cotabato");
+        // A record without split names keeps its own full name formatted and its unset parts unset.
+        AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE EntryId=321;", "Legacy Patient");
+        AssertScalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=321 AND FirstName IS NULL AND MiddleName='' AND LastName IS NULL AND Suffix='';", 1);
+        var normalized = Snapshot(connection, includeRetentionTables: true);
+        SqliteDatabase.Initialize(connectionString);
+        AssertSnapshot(normalized, Snapshot(connection, includeRetentionTables: true));
+        foreach (var (suffix, expected) in new[] { ("JR.", "Jr."), ("iii", "III"), ("Iii", "III") })
+        {
+            Execute(connection, $"""
+                UPDATE laboratoryrequest SET Suffix='{suffix}', PatientName='Maria Luisa Del Cruz Dela Cruz {suffix}' WHERE EntryId=322;
+                PRAGMA user_version=7;
+                """);
+            SqliteDatabase.Initialize(connectionString);
+            AssertText(connection, "SELECT Suffix FROM laboratoryrequest WHERE EntryId=322;", expected);
+            AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE EntryId=322;", "Maria Luisa Del Cruz Dela Cruz " + expected);
+            var migrated = Snapshot(connection, includeRetentionTables: true);
+            SqliteDatabase.Initialize(connectionString);
+            AssertSnapshot(migrated, Snapshot(connection, includeRetentionTables: true));
+        }
     }
 
     private static async Task FailedVersion4UpgradeAsync(string connectionString, bool invalidForeignKey)
@@ -556,6 +602,8 @@ internal static class SqliteMigrationTests
         var data = Snapshot(connection, includeRetentionTables: true);
         var schema = QuerySnapshot(connection, "SELECT rowid, * FROM sqlite_schema ORDER BY name;");
         var schemaVersion = SchemaVersion(connection);
+        AssertScalar(connection, "PRAGMA user_version;", 4);
+        AssertScalar(connection, "SELECT COUNT(*) FROM pragma_table_info('DeletedUserAttribution') WHERE name='RoleName';", invalidForeignKey ? 0 : 1);
         var failed = false;
         try { SqliteDatabase.Initialize(connectionString); }
         catch (SqliteException error) when (!invalidForeignKey && error.SqliteErrorCode == 1 && error.Message.Contains("duplicate column name", StringComparison.Ordinal)) { failed = true; }
@@ -585,11 +633,11 @@ internal static class SqliteMigrationTests
         await CreateLegacyFixtureAsync(connectionString, 3);
         using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync();
-        Execute(connection, "PRAGMA user_version=7;");
+        Execute(connection, "PRAGMA user_version=9;");
         var data = Snapshot(connection);
         var schema = QuerySnapshot(connection, "SELECT * FROM sqlite_schema ORDER BY name;");
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 7);
+        AssertScalar(connection, "PRAGMA user_version;", 9);
         AssertSnapshot(data, Snapshot(connection));
         AssertSnapshot(schema, QuerySnapshot(connection, "SELECT * FROM sqlite_schema ORDER BY name;"));
     }
@@ -777,11 +825,45 @@ internal static class SqliteMigrationTests
         using var restored = new SqliteConnection(connectionString);
         await restored.OpenAsync();
         AssertScalar(restored, "PRAGMA foreign_keys;", foreignKeys);
-        AssertScalar(restored, "PRAGMA user_version;", fail ? 2 : 6);
+        AssertScalar(restored, "PRAGMA user_version;", fail ? 2 : 8);
     }
 
     private static string SchemaObjects(SqliteConnection connection) =>
         QuerySnapshot(connection, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE type IN ('index', 'trigger', 'view') AND sql IS NOT NULL ORDER BY name;");
+
+    private static long SchemaVersion(SqliteConnection connection)
+    {
+        using var command = new SqliteCommand("PRAGMA schema_version;", connection);
+        return Convert.ToInt64(command.ExecuteScalar());
+    }
+
+    private static string TableDefinition(SqliteConnection connection, string table)
+    {
+        using var command = new SqliteCommand("SELECT sql FROM sqlite_schema WHERE type='table' AND name=@table;", connection);
+        command.Parameters.AddWithValue("@table", table);
+        return command.ExecuteScalar() as string ?? throw new TestFailure("Missing table definition: " + table);
+    }
+
+    private static string LegacyColumnSnapshot(SqliteConnection connection, string table, string addedColumn) =>
+        QuerySnapshot(connection, $"SELECT * FROM pragma_table_info('{table.Replace("'", "''")}') WHERE name <> '{addedColumn.Replace("'", "''")}' ORDER BY cid;");
+
+    private static void AssertOnlyVersion5ColumnAdded(SqliteConnection connection, string table, string previousDefinition)
+    {
+        // SQLite inserts ADD COLUMN before any table-level constraints. Remove only the exact
+        // expected addition, then compare the complete remaining definition, including constraints.
+        var addition = table switch
+        {
+            "laboratoryrequest" => ", PregnancyStatus TEXT NOT NULL DEFAULT '' CHECK (PregnancyStatus IN ('', 'Pregnant', 'Not pregnant', 'Unknown') AND (PregnancyStatus = '' OR Sex = 'Female'))",
+            "DeletedUserAttribution" => ", RoleName TEXT NOT NULL DEFAULT ''",
+            _ => throw new TestFailure("Unexpected v5 migration table: " + table)
+        };
+        static string Normalize(string sql) => System.Text.RegularExpressions.Regex.Replace(sql, @"\s+", " ").Trim();
+        var current = Normalize(TableDefinition(connection, table));
+        var position = current.IndexOf(addition, StringComparison.Ordinal);
+        if (position < 0 || current.IndexOf(addition, position + addition.Length, StringComparison.Ordinal) >= 0)
+            throw new TestFailure("Expected exactly one v5 column addition in " + table);
+        AssertSnapshot(Normalize(previousDefinition), current.Remove(position, addition.Length));
+    }
 
     private static string QuerySnapshot(SqliteConnection connection, string sql)
     {
@@ -808,10 +890,56 @@ internal static class SqliteMigrationTests
         return command.ExecuteNonQuery();
     }
 
+    private static void AssertVersion5Columns(SqliteConnection connection)
+    {
+        foreach (var (table, column) in new[] { ("laboratoryrequest", "PregnancyStatus"), ("DeletedUserAttribution", "RoleName") })
+            AssertScalar(connection, $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{column}' AND type='TEXT' AND [notnull]=1 AND dflt_value='''''' AND pk=0;", 1);
+    }
+
+    private static void AssertVersion5Constraints(SqliteConnection connection)
+    {
+        Execute(connection, "SAVEPOINT version5_checks;");
+        try
+        {
+            Execute(connection, NumberedRequestInsert("LABCLCH", "v5-pregnancy-fixture"));
+            const string target = " WHERE PatientId='v5-pregnancy-fixture';";
+            AssertScalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE PatientId='v5-pregnancy-fixture' AND Sex='Female' AND PregnancyStatus='';", 1);
+            foreach (var status in new[] { "", "Pregnant", "Not pregnant", "Unknown" })
+            {
+                Execute(connection, $"UPDATE laboratoryrequest SET PregnancyStatus='{status}'" + target);
+                AssertScalar(connection, $"SELECT COUNT(*) FROM laboratoryrequest WHERE PatientId='v5-pregnancy-fixture' AND PregnancyStatus='{status}';", 1);
+                if (status.Length > 0)
+                    ExpectConstraint(() => Execute(connection, "UPDATE laboratoryrequest SET Sex='Male'" + target));
+            }
+            foreach (var value in new[] { "NULL", "'pregnant'", "'Not Pregnant'", "'unknown'", "'Pregnant '", "' Pregnant'", "' '", "'Unsupported'" })
+                ExpectConstraint(() => Execute(connection, "UPDATE laboratoryrequest SET PregnancyStatus=" + value + target));
+            Execute(connection, "UPDATE laboratoryrequest SET Sex='Male', PregnancyStatus=''" + target);
+            AssertScalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE PatientId='v5-pregnancy-fixture' AND Sex='Male' AND PregnancyStatus='';", 1);
+            foreach (var status in new[] { "Pregnant", "Not pregnant", "Unknown" })
+                ExpectConstraint(() => Execute(connection, $"UPDATE laboratoryrequest SET PregnancyStatus='{status}'" + target));
+
+            // Historical accounts may have no known role; new archives must retain their exact role.
+            Execute(connection, "INSERT INTO DeletedUserAttribution (UserId, FullName, PrcLicenseNumber) VALUES (-500, 'Version 5 fixture', '000500');");
+            AssertScalar(connection, "SELECT COUNT(*) FROM DeletedUserAttribution WHERE UserId=-500 AND RoleName='';", 1);
+            foreach (var role in new[] { AccountRoles.Administrator, AccountRoles.Mls, AccountRoles.Superuser, "Unknown historical role", "" })
+            {
+                using var command = new SqliteCommand("UPDATE DeletedUserAttribution SET RoleName=@role WHERE UserId=-500;", connection);
+                command.Parameters.AddWithValue("@role", role);
+                command.ExecuteNonQuery();
+                command.CommandText = "SELECT RoleName FROM DeletedUserAttribution WHERE UserId=-500;";
+                if (!Equals(role, command.ExecuteScalar())) throw new TestFailure("Archive role was not preserved exactly.");
+            }
+            ExpectConstraint(() => Execute(connection, "UPDATE DeletedUserAttribution SET RoleName=NULL WHERE UserId=-500;"));
+        }
+        finally { Execute(connection, "ROLLBACK TO version5_checks; RELEASE version5_checks;"); }
+    }
+
     private static void AssertVersion5Schema(SqliteConnection connection)
     {
-        AssertScalar(connection, "PRAGMA user_version;", 6);
+        AssertScalar(connection, "PRAGMA user_version;", 8);
         AssertRetentionSchema(connection);
+        AssertVersion5Columns(connection);
+        AssertVersion5Constraints(connection);
         AssertScalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE name='AccountEntryDraft' AND type='table';", 1);
         AssertScalar(connection, "SELECT COUNT(*) FROM pragma_table_info('AccountEntryDraft') WHERE name='UserId' AND type='INTEGER' AND pk=1;", 1);
         AssertScalar(connection, "SELECT COUNT(*) FROM pragma_foreign_key_list('AccountEntryDraft') WHERE [from]='UserId' AND [table]='Users' AND on_delete='CASCADE';", 1);
@@ -837,6 +965,12 @@ internal static class SqliteMigrationTests
     {
         using var command = new SqliteCommand(sql, connection);
         if (Convert.ToInt64(command.ExecuteScalar()) != expected) throw new TestFailure("Migration assertion failed: " + sql);
+    }
+
+    private static void AssertText(SqliteConnection connection, string sql, string expected)
+    {
+        using var command = new SqliteCommand(sql, connection);
+        if (!Equals(command.ExecuteScalar(), expected)) throw new TestFailure($"Migration rewrote text differently than documented: {sql}");
     }
 
     private static void ExpectConstraint(Action action)
