@@ -73,7 +73,13 @@ public sealed class PasswordRecoveryDialog : ContentDialog
             RestoreForm();
             await RunAsync(async () =>
             {
-                await AccountRecoveryService.RequestAsync(_username.Text.Trim(), _email.Text.Trim());
+                var username = _username.Text.Trim();
+                if (DatabaseService.IsPermanentUsername(username))
+                {
+                    _status.Text = $"{username} is a built-in account, so it has no reset request and no code can be issued for it. Change its password in the \"Set a new password\" step after signing in, or ask the Database Administrator to rotate it in the database.";
+                    return;
+                }
+                await AccountRecoveryService.RequestAsync(username, _email.Text.Trim());
                 _status.Text = "If these details match an active account, the request is available for administrator review. Contact the Laboratory Administrator.";
             });
         };
@@ -84,7 +90,16 @@ public sealed class PasswordRecoveryDialog : ContentDialog
             if (string.IsNullOrWhiteSpace(_code.Text))
                 throw new ArgumentException("Enter the administrator-issued reset code for this username.");
             if (_password.Password != _confirm.Password) throw new ArgumentException("The New Passwords Do Not Match.");
-            await AccountRecoveryService.CompleteAsync(_username.Text.Trim(), _code.Text.Trim(), _password.Password);
+            var username = _username.Text.Trim();
+            try
+            {
+                await AccountRecoveryService.CompleteAsync(username, _code.Text.Trim(), _password.Password);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new InvalidOperationException(
+                    $"{ex.Message} The code was checked against the recovery username \"{username}\". A code belongs to one account only, works once, and expires 15 minutes after the administrator issues it.", ex);
+            }
             _code.Text = string.Empty;
             _password.Password = _confirm.Password = string.Empty;
             _status.Text = "Password Updated. Return to Login and use your New Password.";
