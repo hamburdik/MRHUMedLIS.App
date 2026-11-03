@@ -521,9 +521,9 @@ public static class WorkbookReportTests
             Equal(1, Regex.Matches(html, "Whole blood").Count, "Specimen remains only in the patient-details section");
             Check(!table.Descendants("finding").Any() && !table.Descendants("remarks").Any(), "Saved findings stay encoded");
         });
-        await runner.RunAsync("Gram stain: patient specimen stays bold in full, partial and empty reports only for Gram stain", () =>
+        await runner.RunAsync("Patient details: the selected specimen type stays bold in full, partial and empty reports of every laboratory", () =>
         {
-            foreach (var code in new[] { "LABGRAM", "LABURIA" })
+            foreach (var code in new[] { "LABGRAM", "LABURIA", "LABCLCH" })
                 foreach (var filled in new[] { 0, 1, 2 })
                 {
                     var entry = Entry(code);
@@ -532,7 +532,7 @@ public static class WorkbookReportTests
                     var patient = XDocument.Parse(TableFragment(LabReportHtml.Build(entry), "<table class=\"patient\"")).Root!;
                     var specimen = patient.Descendants("td").Single(cell => cell.Element("span")?.Value == "Specimen");
                     Equal(entry.Specimen, specimen.Elements("span").Last().Value, "Patient specimen stays HTML encoded");
-                    Equal(code == "LABGRAM", specimen.Descendants("strong").Any(), "Gram specimen emphasis is independent of worksheet selection");
+                    Check(specimen.Descendants("strong").Any(), $"The specimen type is bold in a {code} report");
                 }
         });
         await runner.RunAsync("Immunoserology: test names are regular weight while TEST stays a heading", () =>

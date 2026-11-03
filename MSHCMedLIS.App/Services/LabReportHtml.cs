@@ -114,7 +114,7 @@ public static class LabReportHtml
         AppendFields(html, ("Address", entry.PatientAddress),
             ("Date & Time Released", entry.DateTimeReleased is { } released ? Timestamp(released) : "Not yet released"));
         AppendFields(html, ("Requesting Physician", entry.PhysicianId, 6, false),
-            ("Specimen", entry.Specimen, 6, entry.LaboratoryCode == "LABGRAM"));
+            ("Specimen", entry.Specimen, 6, true));
         html.Append("</tbody></table><div class=\"result-divider\" role=\"separator\"></div><div class=\"results\">");
         if (rows.Count == 0)
             html.Append("<p class=\"empty-results\">No test results entered.</p>");
