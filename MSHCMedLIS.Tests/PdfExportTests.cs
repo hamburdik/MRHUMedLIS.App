@@ -66,6 +66,36 @@ public static class PdfExportTests
         }
     }
 
+    public static void ExistingPdfDetection()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "MSHCPdfExists_" + Guid.NewGuid().ToString("N"));
+        var baseName = "Ehidio,Edwin,P._ACID-FAST STAINING FOR SKIN SLIT SMEAR";
+        try
+        {
+            Check(!LabReportFiles.HasPdfFor(root, baseName), "A missing PDF folder must not claim a report was already saved.");
+
+            var earlier = Path.Combine(root, "September 2026", "09152026");
+            Directory.CreateDirectory(earlier);
+            Check(!LabReportFiles.HasPdfFor(root, baseName), "An empty folder tree must not count as an existing PDF.");
+
+            File.WriteAllText(Path.Combine(earlier, baseName + ".pdf"), "Synthetic existing PDF sentinel");
+            Check(LabReportFiles.HasPdfFor(root, baseName), "A PDF saved on an earlier date must count as already existing.");
+
+            File.WriteAllText(Path.Combine(earlier, baseName + " (12).pdf"), "Synthetic duplicate");
+            Check(LabReportFiles.HasPdfFor(root, baseName), "A numbered duplicate must count as the same report.");
+
+            File.WriteAllText(Path.Combine(earlier, "Ehidio,Edwin,P._ACID-FAST STAINING FOR SKIN SLIT SMEAR (copy).pdf"), "Synthetic manual copy");
+            Check(!LabReportFiles.HasPdfFor(root, "Ehidio,Edwin,P._ACID-FAST STAINING FOR SKIN SLIT"),
+                "A shorter base name must not match a longer patient name by prefix.");
+
+            Check(!LabReportFiles.HasPdfFor(root, "Ehidio,Edwin,P._URINALYSIS"), "A different laboratory for the same patient must not match.");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     public static async Task CloseSaveWaitsForSuccessAsync()
     {
         var coordinator = new PdfPreviewCloseCoordinator();

@@ -54,6 +54,36 @@ public static class LabReportFiles
         return string.Join("_", new[] { patient, Clean(entry.LaboratoryName) }.Where(part => part.Length > 0));
     }
 
+    /// <summary>
+    /// Reports whether a PDF for this report already exists anywhere under the configured folder.
+    /// Any failure to read the folder is treated as "not found" so the caller keeps asking.
+    /// </summary>
+    public static bool HasPdfFor(string root, string fileName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
+        try
+        {
+            if (!Directory.Exists(root)) return false;
+            foreach (var path in Directory.EnumerateFiles(root, "*.pdf", SearchOption.AllDirectories))
+            {
+                if (MatchesBaseName(Path.GetFileNameWithoutExtension(path), fileName)) return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        return false;
+    }
+
+    private static bool MatchesBaseName(string pdfName, string fileName)
+    {
+        if (pdfName.Equals(fileName, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!pdfName.StartsWith(fileName + " (", StringComparison.OrdinalIgnoreCase) || !pdfName.EndsWith(')')) return false;
+        var sequence = pdfName[(fileName.Length + 2)..^1];
+        return sequence.Length > 0 && sequence.All(char.IsDigit);
+    }
+
     /// <summary>Creates the dated folder and returns the first unused PDF name in it; the file itself is not created.</summary>
     public static string SuggestPdfPath(string root, DateTime saveDate, string fileName)
     {

@@ -32,6 +32,7 @@ public sealed partial class ReportWindow : Window
     private bool _closeApproved;
     private bool _closePending;
     private string _previewIdentity = string.Empty;
+    private string _pdfBaseName = string.Empty;
 
     private sealed class SignatoryEditor
     {
@@ -108,6 +109,25 @@ public sealed partial class ReportWindow : Window
         _closePending = true;
         try
         {
+            var alreadySaved = false;
+            if (_pdfBaseName.Length > 0)
+                await RunAsync(async () => alreadySaved = await HasExistingPdfAsync());
+            if (alreadySaved)
+            {
+                // The prompt is the only path that persisted signatories, so save them before closing silently.
+                var signatoriesSaved = false;
+                await RunAsync(async () =>
+                {
+                    await SaveSignatoriesIfChangedAsync();
+                    signatoriesSaved = true;
+                });
+                if (signatoriesSaved && !_sessionExpired)
+                {
+                    _closeApproved = true;
+                    Close();
+                }
+                return;
+            }
             var shouldClose = false;
             await RunAsync(async () => shouldClose = await _closeCoordinator.RequestCloseAsync(
                 () => _sessionExpired, AskToSaveOnCloseAsync,
@@ -121,6 +141,14 @@ public sealed partial class ReportWindow : Window
             }
         }
         finally { _closePending = false; }
+    }
+
+    private async Task<bool> HasExistingPdfAsync()
+    {
+        var actorId = _actorId;
+        var baseName = _pdfBaseName;
+        return await Task.Run(async () =>
+            LabReportFiles.HasPdfFor(await AdministratorSettingsService.GetPdfDirectoryAsync(actorId), baseName));
     }
 
     private async Task<PdfPreviewCloseChoice> AskToSaveOnCloseAsync()
@@ -531,6 +559,7 @@ public sealed partial class ReportWindow : Window
         finally { ReportBrowser.CoreWebView2.NavigationCompleted -= Loaded; }
         _previewIdentity = $"Patient: {entry.PatientName} ({entry.PatientId})\n" +
             $"Laboratory: {entry.LaboratoryName} ({entry.LaboratoryCode})\nEntry: {entry.EntryId}";
+        _pdfBaseName = LabReportFiles.PdfBaseName(entry);
         return entry;
     }
 

@@ -261,6 +261,7 @@ public static class ReportWorkflowTests
         });
         await runner.RunAsync("PDF files: comma-separated patient name and full laboratory name", PdfExportTests.FileNames);
         await runner.RunAsync("PDF files: new naming preserves dated folders and duplicate protection", PdfExportTests.DuplicatePaths);
+        await runner.RunAsync("PDF close: an existing PDF for the same report is detected across dated folders", PdfExportTests.ExistingPdfDetection);
         await runner.RunAsync("PDF close: Yes waits for validated export/audit and ignores repeated close", PdfExportTests.CloseSaveWaitsForSuccessAsync);
         await runner.RunAsync("PDF close: No waits for warning acknowledgement without saving", PdfExportTests.CloseNoWaitsForAcknowledgementAsync);
         await runner.RunAsync("PDF close: Cancel and unsuccessful save stay open and prompt again", PdfExportTests.CloseCancelAndUnsuccessfulSaveStayOpenAsync);
