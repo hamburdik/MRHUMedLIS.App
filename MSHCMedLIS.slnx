@@ -1,1 +1,14 @@
-<Solution />
+<Solution>
+  <Configurations>
+    <ProjectType Name="wapproj" TypeId="{C7167F38-23EB-487F-9D65-62D896AD76C4}" Extension=".wapproj" />
+  </Configurations>
+  <Project Path="MSHCMedLIS (Package)/MSHCMedLIS (Package).wapproj">
+    <BuildDependency Project="MSHCMedLIS.App/MSHCMedLIS.App.csproj" />
+    <BuildDependency Project="MSHCMedLIS.SessionTests/MSHCMedLIS.SessionTests.csproj" />
+    <BuildDependency Project="MSHCMedLIS.Tests/MSHCMedLIS.Tests.csproj" />
+  </Project>
+  <Project Path="MSHCMedLIS.App/MSHCMedLIS.App.csproj" />
+  <Project Path="MSHCMedLIS.SessionTests/MSHCMedLIS.SessionTests.csproj" />
+  <Project Path="MSHCMedLIS.Tests/MSHCMedLIS.Tests.csproj" />
+  <Project Path="MSHCMedLIS/MSHCMedLIS.vcxproj" Id="dfc04cd9-13fe-4ec5-81f6-6065fbbf92c7" />
+</Solution>
