@@ -42,6 +42,28 @@ public static class PdfExportTests
             "The municipality line must stay at the top margin instead of being centered vertically beside the logos.");
     }
 
+    public static void HalfSheet()
+    {
+        var urinalysis = LabReportHtml.Build(new LabEntryRecord
+        {
+            PatientName = "Synthetic half sheet patient", LaboratoryCode = "LABURIA",
+            DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
+        });
+        Check(urinalysis.Contains("@media print { @page { size: 8.5in 6.5in; } body { zoom: 0.73; } }", StringComparison.Ordinal),
+            "Urinalysis must print on half of a long bond sheet, scaled so the sheet fits the 6.5 in page.");
+        Check(!urinalysis.Contains("@media screen { @page", StringComparison.Ordinal),
+            "The on-screen preview must keep its full-size layout; only printing may shrink the report.");
+        var longBond = LabReportHtml.Build(new LabEntryRecord
+        {
+            PatientName = "Synthetic long bond patient", LaboratoryCode = "LABCLCH",
+            DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
+        });
+        Check(!longBond.Contains("8.5in 6.5in", StringComparison.Ordinal),
+            "Only urinalysis may change the printed page size.");
+        Check(LabReportHtml.PageHeightInches("LABURIA") == 6.5, "The PDF export must use the half-sheet height for urinalysis.");
+        Check(LabReportHtml.PageHeightInches("LABCLCH") == 13, "The PDF export must keep the long bond height for every other laboratory.");
+    }
+
     public static void DuplicatePaths()
     {
         var root = Path.Combine(Path.GetTempPath(), "MSHCPdfNames_" + Guid.NewGuid().ToString("N"));

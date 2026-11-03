@@ -656,10 +656,10 @@ public sealed partial class ReportWindow : Window
         var settings = ReportBrowser.CoreWebView2.Environment.CreatePrintSettings();
         settings.ShouldPrintBackgrounds = true;
         settings.ShouldPrintHeaderAndFooter = false;
-        // Portrait 8.5 x 13 in long bond, matching the report's @page rule.
+        // Portrait long bond, halved for a urinalysis slip, matching the report's @page rule.
         settings.Orientation = CoreWebView2PrintOrientation.Portrait;
         settings.PageWidth = 8.5;
-        settings.PageHeight = 13;
+        settings.PageHeight = LabReportHtml.PageHeightInches(entry.LaboratoryCode);
         settings.MarginTop = 0.02 / 2.54;
         settings.MarginLeft = settings.MarginRight = 8 / 25.4;
         settings.MarginBottom = 6 / 25.4;

@@ -7,6 +7,10 @@ namespace MSHCMedLIS.App.Services;
 
 public static class LabReportHtml
 {
+    public static double PageHeightInches(string laboratoryCode) => UsesHalfSheet(laboratoryCode) ? 6.5 : 13;
+
+    private static bool UsesHalfSheet(string laboratoryCode) => laboratoryCode == "LABURIA";
+
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
 
     public static string Build(LabEntryRecord entry, bool includeVerifier)
@@ -83,8 +87,16 @@ public static class LabReportHtml
                 .letterhead p, .label, .group th, .worksheet .unit, .signatory .role, .signatory .license { font-size: 9pt; }
             }
             @media print { h1, h2, h3 { break-after: avoid; } }
-            </style></head><body><header>
+            </style>
             """);
+        if (UsesHalfSheet(entry.LaboratoryCode))
+            html.Append("""
+                <style>
+                /* The saved report is a half-sheet slip: the whole page is scaled so the 8.57 in sheet fits the 6.26 in a 6.5 in page leaves after its margins. */
+                @media print { @page { size: 8.5in 6.5in; } body { zoom: 0.73; } }
+                </style>
+                """);
+        html.Append("</head><body><header>");
         AppendLogo(html, "MALUNGON.png", "Municipality of Malungon");
         html.Append("""
             <div class="letterhead"><p>Municipality of Malungon</p><p>Municipal Health Office</p>
