@@ -4,7 +4,7 @@
     <Platform Name="x86" />
   </Configurations>
   <Project Path="MSHCMedLIS (Package)/MSHCMedLIS (Package).wapproj" Type="25c3558b-9491-449f-84ef-a0c6d4b15db2">
-    <Deploy />
+    <Build Project="false" />
   </Project>
   <Project Path="MSHCMedLIS.App/MSHCMedLIS.App.csproj">
     <Platform Solution="*|x64" Project="x64" />
@@ -12,6 +12,8 @@
   </Project>
   <Project Path="MSHCMedLIS.SessionTests/MSHCMedLIS.SessionTests.csproj" />
   <Project Path="MSHCMedLIS.Tests/MSHCMedLIS.Tests.csproj" />
-  <Project Path="MSHCMedLIS/MSHCMedLIS.vcxproj" Id="dfc04cd9-13fe-4ec5-81f6-6065fbbf92c7" />
+  <Project Path="MSHCMedLIS/MSHCMedLIS.vcxproj" Id="dfc04cd9-13fe-4ec5-81f6-6065fbbf92c7">
+    <Build Project="false" />
+  </Project>
   <StartupProject Path="MSHCMedLIS.App/MSHCMedLIS.App.csproj" />
 </Solution>
