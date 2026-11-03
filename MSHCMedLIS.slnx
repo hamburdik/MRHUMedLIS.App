@@ -1,14 +1,17 @@
 <Solution>
   <Configurations>
-    <ProjectType Name="wapproj" TypeId="{C7167F38-23EB-487F-9D65-62D896AD76C4}" Extension=".wapproj" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
   </Configurations>
-  <Project Path="MSHCMedLIS (Package)/MSHCMedLIS (Package).wapproj">
-    <BuildDependency Project="MSHCMedLIS.App/MSHCMedLIS.App.csproj" />
-    <BuildDependency Project="MSHCMedLIS.SessionTests/MSHCMedLIS.SessionTests.csproj" />
-    <BuildDependency Project="MSHCMedLIS.Tests/MSHCMedLIS.Tests.csproj" />
+  <Project Path="MSHCMedLIS (Package)/MSHCMedLIS (Package).wapproj" Type="25c3558b-9491-449f-84ef-a0c6d4b15db2">
+    <Deploy />
   </Project>
-  <Project Path="MSHCMedLIS.App/MSHCMedLIS.App.csproj" />
+  <Project Path="MSHCMedLIS.App/MSHCMedLIS.App.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="*|x86" Project="x86" />
+  </Project>
   <Project Path="MSHCMedLIS.SessionTests/MSHCMedLIS.SessionTests.csproj" />
   <Project Path="MSHCMedLIS.Tests/MSHCMedLIS.Tests.csproj" />
   <Project Path="MSHCMedLIS/MSHCMedLIS.vcxproj" Id="dfc04cd9-13fe-4ec5-81f6-6065fbbf92c7" />
+  <StartupProject Path="MSHCMedLIS.App/MSHCMedLIS.App.csproj" />
 </Solution>
