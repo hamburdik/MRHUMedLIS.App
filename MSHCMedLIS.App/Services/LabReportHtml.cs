@@ -234,6 +234,7 @@ public static class LabReportHtml
         var omittedRows = compactReferences
             ? fields.SelectMany(field => field.ReferenceCells.Skip(1)).Select(address => ParseAddress(address).Row).ToHashSet()
             : [];
+        if (category.Code == "LABASSS") omittedRows.Add(14);
         var columnCount = category.Code switch { "LABHEMA" or "LABHGB" or "LABURIA" => 6, "LABSTOE" => 5, _ => 4 };
         var sheet = category.Worksheet;
         var merges = sheet.Merges.Select(ParseMerge).Where(merge => merge.FirstRow >= firstRow && merge.LastRow <= lastRow &&
@@ -340,6 +341,12 @@ public static class LabReportHtml
         if (compactReferences) html.Append(" data-compact-ranges=\"true\"");
         html.Append("><colgroup>");
         var widths = Enumerable.Range(1, columnCount).Select(column => sheet.ColumnWidths.GetValueOrDefault(column, 8.43)).ToArray();
+        if (category.Code == "LABASSS")
+        {
+            // The BACTERIOLOGICAL INDEX heading is longer than its workbook column, and DESCRIPTION is the only column with room to spare.
+            widths[1] -= 7;
+            widths[2] += 7;
+        }
         var totalWidth = widths.Sum();
         foreach (var width in widths)
         {
@@ -347,18 +354,34 @@ public static class LabReportHtml
             else html.Append("<col style=\"width:").Append((100 * width / totalWidth).ToString("0.######", CultureInfo.InvariantCulture)).Append("%\">");
         }
         html.Append("</colgroup><tbody>");
-        for (var row = firstRow; row <= lastRow; row++)
+        // Urinalysis prints its two halves as independent lanes: each side keeps only the workbook rows that carry
+        // a label or a finding, and the section headings join the first finding of their group instead of a line each.
+        var lanes = category.Code == "LABURIA" ? UrinalysisLanes() : Enumerable.Range(firstRow, lastRow - firstRow + 1)
+            .Where(row => !omittedRows.Contains(row)).Select(row => (Left: (int?)row, Right: (int?)row, Heading: (int?)null)).ToList();
+        for (var lane = 0; lane < lanes.Count; lane++)
         {
-            if (omittedRows.Contains(row)) continue;
-            html.Append("<tr data-row=\"").Append(row).Append('"');
-            if ((category.Code == "LABURIA" || category.Code == "LABASSS" && row == 14) && sheet.RowHeights.TryGetValue(row, out var height))
+            var (leftRow, rightRow, headingRow) = lanes[lane];
+            var row = leftRow ?? rightRow ?? firstRow;
+            var outputRow = category.Code == "LABURIA" ? firstRow + lane : row;
+            html.Append("<tr data-row=\"").Append(outputRow).Append('"');
+            if (category.Code == "LABURIA" && sheet.RowHeights.TryGetValue(row, out var height))
                 html.Append(" style=\"height:").Append(height.ToString("0.######", CultureInfo.InvariantCulture)).Append("pt\"");
             html.Append('>');
             for (var column = 1; column <= columnCount; column++)
             {
-                var address = Address(column, row);
-                var merge = merges.FirstOrDefault(item => item.Contains(column, row));
-                if (merge != default && (column != merge.FirstColumn || row != merge.FirstRow)) continue;
+                var sourceRow = category.Code == "LABURIA" && column > 4 ? rightRow : leftRow;
+                if (sourceRow is null)
+                {
+                    html.Append("<td class=\"value\"></td>");
+                    continue;
+                }
+                // A heading lane puts the section label in column A and moves that line's own label into column B.
+                var headingCell = headingRow is { } heading
+                    ? column switch { 1 => Address(1, heading), 2 => Address(1, sourceRow.Value), _ => (string?)null }
+                    : null;
+                var address = headingCell ?? Address(column, sourceRow.Value);
+                var merge = headingCell is null ? merges.FirstOrDefault(item => item.Contains(column, sourceRow.Value)) : default;
+                if (merge != default && (column != merge.FirstColumn || sourceRow.Value != merge.FirstRow)) continue;
                 var header = category.Code == "LABASSS" ? row == 15 : category.Code is not ("LABGRAM" or "LABURIA") && row == 13;
                 var tag = header ? "th" : "td";
                 html.Append('<').Append(tag).Append(" data-cell=\"").Append(address).Append("\" class=\"value");
@@ -388,6 +411,18 @@ public static class LabReportHtml
             html.Append("</tr>");
         }
         return html.Append("</tbody></table>").ToString();
+    }
+
+    private static List<(int? Left, int? Right, int? Heading)> UrinalysisLanes()
+    {
+        // Left rows 17, 21 and 26 and right row 15 are workbook spacers; rows 18 and 22 only carry a section heading.
+        (int Row, int? Heading)[] left = [(13, null), (14, null), (15, null), (16, null), (19, 18), (20, null), (23, 22), (24, null), (25, null), (27, null), (28, null)];
+        int[] right = [13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28];
+        var lanes = new List<(int? Left, int? Right, int? Heading)>();
+        for (var index = 0; index < Math.Max(left.Length, right.Length); index++)
+            lanes.Add((index < left.Length ? left[index].Row : null, index < right.Length ? right[index] : null,
+                index < left.Length ? left[index].Heading : null));
+        return lanes;
     }
 
     private readonly record struct WorksheetMerge(int FirstColumn, int FirstRow, int LastColumn, int LastRow)

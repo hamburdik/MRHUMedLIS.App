@@ -40,15 +40,23 @@ public static class WorkbookReportTests
                 var table = Worksheet(html);
                 Equal(layout.Sheet, (string?)table.Attribute("data-sheet"), "Worksheet name");
                 var compact = layout.Code is "LABCLCH" or "LABHEMA" or "LABHGB";
-                int[] omitted = layout.Code switch { "LABCLCH" => [17, 20, 23, 25, 27], "LABHEMA" or "LABHGB" => [15], _ => [] };
+                int[] omitted = layout.Code switch { "LABCLCH" => [17, 20, 23, 25, 27], "LABHEMA" or "LABHGB" => [15], "LABASSS" => [14], _ => [] };
+                // Urinalysis renumbers its lanes: the blank workbook rows are gone and the two section headings join the findings below them.
+                var expectedRows = layout.Code == "LABURIA" ? Enumerable.Range(13, 15) : Enumerable.Range(13, layout.LastRow - 12).Except(omitted);
                 Check(table.Elements("tbody").Single().Elements("tr").Select(row => (int)row.Attribute("data-row")!)
-                    .SequenceEqual(Enumerable.Range(13, layout.LastRow - 12).Except(omitted)), "Only result rows remain, without redundant heading and alternate-reference rows.");
+                    .SequenceEqual(expectedRows), "Only result rows remain, without redundant heading and alternate-reference rows.");
                 Equal(layout.Columns, table.Element("colgroup")!.Elements("col").Count(), "Column count");
                 if (compact)
                     Check(table.Element("colgroup")!.Elements("col").All(column => column.Attribute("style") is null), "Compact columns size from their contents, not workbook percentages.");
                 else
                 {
                     var widths = Enumerable.Range(1, layout.Columns).Select(column => category.Worksheet.ColumnWidths.GetValueOrDefault(column, 8.43)).ToArray();
+                    if (layout.Code == "LABASSS")
+                    {
+                        // The skin slit smear sheet trades seven description units for the BACTERIOLOGICAL INDEX heading.
+                        widths[1] -= 7;
+                        widths[2] += 7;
+                    }
                     var printedWidths = table.Element("colgroup")!.Elements("col").Select(column => double.Parse(
                         ((string)column.Attribute("style")!)[6..^1], CultureInfo.InvariantCulture)).ToArray();
                     for (var index = 0; index < widths.Length; index++)
@@ -61,6 +69,14 @@ public static class WorkbookReportTests
                     var last = Coordinate(parts[^1]);
                     if (first.Row < 13 || last.Row > layout.LastRow || last.Column > layout.Columns || omitted.Contains(first.Row)) continue;
                     if (layout.Code == "LABASSS" && first.Row == 13 || layout.Code == "LABHEMA" && mergeText == "E24:F26") continue;
+                    // Urinalysis drops each half's own blank lanes, so a merge only prints when its half keeps that row.
+                    if (layout.Code == "LABURIA" && (first.Column <= 4 && first.Row is 17 or 21 or 26 || first.Column >= 5 && first.Row is 15)) continue;
+                    if (layout.Code == "LABURIA" && first.Row is 18 or 19 or 22 or 23)
+                    {
+                        // A section heading takes column A, so both workbook label cells keep only their own column.
+                        Equal(1, (int?)Cell(table, parts[0]).Attribute("colspan") ?? 1, "Heading lanes split the merged label cell " + mergeText);
+                        continue;
+                    }
                     if (layout.Code == "LABIMSER" && last.Row >= 21)
                     {
                         Equal(3, (int?)Cell(table, "A21").Attribute("colspan"), "Old footer merges become one test-label cell");
@@ -557,7 +573,7 @@ public static class WorkbookReportTests
                 Check(!((string?)cell.Attribute("class") ?? "").Contains("worksheet-label", StringComparison.Ordinal), "Test names do not inherit bold label styling");
             }
         });
-        await runner.RunAsync("Skin slit smear: updated workbook spacer and site coordinates preserve saved findings", () =>
+        await runner.RunAsync("Skin slit smear: the heading row follows treatment directly and keeps its own site coordinates", () =>
         {
             var entry = Entry("LABASSS");
             foreach (var row in entry.Results)
@@ -570,16 +586,22 @@ public static class WorkbookReportTests
                 }
             }
             entry.Results = entry.Results.Select(SavedCopy).Reverse().ToList();
-            var table = Worksheet(LabReportHtml.Build(entry));
-            Equal("ONGOING TREATMENT:", Cell(table, "A13").Value, "Treatment stays above the gap");
-            var spacer = table.Descendants("tr").Single(row => (string?)row.Attribute("data-row") == "14");
-            Equal("", spacer.Value, "Workbook blank row is not filled by old site labels");
-            Contains((string?)spacer.Attribute("style") ?? "", "height:20.25pt", "Gap retains the workbook row height");
+            var html = LabReportHtml.Build(entry);
+            var table = Worksheet(html);
+            Equal("ONGOING TREATMENT:", Cell(table, "A13").Value, "Treatment keeps its label cell");
+            Check(table.Descendants("tr").All(row => (string?)row.Attribute("data-row") != "14"),
+                "The workbook spacer row is not printed between treatment and the headings");
+            var rows = table.Descendants("tr").Select(row => (int?)row.Attribute("data-row")).ToList();
+            Equal(15, rows[rows.IndexOf(13) + 1], "The heading row is the next line after treatment");
             foreach (var (address, label) in new[] { ("A15", "SITE"), ("B15", "DESCRIPTION"), ("C15", "BACTERIOLOGICAL INDEX"), ("D15", "AFB FIELD") })
             {
                 Equal(label, Cell(table, address).Value, "Workbook column heading is not overwritten by a saved finding");
                 Equal("th", Cell(table, address).Name.LocalName, "Site header uses its new row");
             }
+            var columns = Regex.Matches(html, "<col style=\"width:([0-9.]+)%\">").Select(match =>
+                double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)).ToList();
+            Check(columns[2] > 25, "BACTERIOLOGICAL INDEX gets a column wide enough to print on one line");
+            Equal(100.0, Math.Round(columns.Sum(), 3), "Reallocating the heading width keeps the row full");
             string[] sites = ["RIGHT EARLOBE", "LEFT EARLOBE", "RIGHT FOREARM", "LEFT FOREARM", "RIGHT LEG", "LEFT LEG"];
             for (var index = 0; index < sites.Length; index++)
             {
@@ -648,7 +670,7 @@ public static class WorkbookReportTests
             {
                 ("C13", "Yellow"), ("C14", "Hazy"), ("C15", "6"), ("C16", "1.025"), ("C19", "Negative"),
                 ("C20", "Negative"), ("C27", "0-2"), ("C28", "0-2"), ("F13", "Moderate"), ("F14", "Moderate"),
-                ("C23", ""), ("C24", ""), ("C25", ""), ("F17", ""), ("F22", ""), ("F24", ""), ("E29", "")
+                ("C23", ""), ("C24", ""), ("C25", ""), ("F17", ""), ("F22", ""), ("F24", "")
             }) Equal(value, Cell(table, address).Value, "Saved or blank result at " + address);
             Contains(Cell(table, "E22").Value, "Amorphous", "Blank-result labels remain present");
             Check(!table.Value.Contains("/hpf", StringComparison.Ordinal), "No worksheet unit values");
@@ -672,9 +694,24 @@ public static class WorkbookReportTests
                 Equal(value, result.Value, "Saved pregnancy finding is next to its label");
                 Check(ReferenceEquals(label.Parent, result.Parent), "Pregnancy finding and label occupy the same row");
                 Equal(value, result.Element("strong")?.Value, "The entire saved finding is bold");
-                Equal("", Cell(table, "E29").Value, "No duplicate finding remains below the label");
+                Equal(27, (int?)result.Parent!.Attribute("data-row"), "No blank lane remains below the pregnancy finding");
                 Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Printing does not rewrite pregnancy findings");
             }
+        });
+        await runner.RunAsync("Urinalysis: each half closes its own blank lanes and section headings join their first finding", () =>
+        {
+            var entry = Entry("LABURIA");
+            foreach (var row in entry.Results) row.Result = "Saved";
+            var table = Worksheet(LabReportHtml.Build(entry));
+            var rows = table.Element("tbody")!.Elements("tr").ToArray();
+            int LaneOf(string address) => Array.IndexOf(rows, Cell(table, address).Parent);
+            Check(ReferenceEquals(Cell(table, "A18").Parent, Cell(table, "A19").Parent), "Chemical Reaction shares the Protein line.");
+            Check(rows[LaneOf("A18")].Elements("td").Select(cell => (string?)cell.Attribute("data-cell"))
+                .SequenceEqual(["A18", "A19", "C19", "D19", "E18", "F18"]), "The heading keeps its own column before the finding label.");
+            Check(ReferenceEquals(Cell(table, "A22").Parent, Cell(table, "A23").Parent), "Cast shares the Hyaline line.");
+            Equal(LaneOf("E14") + 1, LaneOf("E16"), "Crystals follows Epithelial Cells with no blank lane between.");
+            Equal(LaneOf("A25") + 1, LaneOf("A27"), "RBC follows Fine Granular with no blank lane between.");
+            Equal(27, (int)rows[^1].Attribute("data-row")!, "The slip ends with its longest half.");
         });
         await runner.RunAsync("Urinalysis: historical pregnancy findings are bold beside a normal label", () =>
         {

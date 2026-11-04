@@ -646,6 +646,19 @@ public sealed partial class ReportWindow : Window
         return true;
     }
 
+    private static void ConfigureReportPage(CoreWebView2PrintSettings settings, string laboratoryCode)
+    {
+        settings.ShouldPrintBackgrounds = true;
+        settings.ShouldPrintHeaderAndFooter = false;
+        // Portrait long bond, halved for a urinalysis slip, matching the report's @page rule.
+        settings.Orientation = CoreWebView2PrintOrientation.Portrait;
+        settings.PageWidth = 8.5;
+        settings.PageHeight = LabReportHtml.PageHeightInches(laboratoryCode);
+        settings.MarginTop = 0.02 / 2.54;
+        settings.MarginLeft = settings.MarginRight = 8 / 25.4;
+        settings.MarginBottom = 6 / 25.4;
+    }
+
     private async Task<bool> PrintPdfAsync(LabEntryRecord entry, string path)
     {
         if (_sessionExpired) return false;
@@ -654,15 +667,7 @@ public sealed partial class ReportWindow : Window
         if (latest.ResultsRevision != entry.ResultsRevision)
             throw new InvalidOperationException("This laboratory entry changed. Close the report and reopen it before saving a PDF.");
         var settings = ReportBrowser.CoreWebView2.Environment.CreatePrintSettings();
-        settings.ShouldPrintBackgrounds = true;
-        settings.ShouldPrintHeaderAndFooter = false;
-        // Portrait long bond, halved for a urinalysis slip, matching the report's @page rule.
-        settings.Orientation = CoreWebView2PrintOrientation.Portrait;
-        settings.PageWidth = 8.5;
-        settings.PageHeight = LabReportHtml.PageHeightInches(entry.LaboratoryCode);
-        settings.MarginTop = 0.02 / 2.54;
-        settings.MarginLeft = settings.MarginRight = 8 / 25.4;
-        settings.MarginBottom = 6 / 25.4;
+        ConfigureReportPage(settings, entry.LaboratoryCode);
         var generated = await ReportBrowser.CoreWebView2.PrintToPdfAsync(path, settings);
         if (_sessionExpired) return false;
         if (!generated) throw new IOException("The PDF was not generated. Check the selected folder and try again.");
@@ -672,7 +677,7 @@ public sealed partial class ReportWindow : Window
     private async void PrintReportButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         await SaveSignatoriesIfChangedAsync();
-        await LoadReportAsync();
+        var entry = await LoadReportAsync();
         var actorId = _actorId;
         var entryId = _entryId;
         await Task.Run(async () =>
@@ -683,17 +688,22 @@ public sealed partial class ReportWindow : Window
         });
         if (_sessionExpired) return;
         Activate();
-        var before = DialogFocus.VisibleWindows();
-        DialogFocus.AllowAnyForeground();
-        ReportBrowser.CoreWebView2.ShowPrintUI(CoreWebView2PrintDialogKind.System);
+        var settings = ReportBrowser.CoreWebView2.Environment.CreatePrintSettings();
+        ConfigureReportPage(settings, entry.LaboratoryCode);
+        var printStatus = await ReportBrowser.CoreWebView2.PrintAsync(settings);
+        if (_sessionExpired) return;
         await Task.Run(async () =>
         {
             using var connection = new SqliteConnection(AppConfig.ConnectionString);
             await connection.OpenAsync();
-            await AuditService.RecordAsync(connection, null, actorId, "Print dialog opened", entryId: entryId);
+            await AuditService.RecordAsync(connection, null, actorId,
+                printStatus == CoreWebView2PrintStatus.Succeeded ? "Printed" : $"Print failed ({printStatus})", entryId: entryId);
         });
-        ReportStatusText.Text = await DialogFocus.BringNewWindowToFrontAsync(before, "Print", TimeSpan.FromSeconds(10))
-            ? "System print dialog opened; printing is controlled by the selected printer."
-            : "The print dialog was requested. If it is not visible, select it on the taskbar.";
+        var pageHeight = LabReportHtml.PageHeightInches(entry.LaboratoryCode);
+        ReportStatusText.Text = printStatus == CoreWebView2PrintStatus.Succeeded
+            ? $"Sent to the default printer as an 8.5 x {pageHeight} inch {(pageHeight < 13 ? "half sheet" : "sheet")}."
+            : printStatus == CoreWebView2PrintStatus.PrinterUnavailable
+                ? "No printer is ready. Set a working default printer and print again."
+                : "The print job could not be sent to the default printer. Print again or export the PDF.";
     });
 }
