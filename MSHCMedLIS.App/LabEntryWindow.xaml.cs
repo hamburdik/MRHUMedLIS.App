@@ -240,6 +240,7 @@ public sealed partial class LabEntryWindow : Window
         var selected = _selected!;
         var rows = RowsFor(selected);
         LaboratorySectionTitle.Text = $"{selected.Name} • {selected.Code}";
+        SelectedLaboratoryTypeText.Text = $"Laboratory Type: {selected.Name}";
         _updatingSpecimen = true;
         SpecimenTypeInput.SelectedItem = _specimens.GetValueOrDefault(selected.Code);
         _updatingSpecimen = false;
@@ -520,6 +521,9 @@ public sealed partial class LabEntryWindow : Window
                 await ShowMessageAsync("Check Entry", requests.Count == 1 ? error : $"{labs[index].Name}: {error}");
                 return;
             }
+            var missingResults = LabResultCompleteness.FindMissing(
+                labs.Select(category => (category.Name, (IEnumerable<LabTestRow>)RowsFor(category))));
+            if (missingResults.Count > 0 && !await ConfirmMissingResultsAsync(missingResults)) return;
             ++_previewRevision;
             EntryStatusText.Text = requests.Count == 1 ? "Saving Laboratory Request…" : $"Saving {requests.Count} Laboratory Requests…";
             IReadOnlyList<SavedLabRequest> saved;
@@ -835,5 +839,21 @@ public sealed partial class LabEntryWindow : Window
             XamlRoot = Content.XamlRoot
         };
         await SessionDialogs.ShowAsync(dialog);
+    }
+
+    // Review returns to the form; Proceed submits the entry with the listed results still blank.
+    private async Task<bool> ConfirmMissingResultsAsync(IReadOnlyList<MissingLaboratoryResults> missing)
+    {
+        if (_isClosed) return false;
+        var dialog = new ContentDialog
+        {
+            Title = "Missing Laboratory Results",
+            Content = LabResultCompleteness.FormatMessage(missing),
+            PrimaryButtonText = "Proceed",
+            CloseButtonText = "Review",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot
+        };
+        return await SessionDialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
     }
 }

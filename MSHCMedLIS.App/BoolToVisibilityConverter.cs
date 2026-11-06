@@ -16,8 +16,10 @@ public sealed partial class BoolToVisibilityConverter : IValueConverter
 
 public sealed partial class BoolToFontWeightConverter : IValueConverter
 {
+    // The workbook input styles already request SemiBold; this binding overrides that weight only
+    // for an out-of-range result, so the false branch must repeat SemiBold instead of Normal.
     public object Convert(object value, Type targetType, object parameter, string language) =>
-        value is true ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
+        value is true ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold;
 
     public object ConvertBack(object value, Type targetType, object parameter, string language) =>
         throw new NotSupportedException();

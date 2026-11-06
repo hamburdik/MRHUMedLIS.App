@@ -18,13 +18,22 @@
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="HorizontalAlignment" Value="Stretch"/>
             </Style>
+            <!-- Test-row typography: the workbook inputs are the only controls these styles are used on. -->
             <Style x:Key="WorkbookReadOnlyTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource LabTextBoxStyle}">
                 <Setter Property="Background" Value="#DED9DB"/>
                 <Setter Property="PlaceholderText" Value=""/>
+                <Setter Property="FontFamily" Value="Aptos, Segoe UI"/>
+                <Setter Property="FontSize" Value="16"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="TextAlignment" Value="Center"/>
             </Style>
             <Style x:Key="WorkbookResultTextBoxStyle" TargetType="local:RangeResultTextBox" BasedOn="{StaticResource LabTextBoxStyle}">
                 <Setter Property="Background" Value="#ACC9E6"/>
                 <Setter Property="PlaceholderText" Value="Input Data Here"/>
+                <Setter Property="FontFamily" Value="Aptos, Segoe UI"/>
+                <Setter Property="FontSize" Value="16"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="TextAlignment" Value="Center"/>
             </Style>
             <Style TargetType="TextBox" BasedOn="{StaticResource LabTextBoxStyle}"/>
             <Style TargetType="local:RangeResultTextBox" BasedOn="{StaticResource LabTextBoxStyle}"/>
@@ -36,10 +45,20 @@
             <Style x:Key="WorkbookEditableComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource LabComboBoxStyle}">
                 <Setter Property="Background" Value="#ACC9E6"/>
                 <Setter Property="PlaceholderText" Value="Input Data Here"/>
+                <Setter Property="FontFamily" Value="Aptos, Segoe UI"/>
+                <Setter Property="FontSize" Value="16"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="local:ComboBoxTextAlignment.TextAlignment" Value="Center"/>
             </Style>
             <Style x:Key="WorkbookResultComboBoxStyle" TargetType="local:RangeResultComboBox" BasedOn="{StaticResource LabComboBoxStyle}">
                 <Setter Property="Background" Value="#ACC9E6"/>
                 <Setter Property="PlaceholderText" Value="Input Data Here"/>
+                <Setter Property="FontFamily" Value="Aptos, Segoe UI"/>
+                <Setter Property="FontSize" Value="16"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="local:ComboBoxTextAlignment.TextAlignment" Value="Center"/>
             </Style>
             <Style TargetType="ComboBox" BasedOn="{StaticResource LabComboBoxStyle}"/>
             <Style TargetType="local:RangeResultComboBox" BasedOn="{StaticResource LabComboBoxStyle}"/>
@@ -49,22 +68,22 @@
                         <TextBlock Text="{Binding Section}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                         <Grid ColumnDefinitions="1.4*,1.3*,1.7*" ColumnSpacing="8">
                             <StackPanel Spacing="6">
-                                <TextBox Text="{Binding Test, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" IsReadOnly="{Binding IsTestReadOnly}" IsTabStop="{Binding IsTestEditable}" MaxLength="200" TextWrapping="Wrap" FontSize="13" Loaded="TestInput_Loaded" AutomationProperties.Name="Test" AutomationProperties.AutomationId="TestInput"/>
+                                <TextBox Text="{Binding Test, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsTestReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" IsReadOnly="{Binding IsTestReadOnly}" IsTabStop="{Binding IsTestEditable}" MaxLength="200" TextWrapping="Wrap" Loaded="TestInput_Loaded" AutomationProperties.Name="Test" AutomationProperties.AutomationId="TestInput"/>
                                 <ComboBox Header="Site Description" ItemsSource="{Binding DescriptionChoices}" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasInlineDescription, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="SkinSlitSmearDescriptionInput"/>
                                 <ComboBox Header="AFB Field" ItemsSource="{Binding AfbFieldChoices}" Text="{Binding AfbField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasAfbField, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="AfbFieldInput"/>
                                 <Button Content="Remove Entry" Visibility="{Binding IsRemovableFecalSmear, Converter={StaticResource BoolToVisibility}}" Click="RemoveFecalSmearButton_Click" AutomationProperties.Name="Remove Direct Fecal Smear entry" AutomationProperties.AutomationId="RemoveFecalSmearButton"/>
                                 <Button Content="Remove Site" Visibility="{Binding IsSkinSlitSmearSite, Converter={StaticResource BoolToVisibility}}" Click="RemoveSkinSlitSmearButton_Click" AutomationProperties.Name="Remove Skin Slit Smear site" AutomationProperties.AutomationId="RemoveSkinSlitSmearButton"/>
                             </StackPanel>
                             <StackPanel Grid.Column="1" Spacing="6">
-                                <local:RangeResultTextBox Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultTextBoxStyle}" Background="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" RangePosition="{Binding RangePosition}" FontWeight="{Binding IsBoldResult, Converter={StaticResource BoolToFontWeight}}" IsReadOnly="{Binding IsResultReadOnly}" Visibility="{Binding IsFreeTextResult, Converter={StaticResource BoolToVisibility}}" MaxLength="200" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Stretch" MinHeight="100" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultInput"/>
-                                <local:RangeResultComboBox ItemsSource="{Binding ResultChoices}" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultComboBoxStyle}" RangePosition="{Binding RangePosition}" FontWeight="{Binding IsBoldResult, Converter={StaticResource BoolToFontWeight}}" Visibility="{Binding HasResultChoices, Converter={StaticResource BoolToVisibility}}" IsEditable="True" FontSize="13" MaxDropDownHeight="320" VerticalAlignment="Stretch" MinHeight="100" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultChoiceInput"/>
-                                <TextBox Text="{Binding Unit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" Visibility="{Binding HasUnit, Converter={StaticResource BoolToVisibility}}" IsReadOnly="{Binding IsUnitReadOnly}" IsTabStop="{Binding IsUnitEditable}" MaxLength="50" FontSize="13" AutomationProperties.Name="Result unit" AutomationProperties.AutomationId="UnitInput"/>
-                                <TextBox Header="Total (Seg + Lym + Mono)" Text="{Binding DifferentialTotal}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Visibility="{Binding HasDifferentialTotal, Converter={StaticResource BoolToVisibility}}" IsReadOnly="True" IsTabStop="False" FontSize="13" TextWrapping="Wrap" AutomationProperties.Name="Segmenters, Lymphocytes and Monocytes total" AutomationProperties.AutomationId="DifferentialTotalInput"/>
+                                <local:RangeResultTextBox Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultTextBoxStyle}" Background="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" RangePosition="{Binding RangePosition}" FontWeight="{Binding IsBoldResult, Converter={StaticResource BoolToFontWeight}}" IsReadOnly="{Binding IsResultReadOnly}" Visibility="{Binding IsFreeTextResult, Converter={StaticResource BoolToVisibility}}" MaxLength="200" TextWrapping="Wrap" VerticalAlignment="Stretch" MinHeight="100" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultInput"/>
+                                <local:RangeResultComboBox ItemsSource="{Binding ResultChoices}" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookResultComboBoxStyle}" RangePosition="{Binding RangePosition}" FontWeight="{Binding IsBoldResult, Converter={StaticResource BoolToFontWeight}}" Visibility="{Binding HasResultChoices, Converter={StaticResource BoolToVisibility}}" IsEditable="True" MaxDropDownHeight="320" VerticalAlignment="Stretch" MinHeight="100" AutomationProperties.Name="Result" AutomationProperties.AutomationId="ResultChoiceInput"/>
+                                <TextBox Text="{Binding Unit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Background="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldBackground}}" PlaceholderText="{Binding IsUnitReadOnly, Converter={StaticResource ReadOnlyFieldPlaceholder}}" Visibility="{Binding HasUnit, Converter={StaticResource BoolToVisibility}}" IsReadOnly="{Binding IsUnitReadOnly}" IsTabStop="{Binding IsUnitEditable}" MaxLength="50" AutomationProperties.Name="Result unit" AutomationProperties.AutomationId="UnitInput"/>
+                                <TextBox Header="Total (Seg + Lym + Mono)" Text="{Binding DifferentialTotal}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" Visibility="{Binding HasDifferentialTotal, Converter={StaticResource BoolToVisibility}}" IsReadOnly="True" IsTabStop="False" TextWrapping="Wrap" AutomationProperties.Name="Segmenters, Lymphocytes and Monocytes total" AutomationProperties.AutomationId="DifferentialTotalInput"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" Spacing="6" Visibility="{Binding HasReferenceRangeColumn, Converter={StaticResource BoolToVisibility}}">
-                                <TextBox Text="{Binding ReferenceRange}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" TextWrapping="Wrap" FontSize="13" AutomationProperties.Name="Reference range" AutomationProperties.AutomationId="ReferenceRangeInput"/>
-                                <TextBox Header="Lower limit" Text="{Binding LowerLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" FontSize="13" AutomationProperties.Name="Lower reference limit" AutomationProperties.AutomationId="LowerLimitInput"/>
-                                <TextBox Header="Upper limit" Text="{Binding UpperLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" FontSize="13" AutomationProperties.Name="Upper reference limit" AutomationProperties.AutomationId="UpperLimitInput"/>
+                                <TextBox Text="{Binding ReferenceRange}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" TextWrapping="Wrap" AutomationProperties.Name="Reference range" AutomationProperties.AutomationId="ReferenceRangeInput"/>
+                                <TextBox Header="Lower limit" Text="{Binding LowerLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" AutomationProperties.Name="Lower reference limit" AutomationProperties.AutomationId="LowerLimitInput"/>
+                                <TextBox Header="Upper limit" Text="{Binding UpperLimit}" Style="{StaticResource WorkbookReadOnlyTextBoxStyle}" IsReadOnly="True" IsTabStop="False" AutomationProperties.Name="Upper reference limit" AutomationProperties.AutomationId="UpperLimitInput"/>
                                 <TextBlock Text="{Binding Comparison}" FontSize="13" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="ComparisonText" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
                         </Grid>
@@ -233,6 +252,7 @@
                                 <x:String>Sputum</x:String>
                                 <x:String>Skin Slit Smear</x:String>
                             </ComboBox>
+                            <TextBlock x:Name="SelectedLaboratoryTypeText" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="SelectedLaboratoryTypeText"/>
                             <TextBlock x:Name="TemplateSourceText" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                             <ToggleSwitch x:Name="ResultsToggle" Header="Display Selected Laboratory Section" OnContent="Test rows shown" OffContent="Test rows hidden" IsOn="True" Toggled="ResultsToggle_Toggled" AutomationProperties.AutomationId="ResultsToggle"/>
                         </StackPanel>

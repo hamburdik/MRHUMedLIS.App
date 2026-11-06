@@ -598,6 +598,52 @@ internal static class WorkbookModelTests
             }
             finally { CultureInfo.CurrentCulture = previous; }
         });
+        await runner.RunAsync("Workbook: missing-result scan lists required blanks per laboratory and formats the warning", () =>
+        {
+            var rows = Rows("LABURIA");
+            var missing = LabResultCompleteness.FindMissing(new[] { ("URINALYSIS", (IEnumerable<LabTestRow>)rows) });
+            Equal(1, missing.Count);
+            Equal("URINALYSIS", missing[0].Laboratory);
+            foreach (var test in new[] { "Color", "Transparency", "pH", "Specific Gravity", "Protein", "RBC" })
+                Check(missing[0].Tests.Contains(test), $"Required urinalysis result was not reported missing: {test}");
+            Check(!missing[0].Tests.Contains("PREGNANCY TEST"), "PREGNANCY TEST must stay optional.");
+            var message = LabResultCompleteness.FormatMessage(missing);
+            Check(message.Contains("- URINALYSIS"), "Warning must name the laboratory type.");
+            Check(message.Contains("    - Color"), "Warning must indent each missing test description.");
+            Check(message.EndsWith("Please complete all missing laboratory results before submitting."), "Warning must keep the closing instruction.");
+            foreach (var row in rows.Where(LabResultCompleteness.IsRequired)) row.Result = "entered";
+            Equal(0, LabResultCompleteness.FindMissing(new[] { ("URINALYSIS", (IEnumerable<LabTestRow>)rows) }).Count);
+        });
+        await runner.RunAsync("Workbook: differential, pregnancy test and calculated results are never required", () =>
+        {
+            foreach (var test in new[] { "Neutrophils", "Segmenters", "Stabs", "Juveniles", "Lymphocytes", "Eosinophils", "Monocytes", "Basophils", "PREGNANCY TEST", "segmenters" })
+                Check(!LabResultCompleteness.IsRequired(new LabTestRow { Test = test }), $"Optional row was treated as required: {test}");
+            Check(!LabResultCompleteness.IsRequired(new LabTestRow { Test = "Monocytes", IsResultReadOnly = true }), "Calculated results are not typed by the user.");
+            Check(LabResultCompleteness.IsRequired(new LabTestRow { Test = "Hemoglobin" }), "A measured result stays required.");
+            var hematology = Rows("LABHEMA");
+            Find(hematology, "Segmenters").Result = "0.60";
+            var missing = LabResultCompleteness.FindMissing(new[] { ("HEMATOLOGY", (IEnumerable<LabTestRow>)hematology) });
+            Check(missing.Count == 1 && !missing[0].Tests.Contains("Segmenters") && !missing[0].Tests.Contains("Lymphocytes"),
+                "A partially entered differential is left to the existing total-must-equal-1.00 validation.");
+        });
+        await runner.RunAsync("Workbook: every entry laboratory type is scanned and a fully entered request reports nothing", () =>
+        {
+            var requests = LaboratoryCategory.EntryOptions
+                .Select(category => (category.Name, (IEnumerable<LabTestRow>)category.CreateRows())).ToList();
+            foreach (var (_, rows) in requests)
+                foreach (var row in rows.Where(LabResultCompleteness.IsRequired)) row.Result = "entered";
+            Equal(0, LabResultCompleteness.FindMissing(requests).Count);
+            foreach (var (name, rows) in requests)
+            {
+                var required = rows.First(LabResultCompleteness.IsRequired);
+                required.Result = string.Empty;
+                var missing = LabResultCompleteness.FindMissing(new[] { (name, rows) });
+                Equal(1, missing.Count);
+                Equal(name, missing[0].Laboratory);
+                Check(missing[0].Tests.Contains(required.Test.Trim()), $"{name} did not report its blank required result.");
+                required.Result = "entered";
+            }
+        });
         Console.WriteLine($"Workbook models: {runner.Passed} passed, {runner.Failed} failed.");
         return runner.Failed == 0 ? 0 : 1;
     }
