@@ -41,12 +41,17 @@ public static class WorkbookReportTests
                 Equal(layout.Sheet, (string?)table.Attribute("data-sheet"), "Worksheet name");
                 var compact = layout.Code is "LABCLCH" or "LABHEMA" or "LABHGB";
                 int[] omitted = layout.Code switch { "LABCLCH" => [17, 20, 23, 25, 27], "LABHEMA" or "LABHGB" => [15], "LABASSS" => [14], _ => [] };
-                // Urinalysis renumbers its lanes: the blank workbook rows are gone and the two section headings join the findings below them.
-                var expectedRows = layout.Code == "LABURIA" ? Enumerable.Range(13, 15) : Enumerable.Range(13, layout.LastRow - 12).Except(omitted);
+                // Urinalysis and hematology renumber their lanes: the blank workbook rows are gone and the two section headings join the findings below them.
+                var expectedRows = layout.Code switch
+                {
+                    "LABURIA" => Enumerable.Range(13, 15),
+                    "LABHEMA" => Enumerable.Range(13, 12),
+                    _ => Enumerable.Range(13, layout.LastRow - 12).Except(omitted)
+                };
                 Check(table.Elements("tbody").Single().Elements("tr").Select(row => (int)row.Attribute("data-row")!)
                     .SequenceEqual(expectedRows), "Only result rows remain, without redundant heading and alternate-reference rows.");
                 Equal(layout.Columns, table.Element("colgroup")!.Elements("col").Count(), "Column count");
-                if (compact)
+                if (compact && layout.Code != "LABCLCH")
                     Check(table.Element("colgroup")!.Elements("col").All(column => column.Attribute("style") is null), "Compact columns size from their contents, not workbook percentages.");
                 else
                 {
@@ -56,6 +61,21 @@ public static class WorkbookReportTests
                         // The skin slit smear sheet trades seven description units for the BACTERIOLOGICAL INDEX heading.
                         widths[1] -= 7;
                         widths[2] += 7;
+                    }
+                    if (layout.Code == "LABCLCH")
+                    {
+                        widths[1] = widths.Skip(2).Sum() * (0.4 / 0.6) - widths[0];
+                    }
+                    if (layout.Code is "LABIMSER" or "LABSTOE")
+                    {
+                        // The RESULT column is pulled left to the patient block's Specimen label; the spacer column funds it.
+                        const double TableWidthPx = 755.52;
+                        const double ResultLeftPx = 378.48;
+                        var resultIndex = layout.Code == "LABIMSER" ? 3 : 2;
+                        var total = widths.Sum();
+                        var deltaUnits = (widths.Take(resultIndex).Sum() / total * TableWidthPx - ResultLeftPx) * total / TableWidthPx;
+                        widths[1] -= deltaUnits;
+                        widths[resultIndex] += deltaUnits;
                     }
                     var printedWidths = table.Element("colgroup")!.Elements("col").Select(column => double.Parse(
                         ((string)column.Attribute("style")!)[6..^1], CultureInfo.InvariantCulture)).ToArray();
@@ -69,6 +89,13 @@ public static class WorkbookReportTests
                     var last = Coordinate(parts[^1]);
                     if (first.Row < 13 || last.Row > layout.LastRow || last.Column > layout.Columns || omitted.Contains(first.Row)) continue;
                     if (layout.Code == "LABASSS" && first.Row == 13 || layout.Code == "LABHEMA" && mergeText == "E24:F26") continue;
+                    if (layout.Code == "LABHEMA" && mergeText is "D21:D22" or "E21:F22")
+                    {
+                        var bloodTypeCell = Cell(table, parts[0]);
+                        Equal(mergeText == "E21:F22" ? 2 : 1, (int?)bloodTypeCell.Attribute("colspan") ?? 1, "Blood Type uses one compact output lane");
+                        Equal(1, (int?)bloodTypeCell.Attribute("rowspan") ?? 1, "Blood Type cannot overlap the remarks lane");
+                        continue;
+                    }
                     // Urinalysis drops each half's own blank lanes, so a merge only prints when its half keeps that row.
                     if (layout.Code == "LABURIA" && (first.Column <= 4 && first.Row is 17 or 21 or 26 || first.Column >= 5 && first.Row is 15)) continue;
                     if (layout.Code == "LABURIA" && first.Row is 18 or 19 or 22 or 23)
@@ -489,7 +516,12 @@ public static class WorkbookReportTests
                     var table = Worksheet(LabReportHtml.Build(entry));
                     Equal("Male=140-170 g/L | Female=120-140 g/L", Cell(table, field.ReferenceCells[0]).Value, "Inline references use only a text pipe separator");
                     Equal("125", Cell(table, field.ResultCell).Value, "The saved result stays alongside both ranges for every sex");
-                    Check(!table.Descendants("tr").Any(row => (int?)row.Attribute("data-row") == Coordinate(field.FemaleCell!).Row), "The redundant alternate-sex row is removed");
+                    // Hematology uses a two-lane layout where data-row is the output row index, not the source workbook row.
+                    if (code != "LABHEMA")
+                        Check(!table.Descendants("tr").Any(row => (int?)row.Attribute("data-row") == Coordinate(field.FemaleCell!).Row), "The redundant alternate-sex row is removed");
+                    else
+                        Check(!table.Descendants().Any(item => ((string?)item.Attribute("data-cell"))?.EndsWith(Coordinate(field.FemaleCell!).Row.ToString()) == true),
+                            "The redundant alternate-sex row is removed (hematology two-lane)");
                     Equal(before, saved.ReferenceRange, "Formatting never rewrites saved references");
                 }
         });
@@ -691,6 +723,8 @@ public static class WorkbookReportTests
                 var result = Cell(table, "F28");
                 Equal("PREGNANCY TEST", label.Value, "Pregnancy label retains its text");
                 Contains((string?)label.Attribute("style") ?? "", "font-weight:normal", "Pregnancy label is normal weight");
+                Contains((string?)label.Attribute("style") ?? "", "text-align:right", "Pregnancy label ends on the Oil Globules label line");
+                Contains((string?)result.Attribute("style") ?? "", "text-align:center", "Pregnancy finding centres under the Oil Globules finding");
                 Equal(value, result.Value, "Saved pregnancy finding is next to its label");
                 Check(ReferenceEquals(label.Parent, result.Parent), "Pregnancy finding and label occupy the same row");
                 Equal(value, result.Element("strong")?.Value, "The entire saved finding is bold");
@@ -698,6 +732,40 @@ public static class WorkbookReportTests
                 Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Printing does not rewrite pregnancy findings");
             }
         });
+        await runner.RunAsync("Print alignment: UA right-lane labels share one vertical line and RESULT opens under Specimen", () =>
+        {
+            var uaEntry = Entry("LABURIA");
+            foreach (var row in uaEntry.Results) row.Result = "Saved";
+            var ua = Worksheet(LabReportHtml.Build(uaEntry));
+            foreach (var address in new[] { "E13", "E14", "E28" })
+                Contains((string?)Cell(ua, address).Attribute("style") ?? "", "text-align:right", $"UA {address} right-aligns to the Amorphous Urates / Oil Globules line");
+            Contains((string?)Cell(ua, "F28").Attribute("style") ?? "", "text-align:center", "UA pregnancy finding centres under the value column");
+
+            foreach (var (code, resultColumn) in new[] { ("LABIMSER", 4), ("LABSTOE", 3) })
+            {
+                var entry = Entry(code);
+                foreach (var row in entry.Results) row.Result = "Saved";
+                var table = Worksheet(LabReportHtml.Build(entry));
+                var percents = table.Element("colgroup")!.Elements("col")
+                    .Select(col => double.Parse(((string?)col.Attribute("style"))!.Split(':')[1].TrimEnd('%'), System.Globalization.CultureInfo.InvariantCulture))
+                    .ToArray();
+                var beforeResult = percents.Take(resultColumn - 1).Sum();
+                Check(Math.Abs(beforeResult - 100 * 378.48 / 755.52) < 0.05, $"{code} RESULT column must open under the patient block's Specimen label.");
+            }
+        });
+        await runner.RunAsync("Clinical chemistry: reference range opens below the CLINICAL title", () =>
+        {
+            var entry = Entry("LABCLCH");
+            foreach (var row in entry.Results) row.Result = "Saved";
+            var html = LabReportHtml.Build(entry);
+            Contains(html, ".worksheet[data-sheet=\"CHEM\"] { table-layout: fixed; }", "Fixed columns keep preview and print aligned");
+            var table = Worksheet(html);
+            var percentages = table.Element("colgroup")!.Elements("col")
+                .Select(column => double.Parse(((string)column.Attribute("style")!)[6..^1], CultureInfo.InvariantCulture)).ToArray();
+            Check(Math.Abs(percentages.Take(2).Sum() - 40) < 0.00001, "REFERENCE RANGE starts at the title's 40 percent alignment line, actual: " + string.Join(", ", percentages));
+            Equal("REFERENCE RANGE (Conventional Units)", Cell(table, "C13").Value, "The complete conventional-units heading is retained");
+        });
+
         await runner.RunAsync("Urinalysis: each half closes its own blank lanes and section headings join their first finding", () =>
         {
             var entry = Entry("LABURIA");
@@ -707,7 +775,7 @@ public static class WorkbookReportTests
             int LaneOf(string address) => Array.IndexOf(rows, Cell(table, address).Parent);
             Check(ReferenceEquals(Cell(table, "A18").Parent, Cell(table, "A19").Parent), "Chemical Reaction shares the Protein line.");
             Check(rows[LaneOf("A18")].Elements("td").Select(cell => (string?)cell.Attribute("data-cell"))
-                .SequenceEqual(["A18", "A19", "C19", "D19", "E18", "F18"]), "The heading keeps its own column before the finding label.");
+                .SequenceEqual(["A18", "A19", "C19", "D18", "E18", "F18"]), "The heading keeps its own column before the finding label.");
             Check(ReferenceEquals(Cell(table, "A22").Parent, Cell(table, "A23").Parent), "Cast shares the Hyaline line.");
             Equal(LaneOf("E14") + 1, LaneOf("E16"), "Crystals follows Epithelial Cells with no blank lane between.");
             Equal(LaneOf("A25") + 1, LaneOf("A27"), "RBC follows Fine Granular with no blank lane between.");
@@ -738,6 +806,40 @@ public static class WorkbookReportTests
             Equal("DESCRIPTION", Cell(table, "B15").Value, "Description header stays unchanged");
             Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Treatment alignment leaves saved results intact");
         });
+        await runner.RunAsync("Hematology: left and right headers and findings share paired lanes", () =>
+        {
+            var entry = Entry("LABHEMA");
+            foreach (var row in entry.Results) row.Result = "Saved " + row.Test;
+            var table = Worksheet(LabReportHtml.Build(entry));
+            foreach (var address in new[] { "A13", "D13" })
+            {
+                Equal("TEST", Cell(table, address).Value, "TEST heading at " + address);
+                Equal("th", Cell(table, address).Name.LocalName, "Heading uses a table header cell");
+            }
+            Equal("RESULT", Cell(table, "B13").Value, "Left RESULT heading");
+            Equal("REFERENCE RANGE", Cell(table, "C13").Value, "Left REFERENCE RANGE heading");
+            Equal("RESULT", Cell(table, "E13").Value, "Right RESULT heading");
+            Equal("REFERENCE RANGE", Cell(table, "F13").Value, "Right REFERENCE RANGE heading");
+            Check(ReferenceEquals(Cell(table, "A13").Parent, Cell(table, "D13").Parent), "Both header sets occupy the same top lane");
+            Check(ReferenceEquals(Cell(table, "A14").Parent, Cell(table, "D14").Parent), "Hemoglobin and Hematocrit begin side by side");
+            var rows = table.Element("tbody")!.Elements("tr").ToArray();
+            (string Address, string Label)[] expected =
+            [
+                ("D14", "Hematocrit"), ("D16", "Platelet Count"), ("D17", "MCV"), ("D18", "MCH"),
+                ("D19", "MCHC"), ("D21", "Blood Type"), ("D24", "REMARKS:")
+            ];
+            for (var index = 0; index < expected.Length; index++)
+            {
+                var cell = Cell(table, expected[index].Address);
+                Check(ReferenceEquals(rows[index + 1], cell.Parent), expected[index].Label + " follows in the right lane");
+                Check(cell.Value.StartsWith(expected[index].Label, StringComparison.Ordinal), expected[index].Label + " label is retained");
+            }
+            Check(ReferenceEquals(Cell(table, "D14").Parent, Cell(table, "E14").Parent)
+                && ReferenceEquals(Cell(table, "D14").Parent, Cell(table, "F14").Parent), "Right test, result and reference range stay on one line");
+            Equal(12, rows.Length, "Both lanes share one compact worksheet height");
+            Check(ReferenceEquals(rows[^1], Cell(table, "A26").Parent), "Basophils closes the longer left lane");
+        });
+
         await runner.RunAsync("Hematology: remarks label and finding print on one line at the top of the remarks box", () =>
         {
             foreach (var value in new[] { "Normal cells", "MiXeD <saved> & 123", new string('X', 2000) + " END-REMARKS", "First line\nSecond line" })
@@ -752,11 +854,10 @@ public static class WorkbookReportTests
                 Equal(value, result.Descendants().Single(element =>
                     ((string?)element.Attribute("class"))?.Split(' ').Contains("remarks-value") == true).Value,
                     "Entire remarks finding prints beside its label");
-                Check(ReferenceEquals(Cell(table, "A24").Parent, result.Parent), "Remarks share the Eosinophils row");
                 Equal(3, (int?)result.Attribute("colspan"), "Remarks use the full right report half");
                 Equal(1, (int?)result.Attribute("rowspan") ?? 1, "Remarks do not vertically center across several rows");
-                Equal("", Cell(table, "E25").Value, "Old remarks result location is empty");
-                Equal("", Cell(table, "D26").Value, "Remarks no longer occupy the Basophils row");
+                Check(!table.Descendants().Any(cell => (string?)cell.Attribute("data-cell") == "E25"), "Old remarks result location and its blank lane are omitted");
+                Check(Cell(table, "B26").Value.Contains("Saved Basophils", StringComparison.Ordinal), "Basophils row keeps its own result");
                 Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "No remarks content is truncated or rewritten");
             }
         });
@@ -789,7 +890,7 @@ public static class WorkbookReportTests
             foreach (var (address, weight, alignment, size) in new[]
             {
                 ("A13", "bold", "left", 10), ("B13", "normal", "right", 10), ("C13", "bold", "center", 12),
-                ("A14", "normal", "right", 10), ("E13", "normal", "left", 10), ("E16", "bold", "left", 10),
+                ("A14", "normal", "right", 10), ("E13", "normal", "right", 10), ("E14", "normal", "right", 10), ("E16", "bold", "left", 10),
                 ("E17", "normal", "right", 10), ("F17", "bold", "center", 12), ("A18", "bold", "left", 10),
                 ("A22", "bold", "left", 10), ("E23", "bold", "left", 10)
             })

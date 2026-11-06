@@ -77,27 +77,27 @@ internal static class WorkbookPreviewSmoke
         var legacy = Entry(LaboratoryCategory.All.Single(category => category.Code == "LABCLCH"), "Male");
         legacy.Results = [new LabTestRow { Test = "Legacy result", Result = "<saved & unchanged>", ReferenceRange = "Stored reference", Description = "Stored description", Unit = "saved unit" }];
         reports["legacy"] = LabReportHtml.Build(legacy);
-        using var listener = new HttpListener();
+        HttpListener? listener = null;
         // Windows reserves dynamic port blocks, so the fixed starting port can already be taken.
-        bool listening = false;
         foreach (var port in Enumerable.Range(8766, 20))
         {
+            var candidate = new HttpListener();
+            candidate.Prefixes.Add($"http://127.0.0.1:{port}/");
             try
             {
-                listener.Prefixes.Clear();
-                listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-                listener.Start();
-                listening = true;
+                candidate.Start();
+                listener = candidate;
                 break;
             }
-            catch (HttpListenerException) when (port < 8785) { }
+            catch (HttpListenerException) { candidate.Close(); }
         }
-        if (!listening) throw new InvalidOperationException("No free loopback port between 8766 and 8785.");
-        var previewBase = listener.Prefixes.Cast<string>().First().TrimEnd('/');
+        if (listener is not { } activeListener) throw new InvalidOperationException("No free loopback port between 8766 and 8785.");
+        using var server = activeListener;
+        var previewBase = activeListener.Prefixes.Cast<string>().First().TrimEnd('/');
         Console.WriteLine($"Synthetic workbook previews ready at {previewBase}/LABHEMA");
         while (true)
         {
-            var context = await listener.GetContextAsync();
+            var context = await activeListener.GetContextAsync();
             var key = context.Request.Url!.AbsolutePath.Trim('/');
             if (key == "stop")
             {

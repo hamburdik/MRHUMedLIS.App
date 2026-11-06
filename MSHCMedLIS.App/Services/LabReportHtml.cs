@@ -38,6 +38,7 @@ public static class LabReportHtml
             h3 { font-size: 10pt; margin: 0; display: block; }
             table { border-collapse: collapse; table-layout: fixed; width: 100%; margin-bottom: 1mm; }
             table[data-compact-ranges] { table-layout: auto; }
+            .worksheet[data-sheet="CHEM"] { table-layout: fixed; }
             th, td { border: none; padding: 0.3mm 1.2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
             th { background: #fff; font-weight: bold; }
             .group th { background: #fff; font-size: 8pt; letter-spacing: 0.3pt; padding-top: 0.1mm; padding-bottom: 0.1mm; }
@@ -65,7 +66,7 @@ public static class LabReportHtml
             .worksheet[data-sheet="SSS"] [data-cell="A13"] { white-space: nowrap; }
             .treatment-result { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
             .treatment-offset { visibility: hidden; font-weight: bold; white-space: pre; }
-            .worksheet[data-sheet="HEMA"] [data-row="24"] td { vertical-align: top; }
+            .worksheet[data-sheet="HEMA"] [data-cell="D24"] { vertical-align: top; }
             /* Long remarks must not redistribute the auto-sized worksheet columns. */
             .worksheet[data-sheet="HEMA"] [data-cell="D24"] > .remarks-line { display: block; width: 0; min-width: 100%; }
             .empty-results { margin: 1mm; }
@@ -94,6 +95,15 @@ public static class LabReportHtml
                 @media print {
                     .worksheet[data-sheet="UA"] td, .worksheet[data-sheet="UA"] th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }
                     .worksheet[data-sheet="UA"] tr { height: auto !important; }
+                }
+                </style>
+                """);
+        if (entry.LaboratoryCode == "LABHEMA")
+            html.Append("""
+                <style>
+                @media print {
+                    .worksheet[data-sheet="HEMA"] td, .worksheet[data-sheet="HEMA"] th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }
+                    .worksheet[data-sheet="HEMA"] tr { height: auto !important; }
                 }
                 </style>
                 """);
@@ -258,7 +268,8 @@ public static class LabReportHtml
         }
         if (category.Code == "LABHEMA")
         {
-            merges.RemoveAll(merge => merge.Contains(5, 25));
+            merges.RemoveAll(merge => merge.Contains(5, 25) || merge.FirstRow == 21 && merge.LastRow == 22);
+            merges.Add(new WorksheetMerge(5, 21, 6, 21));
             merges.Add(new WorksheetMerge(4, 24, 6, 24));
         }
         string Anchor(string address)
@@ -291,6 +302,16 @@ public static class LabReportHtml
         var markup = new Dictionary<string, string>(StringComparer.Ordinal);
         void SetText(string address, string value) => cells[Anchor(address)] = value;
         void SetMarkup(string address, string value) => markup[Anchor(address)] = value;
+
+        if (category.Code == "LABHEMA")
+        {
+            SetText("A13", "TEST");
+            SetText("B13", "RESULT");
+            SetText("C13", "REFERENCE RANGE");
+            SetText("D13", "TEST");
+            SetText("E13", "RESULT");
+            SetText("F13", "REFERENCE RANGE");
+        }
 
         if (category.SheetName == "SERO")
         {
@@ -348,29 +369,51 @@ public static class LabReportHtml
             widths[1] -= 7;
             widths[2] += 7;
         }
+        if (category.Code == "LABCLCH")
+        {
+            // The centered CLINICAL CHEMISTRY title begins above the reference column after its 1 mm cell padding.
+            widths[1] = widths.Skip(2).Sum() * (0.4 / 0.6) - widths[0];
+        }
+        if (category.Code is "LABIMSER" or "LABSTOE")
+        {
+            // The RESULT column opens under the patient block's "Specimen:" label. The wide spacer column before it
+            // gives up the slack and RESULT takes it back, so the table keeps its full width.
+            const double TableWidthPx = 755.52;
+            const double ResultLeftPx = 378.48;
+            var resultIndex = category.Code == "LABIMSER" ? 3 : 2;
+            var total = widths.Sum();
+            var deltaUnits = (widths.Take(resultIndex).Sum() / total * TableWidthPx - ResultLeftPx) * total / TableWidthPx;
+            widths[1] -= deltaUnits;
+            widths[resultIndex] += deltaUnits;
+        }
         var totalWidth = widths.Sum();
         foreach (var width in widths)
         {
-            if (compactReferences) html.Append("<col>");
+            if (compactReferences && category.Code != "LABCLCH") html.Append("<col>");
             else html.Append("<col style=\"width:").Append((100 * width / totalWidth).ToString("0.######", CultureInfo.InvariantCulture)).Append("%\">");
         }
         html.Append("</colgroup><tbody>");
-        // Urinalysis prints its two halves as independent lanes: each side keeps only the workbook rows that carry
-        // a label or a finding, and the section headings join the first finding of their group instead of a line each.
-        var lanes = category.Code == "LABURIA" ? UrinalysisLanes() : Enumerable.Range(firstRow, lastRow - firstRow + 1)
-            .Where(row => !omittedRows.Contains(row)).Select(row => (Left: (int?)row, Right: (int?)row, Heading: (int?)null)).ToList();
+        // Urinalysis and hematology print their two halves as independent lanes: each side keeps only the workbook
+        // rows that carry a label or a finding, and the section headings join the first finding of their group.
+        var lanes = category.Code switch
+        {
+            "LABURIA" => UrinalysisLanes(),
+            "LABHEMA" => HematologyLanes(),
+            _ => Enumerable.Range(firstRow, lastRow - firstRow + 1)
+                .Where(row => !omittedRows.Contains(row)).Select(row => (Left: (int?)row, Right: (int?)row, Heading: (int?)null)).ToList()
+        };
         for (var lane = 0; lane < lanes.Count; lane++)
         {
             var (leftRow, rightRow, headingRow) = lanes[lane];
             var row = leftRow ?? rightRow ?? firstRow;
-            var outputRow = category.Code == "LABURIA" ? firstRow + lane : row;
+            var outputRow = category.Code is "LABURIA" or "LABHEMA" ? firstRow + lane : row;
             html.Append("<tr data-row=\"").Append(outputRow).Append('"');
-            if (category.Code == "LABURIA" && sheet.RowHeights.TryGetValue(row, out var height))
+            if ((category.Code is "LABURIA" or "LABHEMA") && sheet.RowHeights.TryGetValue(row, out var height))
                 html.Append(" style=\"height:").Append(height.ToString("0.######", CultureInfo.InvariantCulture)).Append("pt\"");
             html.Append('>');
             for (var column = 1; column <= columnCount; column++)
             {
-                var sourceRow = category.Code == "LABURIA" && column > 4 ? rightRow : leftRow;
+                var sourceRow = (category.Code is "LABURIA" or "LABHEMA") && column > 3 ? rightRow : leftRow;
                 if (sourceRow is null)
                 {
                     html.Append("<td class=\"value\"></td>");
@@ -400,9 +443,15 @@ public static class LabReportHtml
                     html.Append(" worksheet-label");
                 html.Append('"');
                 if (category.Code == "LABURIA" && sheet.CellFormats.TryGetValue(address, out var format))
+                {
+                    // Right-lane labels share one vertical line: Mucus Threads and Epithelial Cells right-align to
+                    // "Amorphous Urates", and the pregnancy label to "Oil Globules"; the pregnancy finding centres
+                    // under the other findings instead of hugging the left edge.
+                    var alignment = address is "E13" or "E14" or "E28" ? "right" : address == "F28" ? "center" : format.HorizontalAlignment;
                     html.Append(" style=\"font-weight:").Append(format.Bold && address != "E28" ? "bold" : "normal")
-                        .Append(";text-align:").Append(format.HorizontalAlignment).Append(";font-size:")
+                        .Append(";text-align:").Append(alignment).Append(";font-size:")
                         .Append(format.FontSize.ToString("0.######", CultureInfo.InvariantCulture)).Append("pt\"");
+                }
                 if (merge.LastColumn > merge.FirstColumn) html.Append(" colspan=\"").Append(merge.LastColumn - merge.FirstColumn + 1).Append('"');
                 var rowSpan = merge.LastRow - merge.FirstRow + 1 - omittedRows.Count(omitted => omitted >= merge.FirstRow && omitted <= merge.LastRow);
                 if (rowSpan > 1) html.Append(" rowspan=\"").Append(rowSpan).Append('"');
@@ -423,6 +472,16 @@ public static class LabReportHtml
         for (var index = 0; index < Math.Max(left.Length, right.Length); index++)
             lanes.Add((index < left.Length ? left[index].Row : null, index < right.Length ? right[index] : null,
                 index < left.Length ? left[index].Heading : null));
+        return lanes;
+    }
+
+    private static List<(int? Left, int? Right, int? Heading)> HematologyLanes()
+    {
+        int[] left = [13, 14, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26];
+        int[] right = [13, 14, 16, 17, 18, 19, 21, 24];
+        var lanes = new List<(int? Left, int? Right, int? Heading)>();
+        for (var index = 0; index < Math.Max(left.Length, right.Length); index++)
+            lanes.Add((index < left.Length ? left[index] : null, index < right.Length ? right[index] : null, null));
         return lanes;
     }
 
