@@ -42,26 +42,26 @@ public static class PdfExportTests
             "The municipality line must stay at the top margin instead of being centered vertically beside the logos.");
     }
 
-    public static void HalfSheet()
+    public static void UniformPage()
     {
-        var urinalysis = LabReportHtml.Build(new LabEntryRecord
+        foreach (var code in new[] { "LABURIA", "LABCLCH" })
         {
-            PatientName = "Synthetic half sheet patient", LaboratoryCode = "LABURIA",
-            DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
-        });
-        Check(urinalysis.Contains("@media print { @page { size: 8.5in 6.5in; } body { zoom: 0.73; } }", StringComparison.Ordinal),
-            "Urinalysis must print on half of a long bond sheet, scaled so the sheet fits the 6.5 in page.");
-        Check(!urinalysis.Contains("@media screen { @page", StringComparison.Ordinal),
-            "The on-screen preview must keep its full-size layout; only printing may shrink the report.");
-        var longBond = LabReportHtml.Build(new LabEntryRecord
-        {
-            PatientName = "Synthetic long bond patient", LaboratoryCode = "LABCLCH",
-            DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
-        });
-        Check(!longBond.Contains("8.5in 6.5in", StringComparison.Ordinal),
-            "Only urinalysis may change the printed page size.");
-        Check(LabReportHtml.PageHeightInches("LABURIA") == 6.5, "The PDF export must use the half-sheet height for urinalysis.");
-        Check(LabReportHtml.PageHeightInches("LABCLCH") == 13, "The PDF export must keep the long bond height for every other laboratory.");
+            var html = LabReportHtml.Build(new LabEntryRecord
+            {
+                PatientName = "Synthetic uniform page patient", LaboratoryCode = code,
+                DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
+            });
+            Check(html.Contains("@page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }", StringComparison.Ordinal),
+                $"{code} must print on the same long bond page with the same margins as every other laboratory.");
+            Check(!html.Contains("size: 8.5in 6.5in", StringComparison.Ordinal) && !html.Contains("zoom:", StringComparison.Ordinal),
+                $"{code} must not shrink its page box; a centered half-sheet box changes the top margin on long bond paper.");
+            if (code != "LABURIA") continue;
+            Check(html.Contains(".worksheet[data-sheet=\"UA\"] td, .worksheet[data-sheet=\"UA\"] th { font-size: 8pt !important;", StringComparison.Ordinal),
+                "Only the urinalysis result table may shrink so the slip fits the top 6.5 in half of the sheet.");
+            Check(html.Contains(".signatory .license { font-size: 8pt; margin-top: 0.3mm; }", StringComparison.Ordinal)
+                && html.Contains(".letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }", StringComparison.Ordinal),
+                "Signatory names/licenses/roles and the letterhead must keep their usual font sizes.");
+        }
     }
 
     public static void DuplicatePaths()

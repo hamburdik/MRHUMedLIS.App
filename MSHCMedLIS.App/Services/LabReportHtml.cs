@@ -7,10 +7,6 @@ namespace MSHCMedLIS.App.Services;
 
 public static class LabReportHtml
 {
-    public static double PageHeightInches(string laboratoryCode) => UsesHalfSheet(laboratoryCode) ? 6.5 : 13;
-
-    private static bool UsesHalfSheet(string laboratoryCode) => laboratoryCode == "LABURIA";
-
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
 
     public static string Build(LabEntryRecord entry, bool includeVerifier)
@@ -25,7 +21,7 @@ public static class LabReportHtml
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>Laboratory Test Report</title>
             <style>
-            /* Portrait 8.5 x 13 in long bond; a short report fills only the top 6.5 in half and longer ones continue down the sheet. */
+            /* Portrait 8.5 x 13 in long bond with identical margins for every laboratory; the urinalysis slip fits the top half. */
             @page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }
             * { box-sizing: border-box; }
             body { margin: 0; color: #111; background: #fff; font: 9pt Arial, sans-serif; line-height: 1.15; display: flex; flex-direction: column; }
@@ -89,11 +85,16 @@ public static class LabReportHtml
             @media print { h1, h2, h3 { break-after: avoid; } }
             </style>
             """);
-        if (UsesHalfSheet(entry.LaboratoryCode))
+        if (entry.LaboratoryCode == "LABURIA")
             html.Append("""
                 <style>
-                /* The saved report is a half-sheet slip: the whole page is scaled so the 8.57 in sheet fits the 6.26 in a 6.5 in page leaves after its margins. */
-                @media print { @page { size: 8.5in 6.5in; } body { zoom: 0.73; } }
+                /* The slip must fit the top 6.5 in half of the long bond sheet. Only the result table shrinks;
+                   the top margin, letterhead, patient details and signatory names/licenses/roles keep their usual sizes.
+                   !important is required because the workbook template writes font-size and row height inline per cell. */
+                @media print {
+                    .worksheet[data-sheet="UA"] td, .worksheet[data-sheet="UA"] th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }
+                    .worksheet[data-sheet="UA"] tr { height: auto !important; }
+                }
                 </style>
                 """);
         html.Append("</head><body><header>");

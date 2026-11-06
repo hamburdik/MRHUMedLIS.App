@@ -848,7 +848,12 @@ public sealed partial class LabEntryWindow : Window
         var dialog = new ContentDialog
         {
             Title = "Missing Laboratory Results",
-            Content = LabResultCompleteness.FormatMessage(missing),
+            Content = new ScrollViewer
+            {
+                MaxHeight = 420,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new TextBlock { Text = LabResultCompleteness.FormatMessage(missing), TextWrapping = TextWrapping.Wrap }
+            },
             PrimaryButtonText = "Proceed",
             CloseButtonText = "Review",
             DefaultButton = ContentDialogButton.Close,
