@@ -75,7 +75,7 @@ public static class LabReportHtml
             .signatory { flex: 0 0 30%; min-width: 0; text-align: center; }
             .signature { height: 8mm; display: flex; align-items: flex-end; justify-content: center; }
             /* Enlarged over the name block without affecting its layout; the negative margin only grazes the top of the name so the letters stay readable. */
-            .signature img { display: block; height: auto; max-height: 16mm; max-width: 100%; object-fit: contain; position: relative; z-index: 2; margin-bottom: -4mm; }
+            .signature img { display: block; height: auto; max-height: 20mm; max-width: 100%; object-fit: contain; position: relative; z-index: 2; margin-bottom: -6mm; }
             .signatory .name { position: relative; z-index: 1; border-top: 1px solid #111; padding-top: 0.3mm; min-height: 3.5mm; font-weight: bold; overflow-wrap: anywhere; text-shadow: 0 0 1.5px #fff, 0 0 1.5px #fff; }
             .signatory .role { font-size: 8pt; font-weight: bold; }
             .signatory .license { font-size: 8pt; margin-top: 0.3mm; }
