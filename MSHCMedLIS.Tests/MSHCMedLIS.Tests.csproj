@@ -18,6 +18,7 @@
     <Compile Include="../MSHCMedLIS.App/Services/GeneratedReportService.cs" Link="Services/GeneratedReportService.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/SqliteDatabase.cs" Link="Services/SqliteDatabase.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/DatabaseService.cs" Link="Services/DatabaseService.cs" />
+    <Compile Include="../MSHCMedLIS.App/Services/PasswordCommand.cs" Link="Services/PasswordCommand.cs" Condition="Exists('../MSHCMedLIS.App/Services/PasswordCommand.cs')" />
     <Compile Include="../MSHCMedLIS.App/Models/*.cs" Link="Models/%(Filename)%(Extension)" />
     <Compile Include="../MSHCMedLIS.App/Services/LabRequestService.cs" Link="Services/LabRequestService.cs" Condition="Exists('../MSHCMedLIS.App/Services/LabRequestService.cs')" />
     <None Include="../MSHCMedLIS.App/appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" />

@@ -117,6 +117,53 @@ public static class DatabaseService
     internal static bool IsPermanentUsername(string username) =>
         string.Equals(username, "mshc.superuser", StringComparison.OrdinalIgnoreCase);
 
+    // Operator reset for the --set-password command. Local read access to the DPAPI-protected
+    // database key is the authorization, the same boundary as Database/Set-UserPassword.ps1.
+    public static async Task<bool> SetUserPasswordByOperatorAsync(string username, string newPassword)
+    {
+        ValidateText(username, 50, nameof(username));
+        ValidatePassword(newPassword);
+        using var connection = CreateConnection();
+        await connection.OpenAsync();
+        int userId;
+        string currentHash;
+        using (var lookup = new SqliteCommand("SELECT Id, PasswordHash FROM Users WHERE Username = @username;", connection))
+        {
+            lookup.Parameters.Add("@username", SqliteType.Text, 50).Value = username;
+            using var reader = await lookup.ExecuteReaderAsync();
+            if (!await reader.ReadAsync()) throw new InvalidOperationException($"No account named {username} exists.");
+            userId = reader.GetInt32(0);
+            currentHash = reader.GetString(1);
+        }
+        if (BCrypt.Net.BCrypt.Verify(newPassword, currentHash))
+            throw new InvalidOperationException("Choose a password different from the one the account currently uses.");
+        var wasSeedPassword = DefaultSeedPasswordHashes.Contains(currentHash, StringComparer.Ordinal);
+        var hash = BCrypt.Net.BCrypt.HashPassword(newPassword, workFactor: 12);
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using (var update = new SqliteCommand("""
+            UPDATE Users SET PasswordHash = @hash, UpdatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now')
+            WHERE Id = @id AND PasswordHash = @current;
+            """, connection, transaction))
+        {
+            update.Parameters.Add("@hash", SqliteType.Text, 100).Value = hash;
+            update.Parameters.Add("@id", SqliteType.Integer).Value = userId;
+            update.Parameters.Add("@current", SqliteType.Text, 100).Value = currentHash;
+            if (await update.ExecuteNonQueryAsync() != 1)
+                throw new InvalidOperationException("The password changed while this command ran. Run it again.");
+        }
+        await AuditService.RecordAsync(connection, transaction, null,
+            wasSeedPassword ? "InitialPasswordChanged" : "PasswordChanged", userId, details: "--set-password");
+        await transaction.CommitAsync();
+        using (var verify = new SqliteCommand("SELECT PasswordHash FROM Users WHERE Id = @id;", connection))
+        {
+            verify.Parameters.Add("@id", SqliteType.Integer).Value = userId;
+            var stored = await verify.ExecuteScalarAsync() as string;
+            if (stored is null || !BCrypt.Net.BCrypt.Verify(newPassword, stored))
+                throw new InvalidOperationException("The stored hash does not accept the new password.");
+        }
+        return wasSeedPassword;
+    }
+
     internal static void ValidateText(string? value, int length, string field, bool optional = false)
     {
         if ((!optional && string.IsNullOrWhiteSpace(value)) || (value is not null && (value.Length > length || value.Any(char.IsControl))))

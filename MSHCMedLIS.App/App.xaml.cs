@@ -13,6 +13,14 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        var command = Environment.GetCommandLineArgs()[1..];
+        if (Services.PasswordCommand.IsRequested(command))
+        {
+            // OnLaunched runs on the UI thread, whose synchronization context would deadlock the
+            // blocking wait inside the command, so run it on a thread-pool thread instead.
+            Environment.Exit(Task.Run(() => Services.PasswordCommand.Run(command)).GetAwaiter().GetResult());
+        }
+
         _window = new MainWindow();
         _window.Activate();
     }

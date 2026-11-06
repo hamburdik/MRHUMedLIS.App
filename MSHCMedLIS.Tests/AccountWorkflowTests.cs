@@ -17,6 +17,7 @@ public static class AccountWorkflowTests
         await runner.RunAsync("Accounts: seeded default credentials are detected and forced to change", DefaultSeedGuardAsync);
         await runner.RunAsync("SQLite: isolated schemas and seed are repeatable without changing accounts", SeedSmokeAsync);
         await runner.RunAsync("Accounts: SQLite prerequisites and exact-ID fixture cleanup", () => IntegrationAsync(runner));
+        await runner.RunAsync("Accounts: operator password reset changes, audits, and refuses reuse", OperatorPasswordCommandAsync);
         Console.WriteLine($"Accounts: {runner.Passed} passed, {runner.Failed} failed, {runner.Skipped} skipped.");
         return runner.Failed == 0 ? 0 : 1;
     }
@@ -562,6 +563,52 @@ public static class AccountWorkflowTests
         try { await action(); }
         catch (T error) { return error; }
         throw new TestFailure("Expected " + typeof(T).Name + ".");
+    }
+
+    private static async Task OperatorPasswordCommandAsync()
+    {
+        const string superuser = "mshc.superuser";
+        var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Database", "UserDatabase.sql"));
+        var seeded = System.Text.RegularExpressions.Regex.Matches(script, @"\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}")
+            .Cast<System.Text.RegularExpressions.Match>().Select(match => match.Value).ToArray();
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        async Task<string> Hash() => await Scalar<string>(connection,
+            "SELECT PasswordHash FROM Users WHERE Username = @u;", ("@u", superuser));
+
+        var before = await Hash();
+        Check(seeded.Contains(before), "The isolated fixture must start from a seeded default credential.");
+
+        Check(await DatabaseService.SetUserPasswordByOperatorAsync(superuser, "Machine-One!pass1"),
+            "Replacing a seeded default password must report that it was an initial password.");
+        var after = await Hash();
+        Check(!seeded.Contains(after), "The stored hash must no longer be a seeded default.");
+        Check(BCrypt.Net.BCrypt.Verify("Machine-One!pass1", after), "The stored hash must accept the new password.");
+        Check(await Scalar<int>(connection, """
+            SELECT COUNT(*) FROM ActivityLog WHERE Action = 'InitialPasswordChanged' AND Details = '--set-password'
+                AND TargetUserId = (SELECT Id FROM Users WHERE Username = @u);
+            """, ("@u", superuser)) == 1, "An operator reset of a seeded password must be audited as InitialPasswordChanged.");
+
+        var reused = await Throws<InvalidOperationException>(() =>
+            DatabaseService.SetUserPasswordByOperatorAsync(superuser, "Machine-One!pass1"));
+        Check(reused.Message.Contains("different"), "Reusing the current password must be refused.");
+        Check(await Hash() == after, "A refused reset must leave the stored hash untouched.");
+
+        Check(!await DatabaseService.SetUserPasswordByOperatorAsync(superuser, "Machine-Two!pass2"),
+            "A later reset must not be reported as an initial password change.");
+        after = await Hash();
+        Check(await Scalar<int>(connection,
+            "SELECT COUNT(*) FROM ActivityLog WHERE Action = 'PasswordChanged' AND Details = '--set-password';") == 1,
+            "A later operator reset must be audited as PasswordChanged.");
+
+        await Throws<InvalidOperationException>(() => DatabaseService.SetUserPasswordByOperatorAsync("no.such.account", "Whatever!pass9"));
+        await Throws<ArgumentException>(() => DatabaseService.SetUserPasswordByOperatorAsync(superuser, "short"));
+        Check(await Hash() == after, "Rejected resets must leave the stored hash untouched.");
+
+        Check(PasswordCommand.IsRequested(["--set-password", superuser]), "The --set-password command must be recognized.");
+        Check(PasswordCommand.IsRequested(["--Set-Password"]), "Command matching must ignore case.");
+        Check(!PasswordCommand.IsRequested(["--help"]), "Unrelated launch arguments must open the normal login window.");
+        Check(!PasswordCommand.IsRequested([]), "A plain launch must open the normal login window.");
     }
 
     private static async Task DefaultSeedGuardAsync()

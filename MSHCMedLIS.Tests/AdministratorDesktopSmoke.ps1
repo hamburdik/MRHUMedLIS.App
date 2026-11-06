@@ -288,7 +288,7 @@ SELECT @name,'Recovery','Superuser',@email,@hash,RoleId,'Active' FROM Roles WHER
         if ($untouched -ne 1) { throw 'Form validation consumed a valid code or attempt.' }
         Write-Output 'PASS Missing username/code and mismatched passwords show specific errors without consuming the code.'
         Invoke-Id 'CompleteResetButton'
-        [void](Wait-For { $c = Find-Id 'RecoveryStatusText'; $c -and $c.Current.Name -eq 'Password Updated. Return to Login and use your New Password.' -and !$c.Current.IsOffscreen } 'visible approved reset completion')
+        [void](Wait-For { $c = Find-Id 'RecoveryStatusText'; $c -and $c.Current.Name -eq 'Password Updated. The reset code was verified and the new password is now active. Return to Login and use your New Password.' -and !$c.Current.IsOffscreen } 'visible approved reset completion')
         Capture 'reset-completed.png'
         $savedHash = Invoke-SqliteScalar 'SELECT PasswordHash FROM Users WHERE Id=@id;' @{id=$fixtureId}
         if (![BCrypt.Net.BCrypt]::Verify($newPassword, $savedHash)) { throw 'Completed reset did not save the new password.' }

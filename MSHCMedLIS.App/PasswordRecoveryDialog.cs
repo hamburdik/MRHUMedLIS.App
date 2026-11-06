@@ -1,12 +1,15 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 using MSHCMedLIS.App.Services;
 
 namespace MSHCMedLIS.App;
 
 public sealed class PasswordRecoveryDialog : ContentDialog
 {
+    private static readonly SolidColorBrush CompletedForeground = new(Color.FromArgb(255, 0x06, 0x76, 0x47));
     private readonly StackPanel _form = new() { Spacing = 12 };
     private readonly ScrollViewer _formContent;
     private readonly TextBox _username = new() { Header = "Username to recover (required)", MaxLength = 50 };
@@ -17,6 +20,7 @@ public sealed class PasswordRecoveryDialog : ContentDialog
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private bool _busy;
     private bool _confirmingRequest;
+    private bool _resetCompleted;
 
     public PasswordRecoveryDialog()
     {
@@ -100,9 +104,13 @@ public sealed class PasswordRecoveryDialog : ContentDialog
                 throw new InvalidOperationException(
                     $"{ex.Message} The code was checked against the recovery username \"{username}\". A code belongs to one account only, works once, and expires 15 minutes after the administrator issues it.", ex);
             }
+            // CompleteAsync commits only after the submitted code matches the stored hash, so
+            // reaching this line proves the code was correct and the new password is stored.
+            _resetCompleted = true;
             _code.Text = string.Empty;
             _password.Password = _confirm.Password = string.Empty;
-            _status.Text = "Password Updated. Return to Login and use your New Password.";
+            _status.Foreground = CompletedForeground;
+            _status.Text = "Password Updated. The reset code was verified and the new password is now active. Return to Login and use your New Password.";
         });
         Closing += (_, args) =>
         {
@@ -132,7 +140,10 @@ public sealed class PasswordRecoveryDialog : ContentDialog
         finally
         {
             _busy = false;
-            foreach (var control in _form.Children.OfType<Control>()) control.IsEnabled = true;
+            // A completed reset is terminal: the code is already consumed, so the inputs and both
+            // buttons stay disabled and only "Back to login" remains.
+            if (!_resetCompleted)
+                foreach (var control in _form.Children.OfType<Control>()) control.IsEnabled = true;
             _status.StartBringIntoView();
         }
     }

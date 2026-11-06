@@ -162,13 +162,13 @@
                                         <x:String>Upper Mainit</x:String>
                                     </ComboBox>
                                     <ComboBox Grid.Column="1" x:Name="MunicipalityInput" Header="Municipality with Province" IsEditable="True" PlaceholderText="Select or Type Municipality" AutomationProperties.AutomationId="MunicipalityInput">
-                                        <x:String>Malungon, Sarangani Province</x:String>
-                                        <x:String>Alabel, Sarangani Province</x:String>
-                                        <x:String>Malapatan, Sarangani Province</x:String>
-                                        <x:String>Glan, Sarangani Province</x:String>
-                                        <x:String>Maitum, Sarangani Province</x:String>
-                                        <x:String>Maasim, Sarangani Province</x:String>
-                                        <x:String>Glan, Sarangani Province</x:String>
+                                        <x:String>Alabel, Sarangani Province 9501</x:String>
+                                        <x:String>Maasim, Sarangani Province 9502</x:String>
+                                        <x:String>Malungon, Sarangani Province 9503</x:String>
+                                        <x:String>Kiamba, Sarangani Province 9514</x:String>
+                                        <x:String>Maitum, Sarangani Province 9515</x:String>
+                                        <x:String>Malapatan, Sarangani Province 9516</x:String>
+                                        <x:String>Glan, Sarangani Province 9517</x:String>
                                     </ComboBox>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -184,7 +184,7 @@
                                         <ComboBox x:Name="PregnancyStatusInput" Header="Pregnancy Status (optional)" PlaceholderText="Select status (optional)" Visibility="Collapsed" AutomationProperties.AutomationId="PregnancyStatusInput">
                                             <ComboBoxItem Content="" MinHeight="32" AutomationProperties.Name="Not specified"/>
                                             <ComboBoxItem Content="Pregnant"/>
-                                            <ComboBoxItem Content="Not Pregnant"/>
+                                            <ComboBoxItem Content="Not pregnant"/>
                                         </ComboBox>
                                     </StackPanel>
                                     <ComboBox Grid.Column="1" x:Name="CivilStatusInput" Header="Civil Status" PlaceholderText="Select Status" VerticalAlignment="Top" AutomationProperties.AutomationId="CivilStatusInput">

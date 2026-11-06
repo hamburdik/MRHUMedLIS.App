@@ -107,14 +107,43 @@ public sealed partial class LabEntryWindow : Window
 
     private string SelectedSex => (SexInput.SelectedItem as ComboBoxItem)?.Content as string ?? string.Empty;
 
+    private const string NotPregnantStatus = "Not pregnant";
+    private const int PregnancyMinimumAge = 10;
+
+    private int? AgeYears
+    {
+        get
+        {
+            if (DateOfBirthInput.Date is not { } birthday) return null;
+            var today = DateTime.Today;
+            var age = today.Year - birthday.Date.Year;
+            if (birthday.Date > today.AddYears(-age)) age--;
+            return age;
+        }
+    }
+
+    private bool IsPregnancyBelowAgeLimit => AgeYears is { } age && age < PregnancyMinimumAge;
+
+    // Females below PregnancyMinimumAge get no choice; their record is stored as Not pregnant.
+    private string PregnancyStatusValue => SelectedSex switch
+    {
+        "Female" when IsPregnancyBelowAgeLimit => NotPregnantStatus,
+        "Female" => (PregnancyStatusInput.SelectedItem as ComboBoxItem)?.Content as string ?? string.Empty,
+        _ => string.Empty
+    };
+
+    private void UpdatePregnancyVisibility()
+    {
+        if (PregnancyStatusInput is null) return;
+        var showChoice = SelectedSex == "Female" && !IsPregnancyBelowAgeLimit;
+        PregnancyStatusInput.Visibility = showChoice ? Visibility.Visible : Visibility.Collapsed;
+        if (!showChoice) PregnancyStatusInput.SelectedIndex = -1;
+    }
+
     private void SexInput_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        UpdatePregnancyVisibility();
         var sex = SelectedSex;
-        if (PregnancyStatusInput is not null)
-        {
-            PregnancyStatusInput.Visibility = sex == "Female" ? Visibility.Visible : Visibility.Collapsed;
-            if (sex != "Female") PregnancyStatusInput.SelectedIndex = -1;
-        }
         foreach (var row in _drafts.Values.SelectMany(rows => rows)) row.ApplySex(sex);
     }
 
@@ -415,16 +444,8 @@ public sealed partial class LabEntryWindow : Window
 
     private void DateOfBirthInput_DateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args)
     {
-        if (args.NewDate is not { } date)
-        {
-            AgeInput.Text = "—";
-            return;
-        }
-        var today = DateTime.Today;
-        var birthday = date.Date;
-        var age = today.Year - birthday.Year;
-        if (birthday > today.AddYears(-age)) age--;
-        AgeInput.Text = age.ToString();
+        AgeInput.Text = AgeYears is { } age ? age.ToString() : "—";
+        UpdatePregnancyVisibility();
     }
 
     private async void ClearEntryButton_Click(object sender, RoutedEventArgs e)
@@ -459,7 +480,7 @@ public sealed partial class LabEntryWindow : Window
             PatientAddress = address,
             DateOfBirth = DateOfBirthInput.Date?.Date ?? default,
             Sex = SelectedSex,
-            PregnancyStatus = SelectedSex == "Female" ? (PregnancyStatusInput.SelectedItem as ComboBoxItem)?.Content as string ?? string.Empty : string.Empty,
+            PregnancyStatus = PregnancyStatusValue,
             CivilStatus = (CivilStatusInput.SelectedItem as ComboBoxItem)?.Content.ToString() ?? string.Empty,
             PhysicianId = ComboText(PhysicianIdInput),
             DateTimeReceived = ReceivedDateInput.Date?.Date.Add(ReceivedTimeInput.Time) ?? default,
@@ -678,7 +699,7 @@ public sealed partial class LabEntryWindow : Window
         Municipality = ComboText(MunicipalityInput),
         DateOfBirth = DateOfBirthInput.Date,
         Sex = SelectedSex,
-        PregnancyStatus = SelectedSex == "Female" ? (PregnancyStatusInput.SelectedItem as ComboBoxItem)?.Content as string ?? string.Empty : string.Empty,
+        PregnancyStatus = PregnancyStatusValue,
         CivilStatus = (CivilStatusInput.SelectedItem as ComboBoxItem)?.Content.ToString() ?? string.Empty,
         PhysicianId = ComboText(PhysicianIdInput),
         ReceivedDate = ReceivedDateInput.Date,
@@ -761,7 +782,7 @@ public sealed partial class LabEntryWindow : Window
         RestoreEditableCombo(MunicipalityInput, draft.Municipality);
         DateOfBirthInput.Date = draft.DateOfBirth;
         SelectComboByContent(SexInput, draft.Sex);
-        SelectComboByContent(PregnancyStatusInput, draft.PregnancyStatus);
+        if (!IsPregnancyBelowAgeLimit) SelectComboByContent(PregnancyStatusInput, draft.PregnancyStatus);
         SelectComboByContent(CivilStatusInput, draft.CivilStatus);
         RestoreEditableCombo(PhysicianIdInput, draft.PhysicianId);
         ReceivedDateInput.Date = draft.ReceivedDate;

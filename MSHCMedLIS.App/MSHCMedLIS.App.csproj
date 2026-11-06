@@ -9,6 +9,8 @@
     <Platforms>x64;x86</Platforms>
     <RuntimeIdentifier Condition="'$(Platform)' != 'x86'">win-x64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(Platform)' == 'x86'">win-x86</RuntimeIdentifier>
+    <!-- Restore both RIDs at once; otherwise the last-restored platform overwrites project.assets.json and the other fails with NETSDK1047. -->
+    <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
     <DefaultLanguage>en-US</DefaultLanguage>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
@@ -30,6 +32,8 @@
     <Content Include="Database\LaboratoryCategoriesV3.sql" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Database\SetupDatabase.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Run MSHCMedLIS.cmd" CopyToOutputDirectory="PreserveNewest" />
+    <!-- One-click password change; deployed so a new desktop does not need the source tree. -->
+    <Content Include="..\Set MSHCMedLIS Password.cmd" Link="Set MSHCMedLIS Password.cmd" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\*.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\*.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\*.xlsx" CopyToOutputDirectory="PreserveNewest" />
