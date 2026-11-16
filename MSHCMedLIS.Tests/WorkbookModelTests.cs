@@ -69,7 +69,8 @@ internal static class WorkbookModelTests
                 var rows = category.CreateRows();
                 foreach (var row in rows)
                 {
-                    var expected = category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" && row.Test == "REMARKS";
+                    // Maternal health inherits the urinalysis rows, so its remarks line carries the same flag.
+                    var expected = category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" or "LABMAHP" && row.Test == "REMARKS";
                     Equal(expected, row.IsBoldResult);
                     Check(!System.Text.Json.JsonSerializer.Serialize(row).Contains("\"IsBoldResult\"", StringComparison.Ordinal), "Presentation flags must not change serialized results or submission hashes.");
                 }
@@ -243,9 +244,9 @@ internal static class WorkbookModelTests
             await runner.RunAsync($"Workbook: {code} keeps full panel, fixed limits and calculated Monocytes", () =>
             {
                 var rows = LaboratoryCategory.All.Single(category => category.Code == code).CreateRows();
-                Equal(19, rows.Count);
+                Equal(18, rows.Count);
                 Equal(11, rows.Count(row => row.TemplateColumn == 0));
-                Equal(8, rows.Count(row => row.TemplateColumn == 1));
+                Equal(7, rows.Count(row => row.TemplateColumn == 1));
                 Equal("0.55", Find(rows, "Segmenters").LowerLimit);
                 Equal("0.65", Find(rows, "Segmenters").UpperLimit);
                 HematologyDifferential.Track(rows);
@@ -327,11 +328,14 @@ internal static class WorkbookModelTests
                 Check(row.HasDescription && row.HasInlineDescription && !row.HasSeparateDescription, "Site descriptions appear only beneath TEST.");
                 Check(!row.IsRemovableFecalSmear && !row.IsUnitEditable, "Sites do not inherit fecal smear controls.");
             }
-            foreach (var row in new[] { rows[0], rows[^1] })
+            var closing = Find(rows, "RESULT");
+            foreach (var row in new[] { rows[0], closing, rows[^1] })
                 Check(row.IsTestReadOnly && !row.IsSkinSlitSmearSite && !row.IsRemovableFecalSmear && !row.HasDescription && !row.HasAfbField,
-                    "ONGOING TREATMENT and RESULT remain fixed non-site rows.");
-            Check(rows[0].ResultChoices.Count == 0 && rows[^1].ResultChoices.SequenceEqual(LaboratoryCategory.SkinSlitSmearResults),
+                    "ONGOING TREATMENT, RESULT and remarks remain fixed non-site rows.");
+            Check(rows[0].ResultChoices.Count == 0 && closing.ResultChoices.SequenceEqual(LaboratoryCategory.SkinSlitSmearResults),
                 "ONGOING TREATMENT stays free text while RESULT offers POSITIVE or NEGATIVE.");
+            Check(LaboratoryCategory.IsRemarks(rows[^1].Test) && rows[^1].ResultChoices.Count == 0,
+                "The closing remarks line also stays free text.");
         });
         await runner.RunAsync("Workbook: additional skin slit smear factory supplies independent blank sites and original choices", () =>
         {
@@ -402,22 +406,25 @@ internal static class WorkbookModelTests
             original.Test = "";
             Check(request.Validate() is not null, "Renamed predefined sites also require names.");
             Check(request.Results.Remove(original) && request.Validate() is null, "Predefined sites may be removed.");
+            var finalResult = Find(request.Results, "RESULT");
             while (request.Results.Count < 100)
             {
                 var site = LaboratoryCategory.CreateAdditionalSkinSlitSmearRow();
                 site.Test = "Additional site " + request.Results.Count;
-                request.Results.Insert(request.Results.Count - 1, site);
+                // Sites always land above the closing RESULT line; the remarks line stays last.
+                request.Results.Insert(request.Results.IndexOf(finalResult), site);
             }
             Check(request.Validate() is null, "A request may contain 100 total rows.");
             var excess = LaboratoryCategory.CreateAdditionalSkinSlitSmearRow();
             excess.Test = "Excess site";
-            request.Results.Insert(request.Results.Count - 1, excess);
+            request.Results.Insert(request.Results.IndexOf(finalResult), excess);
             Check(request.Validate() is not null, "A request cannot exceed 100 total rows.");
             Check(request.Results.Remove(excess) && request.Validate() is null, "Removing the excess site restores validity.");
             Equal("ONGOING TREATMENT", request.Results[0].Test);
-            Equal("RESULT", request.Results[^1].Test);
+            Equal("RESULT", request.Results[^2].Test);
+            Equal("REMARKS", request.Results[^1].Test);
             var fresh = Rows("LABASSS");
-            Equal(8, fresh.Count);
+            Equal(9, fresh.Count);
             Equal(6, fresh.Count(row => row.IsSkinSlitSmearSite));
             Equal("RIGHT EARLOBE", fresh[1].Test);
             Check(fresh.All(row => row.Result.Length == 0 && row.Description.Length == 0 && row.AfbField.Length == 0), "Fresh drafts do not inherit site edits.");

@@ -270,9 +270,9 @@ public static class LabReportHtml
         if (category.Code == "LABSTOE")
         {
             // The fecalysis form simply ends after cell structure, so the remarks line copies the label/result
-            // spans of the rows above it: A:B for the test name and C:E for the note, which needs the unit column too.
+            // spans of the rows above it: A:B for the test name, C:D for the note and E keeps the unit column.
             merges.Add(new WorksheetMerge(1, 21, 2, 21));
-            merges.Add(new WorksheetMerge(3, 21, 5, 21));
+            merges.Add(new WorksheetMerge(3, 21, 4, 21));
         }
         if (category.Code == "LABSTOE" && saved["DIRECT FECAL SMEAR"].Unit != saved["DIRECT FECAL SMEAR (additional)"].Unit)
         {

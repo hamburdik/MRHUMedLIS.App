@@ -782,7 +782,7 @@ public static class WorkbookReportTests
             Check(ReferenceEquals(Cell(table, "A22").Parent, Cell(table, "A23").Parent), "Cast shares the Hyaline line.");
             Equal(LaneOf("E14") + 1, LaneOf("E16"), "Crystals follows Epithelial Cells with no blank lane between.");
             Equal(LaneOf("A25") + 1, LaneOf("A27"), "RBC follows Fine Granular with no blank lane between.");
-            Equal(27, (int)rows[^1].Attribute("data-row")!, "The slip ends with its longest half.");
+            Equal(28, (int)rows[^1].Attribute("data-row")!, "The slip ends with its longest half.");
         });
         await runner.RunAsync("Urinalysis: historical pregnancy findings are bold beside a normal label", () =>
         {
