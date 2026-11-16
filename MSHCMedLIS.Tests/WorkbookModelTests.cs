@@ -89,7 +89,7 @@ internal static class WorkbookModelTests
                 var rows = category.CreateRows();
                 Check(LaboratoryCategory.IsRemarks(rows[^1].Test), $"{category.Code} must end with its remarks line.");
                 if (category.Code != "LABMAHP")
-                    Equal(1, category.Fields.Count(field => LaboratoryCategory.IsRemarks(field.Test)),
+                    Check(category.Fields.Count(field => LaboratoryCategory.IsRemarks(field.Test)) == 1,
                         $"{category.Code} must carry exactly one remarks line.");
             }
         });
