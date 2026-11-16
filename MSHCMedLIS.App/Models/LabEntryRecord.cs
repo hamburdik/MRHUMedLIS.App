@@ -28,8 +28,9 @@ public sealed class LabEntryRecord
     public List<LabSignatory> Signatories { get; set; } = new();
     public string ResultsRevision { get; set; } = string.Empty;
 
-    public string ReleasedText => DateTimeReleased?.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)
-        ?? "Not Yet Released";
+    public string ReceivedText => Services.TimestampFormat.Local(DateTimeReceived);
+    public string ReleasedText => DateTimeReleased is { } released
+        ? Services.TimestampFormat.Local(released) : "Not Yet Released";
 
     public string LaboratoryName => LaboratoryCategory.All.FirstOrDefault(category => category.Code == LaboratoryCode)?.Name
         ?? "Legacy Laboratory Request";

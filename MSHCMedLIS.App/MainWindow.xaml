@@ -140,10 +140,10 @@
                 <HyperlinkButton x:Name="LoginEmailLink"
                                  Content="busines.michaelehidio@gmail.com"
                                  NavigateUri="https://gmail.com"
-                                 Foreground="#EBE6E6" FontSize="12"
+                                 Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="12"
                                  Padding="0" Margin="0"/>
                 <TextBlock Text="  &#169; Copyright 2026"
-                           Foreground="#EBE6E6" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="12"
                            VerticalAlignment="Center"/>
             </StackPanel>
         </StackPanel>

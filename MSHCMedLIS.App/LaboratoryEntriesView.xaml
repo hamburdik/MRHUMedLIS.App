@@ -30,7 +30,7 @@
                             <TextBlock Text="Specimen Type" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding Specimen}" TextWrapping="Wrap" MaxLines="2"/></StackPanel>
                         <StackPanel Grid.Column="3" Spacing="4">
                             <TextBlock Text="Received" FontWeight="Bold" FontSize="13"/>
-                            <TextBlock Text="{Binding DateTimeReceived}"/>
+                            <TextBlock Text="{Binding ReceivedText}"/>
                             <TextBlock Text="Released" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding ReleasedText}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}"/></StackPanel>
                     </Grid>
                 </DataTemplate>
@@ -44,7 +44,7 @@
                 </Grid>
                 <StackPanel Grid.Column="1" Spacing="6" MinWidth="420">
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                        <CalendarDatePicker x:Name="ReleaseDateInput" Header="Release Date" PlaceholderText="DD/MM/YYYY" DateFormat="{}{day.integer(2)}/{month.integer(2)}/{year.full}" Language="en-GB" HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.AutomationId="ReleaseDateInput"/>
+                        <CalendarDatePicker x:Name="ReleaseDateInput" Header="Release Date" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.AutomationId="ReleaseDateInput"/>
                         <TimePicker Grid.Column="1" x:Name="ReleaseTimeInput" Header="Release Time" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.AutomationId="ReleaseTimeInput"/>
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="10">

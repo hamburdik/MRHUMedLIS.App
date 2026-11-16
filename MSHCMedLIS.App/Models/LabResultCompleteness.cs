@@ -8,11 +8,12 @@ public sealed record MissingLaboratoryResults(string Laboratory, IReadOnlyList<s
 public static class LabResultCompleteness
 {
     // The leukocyte differential may legitimately be left blank when it was not performed; a
-    // partially entered differential is still rejected by HematologyDifferential.Validate.
+    // partially entered differential is still rejected by HematologyDifferential.Validate. REMARKS is an
+    // optional annotation on every panel, so an empty one must not block submission.
     private static readonly string[] NotRequired =
     [
         "Neutrophils", "Segmenters", "Stabs", "Juveniles", "Lymphocytes",
-        "Eosinophils", "Monocytes", "Basophils", "PREGNANCY TEST"
+        "Eosinophils", "Monocytes", "Basophils", "PREGNANCY TEST", LaboratoryCategory.RemarksTest
     ];
 
     public static bool IsRequired(LabTestRow row) =>

@@ -42,8 +42,11 @@ internal static class WorkbookModelTests
                     Equal(string.Join('|', category.Fields.Select(field => field.Test)), string.Join('|', rows.Select(row => row.Test)));
                     foreach (var field in category.Fields)
                     {
-                        Check(category.Worksheet.Cells.ContainsKey(field.ResultCell) || category.Code == "LABIMSER", $"Missing result coordinate {field.ResultCell}.");
-                        Check(category.Worksheet.Cell(field.LabelCell).Length > 0 || category.Code == "LABIMSER", $"Missing label {field.LabelCell}.");
+                        // Serology rows 18-22 and every panel's remarks line are printed by the renderer itself, so
+                        // their coordinates may be absent from the paper form they otherwise mirror.
+                        var synthetic = category.Code == "LABIMSER" || LaboratoryCategory.IsRemarks(field.Test);
+                        Check(category.Worksheet.Cells.ContainsKey(field.ResultCell) || synthetic, $"Missing result coordinate {field.ResultCell}.");
+                        Check(category.Worksheet.Cell(field.LabelCell).Length > 0 || synthetic, $"Missing label {field.LabelCell}.");
                     }
                 }
                 foreach (var row in rows)
@@ -66,7 +69,7 @@ internal static class WorkbookModelTests
                 var rows = category.CreateRows();
                 foreach (var row in rows)
                 {
-                    var expected = category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" && row.Test == "REMARKS";
+                    var expected = category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" && row.Test == "REMARKS";
                     Equal(expected, row.IsBoldResult);
                     Check(!System.Text.Json.JsonSerializer.Serialize(row).Contains("\"IsBoldResult\"", StringComparison.Ordinal), "Presentation flags must not change serialized results or submission hashes.");
                 }
@@ -75,11 +78,20 @@ internal static class WorkbookModelTests
                     var draft = new EntryDraftLab { Code = category.Code, Rows = rows.Select(EntryDraftRow.Capture).ToList() };
                     var restored = draft.RestoreRows("Female");
                     foreach (var row in restored)
-                        Equal(category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" && row.Test == "REMARKS",
+                        Equal(category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABURIA" && row.Test == "REMARKS",
                             row.IsBoldResult);
                 }
             }
-            Check(Rows("LABURIA").All(row => row.Test != "REMARKS"), "Urinalysis must not gain a new field or layout change.");
+            // Every laboratory type closes its workbook test order with exactly one remarks line; the panels that
+            // always had one keep it, and maternal health inherits the single line from the urinalysis rows.
+            foreach (var category in LaboratoryCategory.All)
+            {
+                var rows = category.CreateRows();
+                Check(LaboratoryCategory.IsRemarks(rows[^1].Test), $"{category.Code} must end with its remarks line.");
+                if (category.Code != "LABMAHP")
+                    Equal(1, category.Fields.Count(field => LaboratoryCategory.IsRemarks(field.Test)),
+                        $"{category.Code} must carry exactly one remarks line.");
+            }
         });
         await runner.RunAsync("Workbook: reference dropdowns normalize quotes and numeric cells", () =>
         {
@@ -103,7 +115,7 @@ internal static class WorkbookModelTests
             Find(rows, "pH").Result = "8.5";
             Equal(1, Find(rows, "pH").RangePosition);
             Equal(11, rows.Count(row => row.TemplateColumn == 0));
-            Equal(13, rows.Count(row => row.TemplateColumn == 1));
+            Equal(14, rows.Count(row => row.TemplateColumn == 1));
         });
         await runner.RunAsync("Workbook: sex-specific chemistry limits and exclusive thresholds", () =>
         {
@@ -231,9 +243,9 @@ internal static class WorkbookModelTests
             await runner.RunAsync($"Workbook: {code} keeps full panel, fixed limits and calculated Monocytes", () =>
             {
                 var rows = LaboratoryCategory.All.Single(category => category.Code == code).CreateRows();
-                Equal(18, rows.Count);
+                Equal(19, rows.Count);
                 Equal(11, rows.Count(row => row.TemplateColumn == 0));
-                Equal(7, rows.Count(row => row.TemplateColumn == 1));
+                Equal(8, rows.Count(row => row.TemplateColumn == 1));
                 Equal("0.55", Find(rows, "Segmenters").LowerLimit);
                 Equal("0.65", Find(rows, "Segmenters").UpperLimit);
                 HematologyDifferential.Track(rows);
@@ -298,9 +310,10 @@ internal static class WorkbookModelTests
         await runner.RunAsync("Workbook: SSS has six editable removable sites with inline descriptions and original dropdowns", () =>
         {
             var rows = Rows("LABASSS");
-            Equal(8, rows.Count);
+            Equal(9, rows.Count);
             Equal("ONGOING TREATMENT", rows[0].Test);
-            Equal("RESULT", rows[^1].Test);
+            Equal("RESULT", rows[^2].Test);
+            Equal("REMARKS", rows[^1].Test);
             var sites = rows.Where(row => row.HasAfbField).ToList();
             Equal(6, sites.Count);
             Equal("RIGHT EARLOBE|LEFT EARLOBE|RIGHT FOREARM|LEFT FOREARM|RIGHT LEG|LEFT LEG", string.Join('|', sites.Select(row => row.Test)));
@@ -370,9 +383,10 @@ internal static class WorkbookModelTests
             };
             Check(request.Validate() is null, "The default skin slit smear request is valid.");
             var added = LaboratoryCategory.CreateAdditionalSkinSlitSmearRow();
-            request.Results.Insert(request.Results.Count - 1, added);
-            Equal("RESULT", request.Results[^1].Test);
-            Check(ReferenceEquals(added, request.Results[^2]), "New sites precede the final RESULT.");
+            // A new site belongs above the closing RESULT line; the remarks line stays last on the form.
+            request.Results.Insert(request.Results.IndexOf(Find(request.Results, "RESULT")), added);
+            Equal("REMARKS", request.Results[^1].Test);
+            Check(ReferenceEquals(added, request.Results[^3]), "New sites precede the final RESULT.");
             foreach (var name in new[] { "", " \t\r\n", new string('x', 201) })
             {
                 added.Test = name;
@@ -439,7 +453,9 @@ internal static class WorkbookModelTests
                 foreach (var row in category.CreateRows())
                 {
                     var fecal = category.Code == "LABSTOE" && row.Test == "DIRECT FECAL SMEAR (additional)";
-                    var skin = category.Code == "LABASSS" && row.Test is not ("ONGOING TREATMENT" or "RESULT");
+                    // The closing remarks line, like the ongoing-treatment and RESULT lines, keeps a fixed name.
+                    var skin = category.Code == "LABASSS" && row.Test is not ("ONGOING TREATMENT" or "RESULT")
+                        && !LaboratoryCategory.IsRemarks(row.Test);
                     Equal(fecal || skin, row.IsTestEditable);
                     Equal(!(fecal || skin), row.IsTestReadOnly);
                     Equal(fecal, row.IsRemovableFecalSmear);
@@ -552,15 +568,18 @@ internal static class WorkbookModelTests
         {
             var category = LaboratoryCategory.All.Single(category => category.Code == "LABIMSER");
             var rows = category.CreateRows();
-            Equal(8, rows.Count);
-            Equal("HBsAG|Rapid Syphilis Test|HIV 1/2|Dengue NS1 Antigen|Dengue IgG|Dengue IgM|Typhidot|Rapid Malaria Test",
+            Equal(9, rows.Count);
+            Equal("HBsAG|Rapid Syphilis Test|HIV 1/2|Dengue NS1 Antigen|Dengue IgG|Dengue IgM|Typhidot|Rapid Malaria Test|REMARKS",
                 string.Join('|', rows.Select(row => row.Test)));
-            Equal("A14/D14|A15/D15|A16/D16|A17/D17|A18/D18|A19/D19|A20/D20|A21/D21",
+            Equal("A14/D14|A15/D15|A16/D16|A17/D17|A18/D18|A19/D19|A20/D20|A21/D21|A22/D22",
                 string.Join('|', category.Fields.Select(field => $"{field.LabelCell}/{field.ResultCell}")));
             foreach (var row in rows)
             {
-                Equal("NONREACTIVE|REACTIVE", string.Join('|', row.ResultChoices));
-                Check(row.IsTestReadOnly && row.IsUnitReadOnly && row.HasResultChoices, "New serology rows retain fixed tests and editable result suggestions.");
+                // Reactive/nonreactive belongs to the tests; the closing remarks line stays free text.
+                if (row.Test == "REMARKS") Check(!row.HasResultChoices, "Serology remarks keep a free-text result.");
+                else Equal("NONREACTIVE|REACTIVE", string.Join('|', row.ResultChoices));
+                Check(row.IsTestReadOnly && row.IsUnitReadOnly && (row.HasResultChoices || row.Test == "REMARKS"),
+                    "New serology rows retain fixed tests and editable result suggestions.");
                 row.Result = "Custom finding";
                 Check(row.Validate() is null, "Serology suggestions permit custom findings.");
             }
@@ -571,9 +590,9 @@ internal static class WorkbookModelTests
                 string.Join('|', LaboratoryReferenceData.SerologyTests));
             Equal("NONREACTIVE|REACTIVE", string.Join('|', LaboratoryReferenceData.SerologyResults));
             var communicable = LaboratoryCategory.All.Single(category => category.Code == "LABCODP");
-            Equal("HBsAg (Hepatitis B Surface Antigen)|HIV 1/2|Rapid Syphilis Test", string.Join('|', communicable.CreateRows().Select(row => row.Test)));
-            Equal("A14/D14|A16/D16|A17/D17", string.Join('|', communicable.Fields.Select(field => $"{field.LabelCell}/{field.ResultCell}")));
-            foreach (var row in communicable.CreateRows())
+            Equal("HBsAg (Hepatitis B Surface Antigen)|HIV 1/2|Rapid Syphilis Test|REMARKS", string.Join('|', communicable.CreateRows().Select(row => row.Test)));
+            Equal("A14/D14|A16/D16|A17/D17|A18/D18", string.Join('|', communicable.Fields.Select(field => $"{field.LabelCell}/{field.ResultCell}")));
+            foreach (var row in communicable.CreateRows().Where(row => !LaboratoryCategory.IsRemarks(row.Test)))
                 Equal("NONREACTIVE|REACTIVE", string.Join('|', row.ResultChoices));
             var maternal = Rows("LABMAHP");
             var expected = new[] { "Hemoglobin", "HBsAg (Hepatitis B Surface Antigen)", "Blood Type", "Rapid Syphilis Test", "Random Blood Glucose" }

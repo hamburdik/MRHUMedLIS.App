@@ -10,8 +10,8 @@ public static class WorkbookReportTests
     private static readonly (string Code, string Sheet, int LastRow, int Columns)[] Layouts =
     [
         ("LABCLCH", "CHEM", 28, 4), ("LABHEMA", "HEMA", 26, 6), ("LABHGB", "HGB only", 26, 6),
-        ("LABURIA", "UA", 29, 6), ("LABSTOE", "STOOL EXAM", 20, 5), ("LABASSS", "SSS", 22, 4),
-        ("LABGRAM", "GRAM STAIN", 17, 4), ("LABIMSER", "SERO", 21, 4), ("LABCODP", "SERO", 20, 4)
+        ("LABURIA", "UA", 29, 6), ("LABSTOE", "STOOL EXAM", 21, 5), ("LABASSS", "SSS", 23, 4),
+        ("LABGRAM", "GRAM STAIN", 17, 4), ("LABIMSER", "SERO", 22, 4), ("LABCODP", "SERO", 20, 4)
     ];
 
     // Pure HTML/model tests: no application startup, login, configuration or database access.
@@ -44,7 +44,7 @@ public static class WorkbookReportTests
                 // Urinalysis and hematology renumber their lanes: the blank workbook rows are gone and the two section headings join the findings below them.
                 var expectedRows = layout.Code switch
                 {
-                    "LABURIA" => Enumerable.Range(13, 15),
+                    "LABURIA" => Enumerable.Range(13, 16),
                     "LABHEMA" => Enumerable.Range(13, 12),
                     _ => Enumerable.Range(13, layout.LastRow - 12).Except(omitted)
                 };
@@ -398,7 +398,8 @@ public static class WorkbookReportTests
             Check(Category("LABSTOE").Fields.All(field => entry.Results.Any(row => row.Test == field.Test)), "No base tests were renamed or replaced.");
             entry.Results = entry.Results.Select(SavedCopy).ToList();
             var html = AssertSavedFecalRows(entry);
-            Equal("CELL STRUCTURE", entry.Results[^1].Test, "Additional smears precede cell structure");
+            Equal("CELL STRUCTURE", entry.Results[^2].Test, "Additional smears precede cell structure");
+            Equal("REMARKS", entry.Results[^1].Test, "The remarks line still closes the saved order");
             Contains(html, "DIRECT FECAL SMEAR</th>", "The saved section heading prints for added smears");
         });
         await runner.RunAsync("Workbook report: removing optional and added fecal smears never restores deleted rows", () =>
@@ -445,11 +446,11 @@ public static class WorkbookReportTests
                 Equal(expectedTests.Length + 1, entry.Results.Count, "Report filtering does not remove saved rows.");
             }
         });
-        await runner.RunAsync("Workbook report: all eight current SERO labels and saved findings include row 21 without footer artifacts", () =>
+        await runner.RunAsync("Workbook report: all nine current SERO labels and saved findings include rows 21 and 22 without footer artifacts", () =>
         {
-            string[] tests = ["HBsAG", "Rapid Syphilis Test", "HIV 1/2", "Dengue NS1 Antigen", "Dengue IgG", "Dengue IgM", "Typhidot", "Rapid Malaria Test"];
+            string[] tests = ["HBsAG", "Rapid Syphilis Test", "HIV 1/2", "Dengue NS1 Antigen", "Dengue IgG", "Dengue IgM", "Typhidot", "Rapid Malaria Test", "REMARKS"];
             var entry = Entry("LABIMSER");
-            Equal(8, entry.Results.Count, "Eight current serology tests");
+            Equal(9, entry.Results.Count, "Eight current serology tests and the closing remarks line");
             Check(tests.SequenceEqual(entry.Results.Select(row => row.Test)), "Current exact test labels and order");
             for (var index = 0; index < entry.Results.Count; index++) entry.Results[index].Result = "Saved SERO " + index;
             entry.Results = entry.Results.Select(SavedCopy).Reverse().ToList();
@@ -471,11 +472,13 @@ public static class WorkbookReportTests
             var communicable = Entry("LABCODP");
             foreach (var row in communicable.Results) row.Result = "Saved communicable result";
             table = Worksheet(LabReportHtml.Build(communicable));
-            foreach (var row in new[] { 15, 18, 19, 20 })
+            foreach (var row in new[] { 15, 19, 20 })
             {
                 Equal("", Cell(table, "A" + row).Value, "Unused communicable label is blank");
                 Equal("", Cell(table, "D" + row).Value, "Unused communicable result is blank");
             }
+            Equal("REMARKS", Cell(table, "A18").Value, "The communicable remarks line names its own row");
+            Equal("Saved communicable result", Cell(table, "D18").Value, "Communicable remarks print the saved finding");
             Check(!table.Descendants().Any(element => (string?)element.Attribute("data-row") == "21"), "Only LABIMSER extends SERO through row 21.");
         });
         await runner.RunAsync("Workbook report: older saved seven-test serology panels keep their exact labels, findings and order", () =>

@@ -191,7 +191,7 @@
                                     </ComboBox>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                    <CalendarDatePicker x:Name="DateOfBirthInput" Header="Date of Birth" PlaceholderText="dd/mm/yyyy" DateFormat="{}{day.integer(2)}/{month.integer(2)}/{year.full}" Language="en-GB" DateChanged="DateOfBirthInput_DateChanged" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="DateOfBirthInput"/>
+                                    <CalendarDatePicker x:Name="DateOfBirthInput" Header="Date of Birth" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" DateChanged="DateOfBirthInput_DateChanged" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="DateOfBirthInput"/>
                                     <TextBox Grid.Column="1" x:Name="AgeInput" Header="Age" Text="—" IsReadOnly="True" Width="76" IsTabStop="False"/>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
@@ -229,7 +229,7 @@
                                 <TextBox x:Name="PatientIdInput" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="40" AutomationProperties.AutomationId="PatientIdInput"/>
                                 <TextBlock x:Name="PatientIdHint" Text="Tentative Number; The Final Unique ID is assigned on Submit Entry." FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                                 <TextBlock Text="REQUEST DETAILS" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Margin="0,12,0,0"/>
-                                <CalendarDatePicker x:Name="ReceivedDateInput" Header="Date &amp; time received *" PlaceholderText="DD/MM/YYYY" DateFormat="{}{day.integer(2)}/{month.integer(2)}/{year.full}" Language="en-GB" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceivedDateInput" Margin="0,8,0,0"/>
+                                <CalendarDatePicker x:Name="ReceivedDateInput" Header="Date &amp; time received *" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceivedDateInput" Margin="0,8,0,0"/>
                             </StackPanel>
                             <StackPanel Spacing="8">
                                 <TimePicker x:Name="ReceivedTimeInput" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch" AutomationProperties.Name="Time received" AutomationProperties.AutomationId="ReceivedTimeInput"/>

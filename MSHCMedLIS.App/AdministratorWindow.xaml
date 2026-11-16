@@ -123,9 +123,9 @@
                         <DataTemplate>
                             <Grid ColumnDefinitions="2*,2*,*,2*" ColumnSpacing="18" Padding="10">
                                 <StackPanel><TextBlock Text="{Binding Username}" FontWeight="SemiBold"/><TextBlock Text="{Binding RoleName}" TextWrapping="Wrap" FontSize="13"/></StackPanel>
-                                <StackPanel Grid.Column="1"><TextBlock Text="Requested (UTC)" FontSize="13"/><TextBlock Text="{Binding RequestedAt}"/></StackPanel>
+                                <StackPanel Grid.Column="1"><TextBlock Text="Requested" FontSize="13"/><TextBlock Text="{Binding RequestedText}"/></StackPanel>
                                 <TextBlock Grid.Column="2" Text="{Binding Status}"/>
-                                <StackPanel Grid.Column="3"><TextBlock Text="Expires (UTC)" FontSize="13"/><TextBlock Text="{Binding ExpiresAt}"/></StackPanel>
+                                <StackPanel Grid.Column="3"><TextBlock Text="Expires" FontSize="13"/><TextBlock Text="{Binding ExpiresText}"/></StackPanel>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
@@ -145,7 +145,7 @@
                 </Grid>
                 <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Spacing="4">
-                        <TextBlock Text="Application Activity since Auditing was Enabled • Newest First • Timestamps in UTC" FontSize="13" TextWrapping="Wrap"/>
+                        <TextBlock Text="Application Activity since Auditing was Enabled • Newest First • Times shown in local time" FontSize="13" TextWrapping="Wrap"/>
                         <TextBlock x:Name="ActivityFilterText" FontSize="13" TextWrapping="Wrap" Visibility="Collapsed"/>
                     </StackPanel>
                     <Button Grid.Column="1" x:Name="ClearActivityFilterButton" Content="Clear filter" Click="ClearActivityFilterButton_Click" Visibility="Collapsed"/>
@@ -154,9 +154,9 @@
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <Grid ColumnDefinitions="1.5*,1.5*,2*,3*" ColumnSpacing="18" Padding="10">
-                                <TextBlock Text="{Binding CreatedAt}"/>
+                                <TextBlock Text="{Binding CreatedAtText}"/>
                                 <TextBlock Grid.Column="1" Text="{Binding ActorUsername}"/>
-                                <StackPanel Grid.Column="2"><TextBlock Text="{Binding Action}" FontWeight="SemiBold"/><StackPanel Orientation="Horizontal" Spacing="5"><TextBlock Text="User:"/><TextBlock Text="{Binding TargetUserId}"/><TextBlock Text="Entry:"/><TextBlock Text="{Binding EntryId}"/></StackPanel></StackPanel>
+                                <StackPanel Grid.Column="2"><TextBlock Text="{Binding ActionText}" FontWeight="SemiBold" TextWrapping="Wrap"/></StackPanel>
                                 <TextBlock Grid.Column="3" Text="{Binding Details}" TextWrapping="Wrap"/>
                             </Grid>
                         </DataTemplate>

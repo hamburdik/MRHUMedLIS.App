@@ -22,6 +22,7 @@
     <Compile Include="../MSHCMedLIS.App/Services/IdleSignOutMonitor.cs" Link="Services/IdleSignOutMonitor.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/LabReportFiles.cs" Link="Services/LabReportFiles.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/LabReportHtml.cs" Link="Services/LabReportHtml.cs" />
+    <Compile Include="../MSHCMedLIS.App/Services/TimestampFormat.cs" Link="Services/TimestampFormat.cs" />
     <Compile Include="../MSHCMedLIS.Tests/PdfExportTests.cs" Link="PdfExportTests.cs" />
     <Compile Include="../MSHCMedLIS.Tests/WorkbookPreviewSmoke.cs" Link="WorkbookPreviewSmoke.cs" />
     <Compile Include="../MSHCMedLIS.Tests/SqliteSmokeCommands.cs" Link="SqliteSmokeCommands.cs" />

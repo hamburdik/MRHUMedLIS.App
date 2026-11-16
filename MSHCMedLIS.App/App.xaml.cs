@@ -9,6 +9,9 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // Without this the XamlRoot follows the Windows theme, so hosted popups such as
+        // ContentDialog resolve dark-theme resources even though every page is light.
+        RequestedTheme = ApplicationTheme.Light;
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

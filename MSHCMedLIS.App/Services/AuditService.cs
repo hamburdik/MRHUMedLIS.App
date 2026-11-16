@@ -80,10 +80,12 @@ public static class AuditService
         await AuthorizeAdministratorAsync(connection, transaction, actorId);
         var entries = new List<ActivityLogEntry>();
         using var command = new SqliteCommand("""
-            SELECT Id, ActorUsername, Action, TargetUserId, EntryId, Details, CreatedAt
+            SELECT Id, ActorUsername, Action, TargetUserId, EntryId, Details, CreatedAt,
+                (SELECT Username FROM Users AS target WHERE target.Id = ActivityLog.TargetUserId)
             FROM ActivityLog
-            WHERE (@search = '' OR instr(ActorUsername, @search) > 0 OR instr(Action, @search) > 0
-                OR instr(Details, @search) > 0
+            WHERE (@search = '' OR instr(lower(ActorUsername), lower(@search)) > 0
+                OR instr(lower(Action), lower(@search)) > 0
+                OR instr(lower(Details), lower(@search)) > 0
                 OR CAST(TargetUserId AS TEXT) = @search OR CAST(EntryId AS TEXT) = @search)
                 AND (@hasFilter = 0 OR ActorUserId IS @userId)
             ORDER BY CreatedAt DESC, Id DESC;
@@ -98,6 +100,7 @@ public static class AuditService
                     Id = reader.GetInt64(0), ActorUsername = reader.GetString(1), Action = reader.GetString(2),
                     TargetUserId = reader.IsDBNull(3) ? null : reader.GetInt32(3),
                     EntryId = reader.IsDBNull(4) ? null : reader.GetInt32(4), Details = reader.GetString(5),
+                    TargetUsername = reader.IsDBNull(7) ? null : reader.GetString(7),
                     CreatedAt = DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc)
                 });
         await transaction.CommitAsync();

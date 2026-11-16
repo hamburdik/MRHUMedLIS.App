@@ -21,7 +21,8 @@ public static class LabReportHtml
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>Laboratory Test Report</title>
             <style>
-            /* Portrait 8.5 x 13 in long bond with identical margins for every laboratory; the urinalysis slip fits the top half. */
+            /* Portrait 8.5 x 13 in long bond with identical margins for every laboratory; each report keeps to the
+               top 6.5 in half of the sheet, so the sheet can be cut or printed twice per page. */
             @page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }
             * { box-sizing: border-box; }
             body { margin: 0; color: #111; background: #fff; font: 9pt Arial, sans-serif; line-height: 1.15; display: flex; flex-direction: column; }
@@ -84,26 +85,24 @@ public static class LabReportHtml
                 .letterhead p, .label, .group th, .worksheet .unit, .signatory .role, .signatory .license { font-size: 9pt; }
             }
             @media print { h1, h2, h3 { break-after: avoid; } }
+            /* Composite and historical entries print as a plain one-column list; it gets the same compact rows so
+               it still starts inside the top half of the sheet. */
+            @media print {
+                .results > table:not(.worksheet) { line-height: 1.2; }
+                .results > table:not(.worksheet) td, .results > table:not(.worksheet) th { font-size: 8pt; padding: 0.2mm 0.8mm; }
+            }
             </style>
             """);
-        if (entry.LaboratoryCode == "LABURIA")
+        if (entry.LaboratoryCode is "LABURIA" or "LABHEMA" or "LABHGB")
             html.Append("""
                 <style>
-                /* The slip must fit the top 6.5 in half of the long bond sheet. Only the result table shrinks;
-                   the top margin, letterhead, patient details and signatory names/licenses/roles keep their usual sizes.
+                /* The slip must fit the top 6.5 in half of the long bond sheet so a second report can share the
+                   sheet. Only the result table shrinks; the top margin, letterhead, patient details and signatory
+                   names/licenses/roles keep their usual sizes.
                    !important is required because the workbook template writes font-size and row height inline per cell. */
                 @media print {
-                    .worksheet[data-sheet="UA"] td, .worksheet[data-sheet="UA"] th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }
-                    .worksheet[data-sheet="UA"] tr { height: auto !important; }
-                }
-                </style>
-                """);
-        if (entry.LaboratoryCode == "LABHEMA")
-            html.Append("""
-                <style>
-                @media print {
-                    .worksheet[data-sheet="HEMA"] td, .worksheet[data-sheet="HEMA"] th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }
-                    .worksheet[data-sheet="HEMA"] tr { height: auto !important; }
+                    .worksheet td, .worksheet th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }
+                    .worksheet tr { height: auto !important; }
                 }
                 </style>
                 """);
@@ -215,11 +214,19 @@ public static class LabReportHtml
         {
             var fields = category.Fields;
             // Metadata is not persisted. Recognize only the complete, unique saved test set, never its order or display-only column.
-            if (fields.Count == 0 || fields.Count != entry.Results.Count ||
-                entry.Results.Select(row => row.Test).Distinct(StringComparer.Ordinal).Count() != fields.Count ||
-                fields.Any(field => !entry.Results.Any(row => row.Test == field.Test))) return false;
+            var tests = entry.Results.Select(row => row.Test).ToArray();
+            if (fields.Count == 0 || tests.Distinct(StringComparer.Ordinal).Count() != tests.Length) return false;
             var saved = entry.Results.ToDictionary(row => row.Test, StringComparer.Ordinal);
-            var worksheet = RenderWorksheet(category, fields, saved, entry);
+            // Panels gained a remarks line after earlier entries were recorded; those entries keep their layout
+            // and print without the line rather than falling back to the plain result table.
+            var missingRemarks = fields
+                .Where(field => LaboratoryCategory.IsRemarks(field.Test) && !saved.ContainsKey(field.Test))
+                .Select(field => field.Test).ToHashSet(StringComparer.Ordinal);
+            var known = fields.Select(field => field.Test).ToHashSet(StringComparer.Ordinal);
+            if (saved.Count != fields.Count - missingRemarks.Count ||
+                fields.Any(field => !missingRemarks.Contains(field.Test) && !saved.ContainsKey(field.Test)) ||
+                !known.IsSupersetOf(saved.Keys)) return false;
+            var worksheet = RenderWorksheet(category, fields, saved, missingRemarks, entry);
             html.Append(worksheet);
             return true;
         }
@@ -233,28 +240,39 @@ public static class LabReportHtml
     }
 
     private static string RenderWorksheet(LaboratoryCategory category, IReadOnlyList<LaboratoryField> fields,
-        IReadOnlyDictionary<string, LabTestRow> saved, LabEntryRecord entry)
+        IReadOnlyDictionary<string, LabTestRow> saved, IReadOnlySet<string> missingRemarks, LabEntryRecord entry)
     {
         const int firstRow = 13;
         var lastRow = category.Code switch
         {
             "LABCLCH" => 28, "LABHEMA" or "LABHGB" => 26, "LABURIA" => 29,
-            "LABSTOE" => 20, "LABASSS" => 22, "LABIMSER" => 21, "LABGRAM" => 17, _ => 20
+            "LABSTOE" => 21, "LABASSS" => 23, "LABIMSER" => 22, "LABGRAM" => 17, _ => 20
         };
         var compactReferences = category.Code is "LABCLCH" or "LABHEMA" or "LABHGB";
         var omittedRows = compactReferences
             ? fields.SelectMany(field => field.ReferenceCells.Skip(1)).Select(address => ParseAddress(address).Row).ToHashSet()
             : [];
         if (category.Code == "LABASSS") omittedRows.Add(14);
+        var remarksRows = fields.Where(field => missingRemarks.Contains(field.Test))
+            .Select(field => ParseAddress(field.LabelCell).Row).ToHashSet();
+        foreach (var row in remarksRows) omittedRows.Add(row);
         var columnCount = category.Code switch { "LABHEMA" or "LABHGB" or "LABURIA" => 6, "LABSTOE" => 5, _ => 4 };
         var sheet = category.Worksheet;
         var merges = sheet.Merges.Select(ParseMerge).Where(merge => merge.FirstRow >= firstRow && merge.LastRow <= lastRow &&
             merge.FirstColumn >= 1 && merge.LastColumn <= columnCount).ToList();
         if (category.Code == "LABIMSER")
         {
-            // Row 21 was a workbook footer. Replace its signature merges with a test label/result row.
+            // Rows 21 and 22 were workbook footers. Replace their signature merges with test label/result rows.
             merges.RemoveAll(merge => merge.LastRow >= 21);
             merges.Add(new WorksheetMerge(1, 21, 3, 21));
+            merges.Add(new WorksheetMerge(1, 22, 3, 22));
+        }
+        if (category.Code == "LABSTOE")
+        {
+            // The fecalysis form simply ends after cell structure, so the remarks line copies the label/result
+            // spans of the rows above it: A:B for the test name and C:E for the note, which needs the unit column too.
+            merges.Add(new WorksheetMerge(1, 21, 2, 21));
+            merges.Add(new WorksheetMerge(3, 21, 5, 21));
         }
         if (category.Code == "LABSTOE" && saved["DIRECT FECAL SMEAR"].Unit != saved["DIRECT FECAL SMEAR (additional)"].Unit)
         {
@@ -265,6 +283,9 @@ public static class LabReportHtml
         {
             merges.RemoveAll(merge => merge.FirstRow == 13);
             merges.Add(new WorksheetMerge(2, 13, 4, 13));
+            // Row 23 is blank paper below the RESULT line; it borrows the ongoing-treatment row's spans.
+            merges.Add(new WorksheetMerge(1, 23, 2, 23));
+            merges.Add(new WorksheetMerge(3, 23, 4, 23));
         }
         if (category.Code == "LABHEMA")
         {
@@ -318,9 +339,15 @@ public static class LabReportHtml
             for (var row = 14; row <= lastRow; row++) SetText("A" + row, string.Empty);
             foreach (var field in fields) SetText(field.LabelCell, field.Test);
         }
+        // Only some paper forms already print a remarks line; the others need the label written in the
+        // colon style their surrounding rows use, otherwise the saved finding would appear unlabelled.
+        foreach (var field in fields.Where(field => LaboratoryCategory.IsRemarks(field.Test) && !missingRemarks.Contains(field.Test)))
+            if (sheet.Cell(field.LabelCell).Length == 0)
+                SetText(field.LabelCell, category.Code is "LABURIA" or "LABASSS" ? "REMARKS:" : "REMARKS");
         foreach (var field in fields)
         {
-            var row = saved[field.Test];
+            // An entry recorded before its panel gained the remarks line prints that line as blank.
+            var row = saved.TryGetValue(field.Test, out var stored) ? stored : new LabTestRow { Test = field.Test };
             var result = new StringBuilder();
             var color = row.RangePosition switch { < 0 => " below", > 0 => " above", _ => string.Empty };
             var pregnancy = category.Code == "LABURIA" && field.Test == "PREGNANCY TEST";
@@ -402,6 +429,9 @@ public static class LabReportHtml
             _ => Enumerable.Range(firstRow, lastRow - firstRow + 1)
                 .Where(row => !omittedRows.Contains(row)).Select(row => (Left: (int?)row, Right: (int?)row, Heading: (int?)null)).ToList()
         };
+        if (category.Code is "LABURIA" or "LABHEMA")
+            lanes.RemoveAll(lane => (lane.Left is { } left && remarksRows.Contains(left))
+                || (lane.Right is { } right && remarksRows.Contains(right)));
         for (var lane = 0; lane < lanes.Count; lane++)
         {
             var (leftRow, rightRow, headingRow) = lanes[lane];
@@ -467,7 +497,7 @@ public static class LabReportHtml
     {
         // Left rows 17, 21 and 26 and right row 15 are workbook spacers; rows 18 and 22 only carry a section heading.
         (int Row, int? Heading)[] left = [(13, null), (14, null), (15, null), (16, null), (19, 18), (20, null), (23, 22), (24, null), (25, null), (27, null), (28, null)];
-        int[] right = [13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28];
+        int[] right = [13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
         var lanes = new List<(int? Left, int? Right, int? Heading)>();
         for (var index = 0; index < Math.Max(left.Length, right.Length); index++)
             lanes.Add((index < left.Length ? left[index].Row : null, index < right.Length ? right[index] : null,

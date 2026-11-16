@@ -28,8 +28,12 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
     public static readonly IReadOnlyList<string> AfbFieldChoices = ["1 field", "10 fields", "100 fields", "no bacilli in 100 fields"];
 
     public static bool HasBoldRemarks(string code, string test) =>
-        code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" &&
-        test.Trim().Equals("REMARKS", StringComparison.OrdinalIgnoreCase);
+        code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" && IsRemarks(test);
+
+    // The free-text annotation line every panel ends with; it is never counted as a performed test.
+    public const string RemarksTest = "REMARKS";
+    public static bool IsRemarks(string test) =>
+        test.Trim().Equals(RemarksTest, StringComparison.OrdinalIgnoreCase);
 
     public bool HasTwoColumns => Code is "LABHEMA" or "LABHGB" or "LABURIA";
     public string SheetName => Code switch
@@ -93,7 +97,8 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("Yeast Cells", "F25", "E25", [], Section: "Others", Column: 1),
             new("Parasites", "F26", "E26", [], Section: "Others", Column: 1),
             new("Oil Globules", "F27", "E27", [], Column: 1),
-            new("PREGNANCY TEST", "E29", "E28", [], Column: 1)
+            new("PREGNANCY TEST", "E29", "E28", [], Column: 1),
+            new("REMARKS", "F29", "E29", [], Column: 1)
         ],
         "LABSTOE" =>
         [
@@ -101,7 +106,8 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("Consistency", "C16", "A16", [], Section: "PHYSICAL EXAMINATION"),
             new("DIRECT FECAL SMEAR", "C17", "A17", [], Unit: "/lpf"),
             new("DIRECT FECAL SMEAR (additional)", "C18", "A17", [], Unit: "/lpf"),
-            new("CELL STRUCTURE", "C20", "A19", [], Unit: "/hpf", DescriptionCell: "C19")
+            new("CELL STRUCTURE", "C20", "A19", [], Unit: "/hpf", DescriptionCell: "C19"),
+            new("REMARKS", "C21", "A21", [])
         ],
         "LABASSS" =>
         [
@@ -112,7 +118,8 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("LEFT FOREARM", "C19", "A19", [], DescriptionCell: "B19", AfbCell: "D19"),
             new("RIGHT LEG", "C20", "A20", [], DescriptionCell: "B20", AfbCell: "D20"),
             new("LEFT LEG", "C21", "A21", [], DescriptionCell: "B21", AfbCell: "D21"),
-            new("RESULT", "D22", "C22", [])
+            new("RESULT", "D22", "C22", []),
+            new("REMARKS", "C23", "A23", [])
         ],
         "LABGRAM" => [new("RESULT", "B13", "A13", []), new("REMARKS", "B16", "A16", [])],
         "LABIMSER" =>
@@ -120,9 +127,10 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("HBsAG", "D14", "A14", []), new("Rapid Syphilis Test", "D15", "A15", []),
             new("HIV 1/2", "D16", "A16", []), new("Dengue NS1 Antigen", "D17", "A17", []),
             new("Dengue IgG", "D18", "A18", []), new("Dengue IgM", "D19", "A19", []),
-            new("Typhidot", "D20", "A20", []), new("Rapid Malaria Test", "D21", "A21", [])
+            new("Typhidot", "D20", "A20", []), new("Rapid Malaria Test", "D21", "A21", []),
+            new("REMARKS", "D22", "A22", [])
         ],
-        "LABCODP" => [new("HBsAg (Hepatitis B Surface Antigen)", "D14", "A14", []), new("HIV 1/2", "D16", "A16", []), new("Rapid Syphilis Test", "D17", "A17", [])],
+        "LABCODP" => [new("HBsAg (Hepatitis B Surface Antigen)", "D14", "A14", []), new("HIV 1/2", "D16", "A16", []), new("Rapid Syphilis Test", "D17", "A17", []), new("REMARKS", "D18", "A18", [])],
         _ => []
     };
 
@@ -197,7 +205,8 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
     private IReadOnlyList<string> Choices(LaboratoryField field)
     {
         if (field.Test == "Blood Type") return LaboratoryReferenceData.BloodTypes;
-        if (Code is "LABIMSER" or "LABCODP") return LaboratoryReferenceData.SerologyResults;
+        // Serology results are reactive/nonreactive, but the remarks line stays free text.
+        if (Code is "LABIMSER" or "LABCODP" && !IsRemarks(field.Test)) return LaboratoryReferenceData.SerologyResults;
         if (Code == "LABGRAM" && field.Test == "RESULT") return LaboratoryReferenceData.List("A", 32, 33);
         if (Code == "LABASSS") return field.Test == "RESULT" ? SkinSlitSmearResults
             : field.AfbCell is not null ? LaboratoryReferenceData.List("C", 32, 47) : [];

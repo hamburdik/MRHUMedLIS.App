@@ -9,4 +9,7 @@ public sealed class PasswordResetRequest
     public string Status { get; set; } = string.Empty;
     public DateTime RequestedAt { get; set; }
     public DateTime? ExpiresAt { get; set; }
+
+    public string RequestedText => Services.TimestampFormat.Local(RequestedAt);
+    public string ExpiresText => Services.TimestampFormat.Local(ExpiresAt);
 }
