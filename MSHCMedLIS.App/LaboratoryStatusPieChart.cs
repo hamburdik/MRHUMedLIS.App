@@ -30,7 +30,7 @@ public sealed class LaboratoryStatusPieChart : UserControl
         _legendScroll = new ScrollViewer
         {
             Content = _legend, MaxHeight = 100,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         Grid.SetRow(_legendScroll, 1);

@@ -241,7 +241,7 @@ public sealed partial class MainWindow : Window
         var dialog = new ContentDialog
         {
             Title = "Set a new password",
-            Content = new ScrollViewer { Content = form, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            Content = new ScrollViewer { Content = form, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Visible },
             PrimaryButtonText = "Change password",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,

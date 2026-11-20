@@ -114,7 +114,7 @@
             <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Entries" Click="Tab_Click" AutomationProperties.AutomationId="LaboratoryEntriesTab"/>
         </StackPanel>
         <local:LaboratoryEntriesView x:Name="LaboratoryEntriesSection" Grid.Row="2" Margin="24,16,24,12" Visibility="Collapsed"/>
-        <ScrollViewer x:Name="FormScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <ScrollViewer x:Name="FormScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
             <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="6"
                     Padding="30,24" Margin="24" MaxWidth="1400" MinWidth="1000" HorizontalAlignment="Stretch">
                 <StackPanel Spacing="20">

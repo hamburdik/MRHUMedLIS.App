@@ -9,7 +9,7 @@
     mc:Ignorable="d"
     Title="MSHCMediLIS — Create Account">
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" RequestedTheme="Light" Background="White" UseLayoutRounding="True">
+    <ScrollViewer VerticalScrollBarVisibility="Visible" RequestedTheme="Light" Background="White" UseLayoutRounding="True">
         <StackPanel Width="320" Margin="0,32,0,24">
 
             <TextBlock Text="Create Account"

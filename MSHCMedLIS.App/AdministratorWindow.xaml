@@ -36,7 +36,7 @@
             <ToggleButton x:Name="SettingsTab" Content="Settings" Tag="Settings" Click="Section_Click" Visibility="Collapsed"/>
         </StackPanel>
         <Grid Grid.Row="2" Margin="24,0,24,12">
-            <ScrollViewer x:Name="LaboratoryStatusSection" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="LaboratoryStatusSection" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="14">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel Spacing="4">
@@ -67,7 +67,7 @@
                         <Button Grid.Column="1" x:Name="RefreshUsersButton" Content="Search / Refresh" Click="RefreshUsersButton_Click"/>
                     </Grid>
                     <TextBlock Grid.Row="1" Text="Matching Accounts • Select an Account to Manage" FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <ListView Grid.Row="2" x:Name="UsersList" SelectionChanged="UsersList_SelectionChanged" Background="White" AutomationProperties.Name="User accounts">
+                    <ListView Grid.Row="2" x:Name="UsersList" SelectionChanged="UsersList_SelectionChanged" Background="White" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="User accounts">
                         <ListView.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Padding="8" Spacing="4">
@@ -82,7 +82,7 @@
                         </ListView.ItemTemplate>
                     </ListView>
                 </Grid>
-                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Visible">
                     <Border Background="White" Padding="18" CornerRadius="6">
                         <StackPanel Spacing="10">
                             <Grid ColumnDefinitions="*,Auto">
@@ -118,7 +118,7 @@
                     </StackPanel>
                     <Button Grid.Column="1" x:Name="RefreshRequestsButton" Content="Refresh" Click="RefreshRequestsButton_Click"/>
                 </Grid>
-                <ListView Grid.Row="1" x:Name="PasswordRequestsList" Background="White" AutomationProperties.Name="Password reset requests">
+                <ListView Grid.Row="1" x:Name="PasswordRequestsList" Background="White" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Password reset requests">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <Grid ColumnDefinitions="2*,2*,*,2*" ColumnSpacing="18" Padding="10">
@@ -150,7 +150,7 @@
                     </StackPanel>
                     <Button Grid.Column="1" x:Name="ClearActivityFilterButton" Content="Clear filter" Click="ClearActivityFilterButton_Click" Visibility="Collapsed"/>
                 </Grid>
-                <ListView Grid.Row="2" x:Name="ActivityList" Background="White" SelectionMode="None" AutomationProperties.Name="User activity log">
+                <ListView Grid.Row="2" x:Name="ActivityList" Background="White" SelectionMode="None" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="User activity log">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <Grid ColumnDefinitions="1.5*,1.5*,2*,3*" ColumnSpacing="18" Padding="10">

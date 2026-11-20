@@ -851,7 +851,7 @@ public sealed partial class LabEntryWindow : Window
             Content = new ScrollViewer
             {
                 MaxHeight = 420,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
                 Content = new TextBlock { Text = LabResultCompleteness.FormatMessage(missing), TextWrapping = TextWrapping.Wrap }
             },
             PrimaryButtonText = "Proceed",

@@ -48,7 +48,7 @@ public sealed class PasswordRecoveryDialog : ContentDialog
         _form.Children.Add(_password);
         _form.Children.Add(_confirm);
         _form.Children.Add(complete);
-        _formContent = new ScrollViewer { Content = _form, MaxHeight = 540, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        _formContent = new ScrollViewer { Content = _form, MaxHeight = 540, VerticalScrollBarVisibility = ScrollBarVisibility.Visible };
         Content = _formContent;
         request.Click += (_, _) =>
         {

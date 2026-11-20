@@ -85,6 +85,32 @@
                             <StaticResource x:Key="AccentButtonForeground" ResourceKey="TextOnAccentFillColorPrimaryBrush"/>
                             <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="TextOnAccentFillColorPrimaryBrush"/>
                             <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="TextOnAccentFillColorPrimaryBrush"/>
+                            <!-- Always-visible scrollbars: solid accent thumb on a tinted rail so the scroll position is readable at a glance. -->
+                            <SolidColorBrush x:Key="ScrollBarBackground" Color="#EEEBF6"/>
+                            <SolidColorBrush x:Key="ScrollBarBackgroundPointerOver" Color="#E6E2F1"/>
+                            <SolidColorBrush x:Key="ScrollBarBackgroundDisabled" Color="#F3F2F8"/>
+                            <SolidColorBrush x:Key="ScrollBarTrackFill" Color="#E2DEEE"/>
+                            <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="#D9D4E8"/>
+                            <SolidColorBrush x:Key="ScrollBarTrackFillDisabled" Color="#F3F2F8"/>
+                            <SolidColorBrush x:Key="ScrollBarTrackStroke" Color="#C6C0DA"/>
+                            <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="#B4ACCE"/>
+                            <SolidColorBrush x:Key="ScrollBarTrackStrokeDisabled" Color="#E5E3EE"/>
+                            <SolidColorBrush x:Key="ScrollBarThumbBackground" Color="#493D85"/>
+                            <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#493D85"/>
+                            <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#493D85"/>
+                            <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#3C306F"/>
+                            <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#302559"/>
+                            <SolidColorBrush x:Key="ScrollBarThumbFillDisabled" Color="#A79FC4"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonBackground" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonBackgroundPointerOver" Color="#D9D4E8"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonBackgroundPressed" Color="#C6C0DA"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonBackgroundDisabled" Color="Transparent"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonArrowForeground" Color="#493D85"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonArrowForegroundPointerOver" Color="#302559"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonArrowForegroundPressed" Color="#302559"/>
+                            <SolidColorBrush x:Key="ScrollBarButtonArrowForegroundDisabled" Color="#A79FC4"/>
+                            <x:Double x:Key="ScrollBarVerticalThumbMinWidth">12</x:Double>
+                            <x:Double x:Key="ScrollBarHorizontalThumbMinHeight">12</x:Double>
                         </ResourceDictionary>
                     </ResourceDictionary.ThemeDictionaries>
                 </ResourceDictionary>
