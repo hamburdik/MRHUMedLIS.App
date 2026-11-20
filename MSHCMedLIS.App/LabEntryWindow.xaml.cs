@@ -42,7 +42,7 @@ public sealed partial class LabEntryWindow : Window
         _user = user;
         _userId = user.Id;
         AdministrationButton.Visibility = user.RoleName == AccountRoles.Superuser ? Visibility.Visible : Visibility.Collapsed;
-        EnteredByText.Text = $"Entered by: {FullName}";
+        EnteredByText.Text = $"Encoded by: {FullName}";
        
         LaboratoryEntriesSection.ActorId = user.Id;
         LaboratoryEntriesSection.Run = RunEntriesAsync;
@@ -548,6 +548,9 @@ public sealed partial class LabEntryWindow : Window
             await ShowMessageAsync("Entry Submitted", $"Patient: {requests[0].PatientName}\n\n{details}\n\nEntered by: {FullName}\n\n{(saved.Count == 1 ? "The laboratory request was" : "All laboratory requests were")} saved successfully.");
             if (_isClosed) return;
             ResetEntry();
+            // ResetEntry clears the previewed IDs; restore the confirmed ones for the operator.
+            PatientIdInput.Text = FormatPatientIdList(savedIds);
+            PatientIdHint.Text = savedIds.Count == 1 ? "Saved ID" : "Saved IDs";
             EntryStatusText.Text = $"Saved {string.Join(", ", savedIds)} • Ready for a New Entry";
         }
         finally

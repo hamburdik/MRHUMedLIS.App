@@ -24,7 +24,7 @@ public static class AdministratorSettingsService
     {
         using var connection = new SqliteConnection(AppConfig.ConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
         command.Parameters.Add("@key", SqliteType.Text).Value = PdfDirectoryKey;

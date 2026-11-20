@@ -38,7 +38,7 @@ public static class LabAdminService
     {
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
 
         // Category names come from the same catalogue used for display, not duplicated SQL literals.
@@ -86,7 +86,7 @@ public static class LabAdminService
     {
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
         var expression = GroupingExpression(grouping);
         using var command = new SqliteCommand($"""
@@ -144,7 +144,7 @@ public static class LabAdminService
     {
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         var (entry, _) = await ReadSavedEntryAsync(connection, transaction, entryId);
         await transaction.CommitAsync();
@@ -303,7 +303,7 @@ public static class LabAdminService
     {
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
             SELECT latest.Role, latest.Name, latest.Signature, latest.UserId, COALESCE(u.PrcLicenseNumber, d.PrcLicenseNumber, ''),
@@ -333,7 +333,7 @@ public static class LabAdminService
     {
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
             SELECT u.Id, trim(COALESCE(NULLIF(trim(u.FirstName), '') || ' ', '') ||

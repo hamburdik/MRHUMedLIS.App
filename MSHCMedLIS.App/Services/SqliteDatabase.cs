@@ -17,7 +17,7 @@ public static class SqliteDatabase
         if (command.ExecuteScalar() is not string { Length: > 0 })
             throw new InvalidOperationException("The database provider must support SQLCipher encryption.");
         command.CommandText = "PRAGMA user_version;";
-        if (Convert.ToInt32(command.ExecuteScalar()) >= 8) return;
+        if (Convert.ToInt32(command.ExecuteScalar()) >= 9) return;
         command.CommandText = "PRAGMA foreign_keys;";
         var foreignKeys = Convert.ToInt32(command.ExecuteScalar());
         // Disable foreign keys before the transaction so rebuilding the parent cannot cascade into saved children.
@@ -30,7 +30,7 @@ public static class SqliteDatabase
             // Another initializer may have upgraded the database while we waited for the writer lock.
             command.CommandText = "PRAGMA user_version;";
             var version = Convert.ToInt32(command.ExecuteScalar());
-            if (version >= 8) return;
+            if (version >= 9) return;
             if (version == 0)
             {
                 foreach (var file in new[] { "UserDatabase.sql", "LaboratoryEntryDatabase.sql" })
@@ -82,13 +82,15 @@ public static class SqliteDatabase
                 command.ExecuteNonQuery();
             }
             NormalizePatientText(command);
+            command.CommandText = "CREATE INDEX IF NOT EXISTS IX_ActivityLog_EntryId_Action ON ActivityLog (EntryId, Action);";
+            command.ExecuteNonQuery();
             command.CommandText = "PRAGMA foreign_key_check;";
             using (var violations = command.ExecuteReader())
             {
                 if (violations.Read())
                     throw new InvalidOperationException("The laboratory database migration would leave invalid foreign keys.");
             }
-            command.CommandText = "PRAGMA user_version = 8;";
+            command.CommandText = "PRAGMA user_version = 9;";
             command.ExecuteNonQuery();
             transaction.Commit();
         }

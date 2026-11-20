@@ -16,10 +16,12 @@
             <TextBlock x:Name="LabFilterText" Text="Latest 200 matches • Select an Entry for full details, Released Date/Time Editing and PDF Preview/Print" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="LabFilterText"/>
             <Button Grid.Column="1" x:Name="ClearLabFilterButton" Content="Clear Filter" Click="ClearLabFilterButton_Click" Visibility="Collapsed" AutomationProperties.AutomationId="ClearLabFilterButton"/>
         </Grid>
-        <ListView Grid.Row="2" x:Name="LaboratoryEntriesList" SelectionChanged="LaboratoryEntriesList_SelectionChanged" Background="White" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Saved Patient Laboratory Entries" AutomationProperties.AutomationId="LaboratoryEntriesList">
+        <ListView Grid.Row="2" x:Name="LaboratoryEntriesList" SelectionChanged="LaboratoryEntriesList_SelectionChanged" ContainerContentChanging="EntriesList_ContainerContentChanging" Background="White" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Saved Patient Laboratory Entries" AutomationProperties.AutomationId="LaboratoryEntriesList">
             <ListView.ItemTemplate>
                 <DataTemplate>
-                    <Grid ColumnDefinitions="2*,2*,2*,2*" ColumnSpacing="18" Padding="10">
+                    <!-- Negative margins cancel the item container's 16,0,12,0 padding so the hover outline hugs the row edges. -->
+                    <Border x:Name="RowHoverBorder" BorderThickness="2" BorderBrush="Transparent" CornerRadius="{ThemeResource ListViewItemCornerRadius}" Margin="-16,0,-12,0">
+                        <Grid ColumnDefinitions="2*,2*,2*,2*" ColumnSpacing="18" Padding="10">
                         <StackPanel Spacing="4"><TextBlock Text="{Binding PatientId}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}" FontWeight="SemiBold"/><TextBlock Text="{Binding LaboratoryName}" TextWrapping="Wrap" FontSize="13"/></StackPanel>
                         <StackPanel Grid.Column="1" Spacing="4">
                             <TextBlock Text="{Binding PatientName}" FontWeight="Bold" TextWrapping="Wrap"/>
@@ -32,7 +34,8 @@
                             <TextBlock Text="Received" FontWeight="Bold" FontSize="13"/>
                             <TextBlock Text="{Binding ReceivedText}"/>
                             <TextBlock Text="Released" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding ReleasedText}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}"/></StackPanel>
-                    </Grid>
+                        </Grid>
+                    </Border>
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>

@@ -76,7 +76,7 @@ public static class AuditService
         DatabaseService.ValidateText(search, 256, nameof(search), optional: true);
         using var connection = new SqliteConnection(AppConfig.ConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuthorizeAdministratorAsync(connection, transaction, actorId);
         var entries = new List<ActivityLogEntry>();
         using var command = new SqliteCommand("""
@@ -111,7 +111,7 @@ public static class AuditService
     {
         using var connection = new SqliteConnection(AppConfig.ConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         await AuthorizeAdministratorAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
             WITH activity AS (

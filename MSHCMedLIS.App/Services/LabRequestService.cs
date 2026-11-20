@@ -19,7 +19,7 @@ public static class LabRequestService
             throw new ArgumentException("Distinct supported laboratory codes and a positive creating account ID are required.");
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var transaction = connection.BeginTransaction(deferred: true);
         using var command = new SqliteCommand("""
             SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'laboratoryrequest'), 0) + 1
             FROM Users AS u

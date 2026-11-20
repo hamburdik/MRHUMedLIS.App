@@ -12,6 +12,21 @@ public partial class App : Application
         // Without this the XamlRoot follows the Windows theme, so hosted popups such as
         // ContentDialog resolve dark-theme resources even though every page is light.
         RequestedTheme = ApplicationTheme.Light;
+        UnhandledException += OnUnhandledException;
+    }
+
+    private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        // The crash logger must never throw while the app is already failing.
+        try
+        {
+            string directory;
+            try { directory = Services.AppConfig.DataDirectory; }
+            catch { directory = AppContext.BaseDirectory; }
+            File.AppendAllText(Path.Combine(directory, "crash.log"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {e.Exception}\n\n");
+        }
+        catch { }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

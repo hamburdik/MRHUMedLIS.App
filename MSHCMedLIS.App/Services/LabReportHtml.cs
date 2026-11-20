@@ -83,11 +83,12 @@ public static class LabReportHtml
             @media screen {
                 body { width: 8.5in; min-height: 6.5in; padding: 0.2mm 8mm 6mm; margin: auto; font-size: 10.5pt; }
                 .letterhead p, .label, .group th, .worksheet .unit, .signatory .role, .signatory .license { font-size: 9pt; }
-                /* Match the app's always-visible purple scrollbar; screen only so print output is untouched. */
-                ::-webkit-scrollbar { width: 14px; height: 14px; }
+                /* Match the app's always-visible purple scrollbar; screen only so print output is untouched.
+                   Hover keeps the idle colors, same as the XAML scrollbar. */
+                ::-webkit-scrollbar { width: 20px; height: 20px; }
                 ::-webkit-scrollbar-track { background: #EEEBF6; }
-                ::-webkit-scrollbar-thumb { background: #493D85; border-radius: 7px; border: 3px solid #EEEBF6; }
-                ::-webkit-scrollbar-thumb:hover { background: #3C306F; }
+                ::-webkit-scrollbar-thumb { background: #493D85; border-radius: 4px; }
+                ::-webkit-scrollbar-thumb:hover { background: #493D85; }
                 ::-webkit-scrollbar-corner { background: #EEEBF6; }
             }
             @media print { h1, h2, h3 { break-after: avoid; } }

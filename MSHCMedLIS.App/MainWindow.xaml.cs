@@ -155,7 +155,7 @@ public sealed partial class MainWindow : Window
 
             var user = await Task.Run(() => DatabaseService.GetUserByUsernameAsync(username));
 
-            if (user is null || !BCryptHasher.Verify(password, user.PasswordHash))
+            if (user is null || !await Task.Run(() => BCryptHasher.Verify(password, user.PasswordHash)))
             {
                 await ShowMessageAsync("Login", "Invalid username or password.");
                 RegenerateCaptcha();
@@ -182,7 +182,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            await AccountSession.StartAsync(user.Id);
+            await Task.Run(async () => await AccountSession.StartAsync(user.Id));
             var actorId = user.Id;
             user.PasswordHash = string.Empty;
             await Task.Run(async () =>
@@ -238,6 +238,7 @@ public sealed partial class MainWindow : Window
         form.Children.Add(newPassword);
         form.Children.Add(confirmPassword);
         var changed = false;
+        Task? changeTask = null;
         var dialog = new ContentDialog
         {
             Title = "Set a new password",
@@ -255,9 +256,10 @@ public sealed partial class MainWindow : Window
                 status.Text = "The new passwords do not match.";
                 return;
             }
+            changeTask = Task.Run(() => DatabaseService.ChangeOwnDefaultPasswordAsync(userId, currentPassword, newPassword.Password));
             try
             {
-                await Task.Run(() => DatabaseService.ChangeOwnDefaultPasswordAsync(userId, currentPassword, newPassword.Password));
+                await changeTask;
                 changed = true;
                 dialog.Hide();
             }
@@ -267,6 +269,11 @@ public sealed partial class MainWindow : Window
             }
         };
         await dialog.ShowAsync();
+        // Cancel can arrive while the change is in flight; the commit still decides the outcome.
+        if (changeTask is not null)
+        {
+            try { await changeTask; changed = true; } catch { }
+        }
         return changed;
     }
 

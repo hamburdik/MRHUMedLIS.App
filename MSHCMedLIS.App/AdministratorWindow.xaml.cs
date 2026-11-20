@@ -182,7 +182,14 @@ public sealed partial class AdministratorWindow : Window
 
     private async void EntriesGroupingInput_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_section != "Status" || _busy) return;
+        if (_section != "Status") return;
+        if (_busy)
+        {
+            // A load owns the chart; keep the visible grouping aligned with it instead of discarding silently.
+            EntriesGroupingInput.SelectedItem = EntriesGroupingInput.Items
+                .OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == _displayedGrouping.ToString());
+            return;
+        }
         await RunAsync(async () =>
         {
             var actorId = _actor.Id;
@@ -262,7 +269,7 @@ public sealed partial class AdministratorWindow : Window
         AdminPrcLicenseNumberInput.Text = user.PrcLicenseNumber;
         AdminInitialPasswordInput.Password = string.Empty;
         AdminInitialPasswordInput.Visibility = Visibility.Collapsed;
-        AdminRoleInput.SelectedItem = ((IEnumerable<Role>)AdminRoleInput.ItemsSource).FirstOrDefault(role => role.Id == user.RoleId);
+        AdminRoleInput.SelectedItem = (AdminRoleInput.ItemsSource as IEnumerable<Role>)?.FirstOrDefault(role => role.Id == user.RoleId);
         var manageable = user.RoleName != AccountRoles.Superuser && (_actor.RoleName == AccountRoles.Superuser || user.RoleName == AccountRoles.Mls);
         AdminRoleInput.IsEnabled = manageable && user.Id != _actor.Id;
         SaveUserButton.IsEnabled = manageable;

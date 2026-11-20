@@ -23,6 +23,7 @@ public sealed partial class ReportWindow : Window
     private int _creatorId;
     private bool _includeVerifier = true;
     private bool _busy;
+    private bool _closed;
     private bool _sessionExpired;
     private bool _ready;
     private bool _signatoriesLoaded;
@@ -31,6 +32,7 @@ public sealed partial class ReportWindow : Window
     private readonly PdfPreviewCloseCoordinator _closeCoordinator = new();
     private bool _closeApproved;
     private bool _closePending;
+    private bool _closeRequested;
     private string _previewIdentity = string.Empty;
     private string _pdfBaseName = string.Empty;
 
@@ -63,9 +65,11 @@ public sealed partial class ReportWindow : Window
         AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = Math.Min(1040, area.WorkArea.Width), Height = Math.Min(980, area.WorkArea.Height) });
         AppWindow.Move(new Windows.Graphics.PointInt32 { X = area.WorkArea.X + (area.WorkArea.Width - AppWindow.Size.Width) / 2, Y = area.WorkArea.Y + (area.WorkArea.Height - AppWindow.Size.Height) / 2 });
         AppWindow.Closing += OnClosing;
-        Closed += (_, _) => ReportBrowser.Close();
+        Closed += (_, _) => { _closed = true; ReportBrowser.Close(); };
         ((FrameworkElement)Content).Loaded += async (_, _) =>
         {
+            // Closing during WebView2 startup must not resume initialization on a closed window.
+            if (_closed) return;
             await RunAsync(async () =>
             {
                 await ReportBrowser.EnsureCoreWebView2Async();
@@ -84,7 +88,7 @@ public sealed partial class ReportWindow : Window
                 PreparingPdfText.Visibility = Visibility.Collapsed;
                 ReportStatusText.Text = "Review the report, then select Save PDF to choose where to save it.";
             });
-            if (_ready && _includeVerifier) AskForVerifier();
+            if (_ready && _includeVerifier && !_closed) AskForVerifier();
         };
     }
 
@@ -93,7 +97,7 @@ public sealed partial class ReportWindow : Window
         _sessionExpired = true;
         SessionDialogs.Expire(this);
         AppWindow.Hide();
-        if (!_busy) Close();
+        if (!_busy && !_closed) Close();
     }
 
     private async void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
@@ -101,11 +105,18 @@ public sealed partial class ReportWindow : Window
         if (_sessionExpired || _closeApproved)
         {
             args.Cancel = _busy;
+            if (_busy) _closeRequested = true;
             return;
         }
         // Cancel synchronously: AppWindow does not wait for asynchronous event handlers.
         args.Cancel = _busy || _ready;
-        if (_busy || !_ready || _closePending) return;
+        if (_closePending) return;
+        if (_busy || !_ready)
+        {
+            // Retry once the in-flight load or save finishes so the X click is not silently dropped.
+            _closeRequested = true;
+            return;
+        }
         _closePending = true;
         try
         {
@@ -574,7 +585,12 @@ public sealed partial class ReportWindow : Window
         {
             _busy = false;
             SetControlsEnabled(!_sessionExpired);
-            if (_sessionExpired) Close();
+            if (_sessionExpired && !_closed) Close();
+            else if (_closeRequested && !_closed)
+            {
+                _closeRequested = false;
+                Close();
+            }
         }
     }
 

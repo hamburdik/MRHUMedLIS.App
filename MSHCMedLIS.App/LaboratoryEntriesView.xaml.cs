@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using MSHCMedLIS.App.Models;
 using MSHCMedLIS.App.Services;
 
@@ -59,6 +61,40 @@ public sealed partial class LaboratoryEntriesView : UserControl
         ReleaseDateInput.Date = null;
         ReleaseTimeInput.SelectedTime = null;
         SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = false;
+    }
+
+    private static readonly SolidColorBrush RowHoverBrush = new(Microsoft.UI.Colors.DodgerBlue);
+    private static readonly SolidColorBrush RowIdleBrush = new(Microsoft.UI.Colors.Transparent);
+
+    private void EntriesList_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    {
+        if (args.ItemContainer is not ListViewItem container) return;
+        container.PointerEntered -= Row_PointerEntered;
+        container.PointerExited -= Row_PointerExited;
+        container.PointerEntered += Row_PointerEntered;
+        container.PointerExited += Row_PointerExited;
+        if (args.Phase == 0) SetRowBorderBrush(container, RowIdleBrush);
+    }
+
+    private void Row_PointerEntered(object sender, PointerRoutedEventArgs e) => SetRowBorderBrush((ListViewItem)sender, RowHoverBrush);
+
+    private void Row_PointerExited(object sender, PointerRoutedEventArgs e) => SetRowBorderBrush((ListViewItem)sender, RowIdleBrush);
+
+    private static void SetRowBorderBrush(DependencyObject root, Brush brush)
+    {
+        var pending = new Queue<DependencyObject>();
+        pending.Enqueue(root);
+        while (pending.Count > 0)
+        {
+            var node = pending.Dequeue();
+            if (node is Border { Name: "RowHoverBorder" } border)
+            {
+                border.BorderBrush = brush;
+                return;
+            }
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                pending.Enqueue(VisualTreeHelper.GetChild(node, i));
+        }
     }
 
     private async void LaboratoryEntriesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -136,12 +172,12 @@ public sealed partial class LaboratoryEntriesView : UserControl
         if (previewAfterSave) await OpenReportAsync(entryId);
     });
 
-    private async void ReprintPdfButton_Click(object sender, RoutedEventArgs e)
+    private async void ReprintPdfButton_Click(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         if (_selectedEntry is not { } entry) return;
         if (entry.DateTimeReleased is not null)
         {
-            await Run(() => OpenReportAsync(entry.EntryId));
+            await OpenReportAsync(entry.EntryId);
             return;
         }
         var dialog = new ContentDialog
@@ -163,17 +199,14 @@ public sealed partial class LaboratoryEntriesView : UserControl
         switch (await SessionDialogs.ShowAsync(dialog))
         {
             case ContentDialogResult.Primary:
-                await Run(async () =>
-                {
-                    var actorId = ActorId;
-                    var entryId = entry.EntryId;
-                    await EnsureReportableAsync(entryId);
-                    var now = DateTime.Now;
-                    var released = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerSecond, now.Kind);
-                    await Task.Run(() => LabAdminService.UpdateReleasedAsync(actorId, entryId, null, released, entry.ResultsRevision));
-                    await ReloadAndSelectAsync(entryId);
-                    await OpenReportAsync(entryId);
-                });
+                var actorId = ActorId;
+                var entryId = entry.EntryId;
+                await EnsureReportableAsync(entryId);
+                var now = DateTime.Now;
+                var released = new DateTime(now.Ticks - now.Ticks % TimeSpan.TicksPerSecond, now.Kind);
+                await Task.Run(() => LabAdminService.UpdateReleasedAsync(actorId, entryId, null, released, entry.ResultsRevision));
+                await ReloadAndSelectAsync(entryId);
+                await OpenReportAsync(entryId);
                 break;
             case ContentDialogResult.Secondary:
                 _previewAfterSaveEntryId = entry.EntryId;
@@ -181,7 +214,7 @@ public sealed partial class LaboratoryEntriesView : UserControl
                 ReleaseDateInput.Focus(FocusState.Programmatic);
                 break;
         }
-    }
+    });
 
     private async Task ReloadAndSelectAsync(int entryId)
     {
