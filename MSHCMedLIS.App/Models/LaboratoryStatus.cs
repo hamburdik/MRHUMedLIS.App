@@ -15,4 +15,8 @@ public sealed record LaboratoryEntryFilter(LaboratoryEntryGrouping Grouping, str
 
 public sealed record ActivityUserFilter(int? UserId);
 
-public sealed record LaboratoryStatusSlice(string Key, string Label, long Count);
+public sealed record LaboratoryStatusSlice(string Key, string Label, long Count)
+{
+    // Specimen types behind a laboratory-type slice, listed under that slice in the chart legend.
+    public IReadOnlyList<LaboratoryStatusSlice> Specimens { get; init; } = [];
+}

@@ -126,7 +126,7 @@ internal static class WorkbookPreviewSmoke
         {
             row.ApplySex(sex);
             row.Result = row.ResultChoices.FirstOrDefault() ?? (row.Test == "REMARKS" ? "Synthetic remark" : "1.25");
-            if (row.HasDescription) row.Description = row.DescriptionChoices.First();
+            if (row.HasDescription) row.Description = row.DescriptionChoices.FirstOrDefault() ?? "Synthetic description";
             if (row.HasAfbField) row.AfbField = row.AfbFieldChoices.First();
         }
         if (HematologyDifferential.AppliesTo(category.Code))

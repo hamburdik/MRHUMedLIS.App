@@ -48,7 +48,7 @@
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                         <TextBox x:Name="PdfFolderText" IsReadOnly="True" AutomationProperties.Name="Current PDF Save Folder"/>
                         <Button Grid.Column="1" x:Name="BrowsePdfFolderButton" Content="Choose folder" Click="BrowsePdfFolderButton_Click"/>
-                        <Button Grid.Column="2" x:Name="ResetPdfFolderButton" Content="Use Desktop" Click="ResetPdfFolderButton_Click"/>
+                        <Button Grid.Column="2" x:Name="ResetPdfFolderButton" Content="Use Documents\MSHCMedLIS" Click="ResetPdfFolderButton_Click"/>
                     </Grid>
                 </StackPanel>
             </Border>

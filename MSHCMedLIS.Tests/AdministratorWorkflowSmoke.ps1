@@ -284,8 +284,8 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Write-Output 'PASS administrator Laboratory Entries shows request number/entered-by name, rejects missing or early releases, and saves an audited release.'
     Capture 'administrator-laboratory-entries.png'
     $exportDate=Get-Date
-    $desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
-    $dailyPath=Join-Path (Join-Path $desktop $exportDate.ToString('MMMM yyyy',[Globalization.CultureInfo]::InvariantCulture)) $exportDate.ToString('MMddyyyy',[Globalization.CultureInfo]::InvariantCulture)
+    $pdfRoot=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)) 'MSHCMedLIS'
+    $dailyPath=Join-Path (Join-Path $pdfRoot $exportDate.ToString('MMMM yyyy',[Globalization.CultureInfo]::InvariantCulture)) $exportDate.ToString('MMddyyyy',[Globalization.CultureInfo]::InvariantCulture)
     $pdfPath=Join-Path $dailyPath ($patientId+'.pdf')
     if (Test-Path -LiteralPath $pdfPath) { throw 'Unique fixture unexpectedly has an existing PDF; refusing to overwrite it.' }
     $fixtureFolders = @($dailyPath, (Split-Path $dailyPath) | Where-Object { !(Test-Path -LiteralPath $_) })

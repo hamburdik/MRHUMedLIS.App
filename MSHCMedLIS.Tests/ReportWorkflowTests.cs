@@ -137,6 +137,19 @@ public static class ReportWorkflowTests
             }
             finally { CultureInfo.CurrentCulture = oldCulture; }
         });
+        await runner.RunAsync("Report HTML: patients under one year print an age in months", () =>
+        {
+            foreach (var (birth, age) in new (DateTime, string)[]
+                     {
+                         (new DateTime(2024, 4, 15), "0 months"), (new DateTime(2024, 3, 15), "1 month"),
+                         (new DateTime(2023, 4, 16), "11 months"), (new DateTime(2023, 4, 15), "1")
+                     })
+            {
+                var entry = Entry();
+                Set(entry, "DateOfBirth", birth);
+                Contains(Html(entry), age + " / Female", $"Age from {birth:yyyy-MM-dd} to the 2024-04-15 collection");
+            }
+        });
         await runner.RunAsync("Report HTML: MLS footer uses name-credentials, license, profession and Validator display role", () =>
         {
             var entry = (LabEntryRecord)Entry();
@@ -670,7 +683,7 @@ public static class ReportWorkflowTests
         const string releasedA = "2026-10-22 13:45:00.7654321";
         const string releasedB = "2026-10-23 13:46:01.7654321";
         var patient = marker + " Ann%_\\' <Patient>";
-        var fixtures = new List<(int Id, int Creator, string Code, string Patient, string Received, string? Released)>();
+        var fixtures = new List<(int Id, int Creator, string Code, string Patient, string Received, string? Released, string Specimen)>();
         try
         {
             var creator = await FixtureUserAsync(connection, AccountRoles.Mls, users);
@@ -696,18 +709,20 @@ public static class ReportWorkflowTests
                 };
                 var received = index < bulkCount || index % 2 == 0 ? receivedA : receivedB;
                 var released = index < bulkCount || index % 3 == 0 ? null : index % 3 == 1 ? releasedA : releasedB;
+                var specimen = index % 9 == 0 ? "" : index % 2 == 0 ? "Whole blood" : "Serum";
                 var entry = await FixtureEntryAsync(connection, owner, marker, index + 1, code);
                 var id = Value<int>(entry, "EntryId");
                 using var update = new SqliteCommand("""
                     UPDATE laboratoryrequest SET PatientName = @name, DateTimeReceived = @received,
-                        DateTimeReleased = @released WHERE EntryId = @id;
+                        DateTimeReleased = @released, Specimen = @specimen WHERE EntryId = @id;
                     """, connection);
                 update.Parameters.Add("@name", SqliteType.Text).Value = name;
                 update.Parameters.Add("@received", SqliteType.Text).Value = received;
                 update.Parameters.Add("@released", SqliteType.Text).Value = (object?)released ?? DBNull.Value;
+                update.Parameters.Add("@specimen", SqliteType.Text).Value = specimen;
                 update.Parameters.Add("@id", SqliteType.Integer).Value = id;
                 Equal(1, await update.ExecuteNonQueryAsync(), "Update isolated status fixture");
-                fixtures.Add((id, owner, code ?? "", name, received, released));
+                fixtures.Add((id, owner, code ?? "", name, received, released, specimen));
             }
             var printedIds = new HashSet<int> { fixtures[0].Id, fixtures[^1].Id };
             await LabAdminService.RecordPdfAsync(administrator, fixtures[0].Id);
@@ -775,7 +790,22 @@ public static class ReportWorkflowTests
                             if (grouping == LaboratoryEntryGrouping.MedicalTechnologist)
                                 Equal($"Report Middle Fixture (USER ID {slice.Key})", slice.Label, "Namesakes distinguished by creator ID");
                             if (grouping is LaboratoryEntryGrouping.LaboratoryRequest or LaboratoryEntryGrouping.ReleasedLaboratoryType)
+                            {
                                 Equal(Categories.FirstOrDefault(category => category.Code == slice.Key).Name ?? "Legacy Laboratory Request", slice.Label, "Catalogue or legacy label");
+                                var expectedSpecimens = ids.Select(id => fixtures.Single(row => row.Id == id).Specimen)
+                                    .Select(name => name.Trim().Length == 0 ? "Unspecified" : name.Trim())
+                                    .GroupBy(name => name, StringComparer.Ordinal)
+                                    .OrderByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal)
+                                    .Select(group => (Name: group.Key, Records: (long)group.Count())).ToList();
+                                Equal(expectedSpecimens.Count, slice.Specimens.Count, "Every specimen type behind the laboratory type is listed");
+                                for (var position = 0; position < expectedSpecimens.Count; position++)
+                                {
+                                    Equal(expectedSpecimens[position].Name, slice.Specimens[position].Label, "Specimen types are named, largest count first");
+                                    Equal(expectedSpecimens[position].Records, slice.Specimens[position].Count, "Specimen counts match their records");
+                                }
+                                Equal(slice.Count, slice.Specimens.Sum(item => item.Count), "Specimen counts total the slice");
+                            }
+                            else Check(slice.Specimens.Count == 0, "Only laboratory-type slices carry specimen lines");
                             if (grouping == LaboratoryEntryGrouping.PatientName)
                                 Equal(slice.Key, slice.Label, "Patient label is exact plain text, not markup or encoded text");
                             if (grouping is LaboratoryEntryGrouping.Received or LaboratoryEntryGrouping.Released)

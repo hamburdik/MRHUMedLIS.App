@@ -31,6 +31,8 @@ public sealed partial class LabEntryWindow : Window
     private bool _updatingSpecimen;
     private bool _isFormattingPatientText;
     private int _previewRevision;
+    private DateTimeOffset? _seededReceivedDate;
+    private TimeSpan _seededReceivedTime;
     private bool IsBusy => _isSubmitting || _isNavigating || _isLoadingEntries || _isRestoringDraft;
     private bool IsLocked => IsBusy || _idleSignOutPending || LaboratoryEntriesSection.HasOpenReport;
     private string FullName => string.Join(' ', new[] { _user.FirstName, _user.MiddleName, _user.LastName }.Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part!.Trim()));
@@ -123,6 +125,41 @@ public sealed partial class LabEntryWindow : Window
     }
 
     private bool IsPregnancyBelowAgeLimit => AgeYears is { } age && age < PregnancyMinimumAge;
+
+    private int? AgeMonths
+    {
+        get
+        {
+            if (DateOfBirthInput.Date is not { } birthday) return null;
+            var today = DateTime.Today;
+            var months = (today.Year - birthday.Date.Year) * 12 + today.Month - birthday.Date.Month;
+            if (today.Day < birthday.Date.Day) months--;
+            return months < 0 ? 0 : months;
+        }
+    }
+
+    // A patient under one year old is recorded in months instead of a zero-year age.
+    private string AgeText
+    {
+        get
+        {
+            if (AgeMonths is not { } months) return "—";
+            return months < 12
+                ? $"{months} month{(months == 1 ? string.Empty : "s")} old"
+                : (months / 12).ToString();
+        }
+    }
+
+    // The entry opens with the clock reading as the received date and time; leaving it untouched means
+    // the operator never confirmed when the sample was actually collected.
+    private bool ReceivedDateTimeUnmodified =>
+        ReceivedDateInput.Date?.Date == _seededReceivedDate?.Date && ReceivedTimeInput.Time == _seededReceivedTime;
+
+    private void SeedReceivedDateTime()
+    {
+        _seededReceivedDate = ReceivedDateInput.Date;
+        _seededReceivedTime = ReceivedTimeInput.Time;
+    }
 
     // Females below PregnancyMinimumAge get no choice; their record is stored as Not pregnant.
     private string PregnancyStatusValue => SelectedSex switch
@@ -431,6 +468,7 @@ public sealed partial class LabEntryWindow : Window
         var now = DateTimeOffset.Now;
         ReceivedDateInput.Date = now;
         ReceivedTimeInput.Time = new TimeSpan(now.Hour, now.Minute, 0);
+        SeedReceivedDateTime();
         _drafts.Clear();
         _updatingLabChoices = true;
         foreach (var box in _labChecks.Values) box.IsChecked = false;
@@ -445,7 +483,7 @@ public sealed partial class LabEntryWindow : Window
 
     private void DateOfBirthInput_DateChanged(CalendarDatePicker sender, CalendarDatePickerDateChangedEventArgs args)
     {
-        AgeInput.Text = AgeYears is { } age ? age.ToString() : "—";
+        AgeInput.Text = AgeText;
         UpdatePregnancyVisibility();
     }
 
@@ -521,6 +559,7 @@ public sealed partial class LabEntryWindow : Window
                 await ShowMessageAsync("Check Entry", requests.Count == 1 ? error : $"{labs[index].Name}: {error}");
                 return;
             }
+            if (ReceivedDateTimeUnmodified && !await ConfirmCollectedDateTimeAsync()) return;
             var missingResults = LabResultCompleteness.FindMissing(
                 labs.Select(category => (category.Name, (IEnumerable<LabTestRow>)RowsFor(category))));
             if (missingResults.Count > 0 && !await ConfirmMissingResultsAsync(missingResults)) return;
@@ -711,6 +750,7 @@ public sealed partial class LabEntryWindow : Window
         PhysicianId = ComboText(PhysicianIdInput),
         ReceivedDate = ReceivedDateInput.Date,
         ReceivedTime = ReceivedTimeInput.Time,
+        ReceivedDateTimeModified = !ReceivedDateTimeUnmodified,
         SelectedCode = _selected?.Code,
         ResultsVisible = ResultsToggle.IsOn,
         Labs = LaboratoryCategory.EntryOptions
@@ -794,6 +834,8 @@ public sealed partial class LabEntryWindow : Window
         RestoreEditableCombo(PhysicianIdInput, draft.PhysicianId);
         ReceivedDateInput.Date = draft.ReceivedDate;
         ReceivedTimeInput.Time = draft.ReceivedTime;
+        if (draft.ReceivedDateTimeModified) _seededReceivedDate = null;
+        else SeedReceivedDateTime();
         _updatingLabChoices = true;
         foreach (var lab in draft.Labs)
         {
@@ -842,6 +884,22 @@ public sealed partial class LabEntryWindow : Window
             XamlRoot = Content.XamlRoot
         };
         await SessionDialogs.ShowAsync(dialog);
+    }
+
+    // Proceed saves the unedited received date and time as the collection stamp; Review/Edit returns to the form.
+    private async Task<bool> ConfirmCollectedDateTimeAsync()
+    {
+        if (_isClosed) return false;
+        var dialog = new ContentDialog
+        {
+            Title = "Collecting Sample Date and Time Not Modified",
+            Content = "The Date & time received was not modified.\n\nProceed: the existing input date and time will be saved as the Date & Time Collected.\n\nReview/Edit: change the collected date and time for the sample collected of the patient.",
+            PrimaryButtonText = "Proceed",
+            CloseButtonText = "Review/Edit",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot
+        };
+        return await SessionDialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
     }
 
     // Review returns to the form; Proceed submits the entry with the listed results still blank.

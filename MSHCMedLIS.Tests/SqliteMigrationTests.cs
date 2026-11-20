@@ -491,7 +491,7 @@ internal static class SqliteMigrationTests
         await connection.OpenAsync();
         var data = Snapshot(connection, includeRetentionTables: true);
         // Include schema rowids and root pages: only the two ADD COLUMN statements and the new draft table may change the schema.
-        const string unchangedSchema = "SELECT rowid, type, name, tbl_name, rootpage, CASE WHEN name IN ('laboratoryrequest','DeletedUserAttribution') THEN NULL ELSE sql END FROM sqlite_schema WHERE name <> 'AccountEntryDraft' ORDER BY name;";
+        const string unchangedSchema = "SELECT rowid, type, name, tbl_name, rootpage, CASE WHEN name IN ('laboratoryrequest','DeletedUserAttribution') THEN NULL ELSE sql END FROM sqlite_schema WHERE name NOT IN ('AccountEntryDraft', 'IX_ActivityLog_EntryId_Action') ORDER BY name;";
         var schema = QuerySnapshot(connection, unchangedSchema);
         var schemaVersion = SchemaVersion(connection);
         var requestDefinition = TableDefinition(connection, "laboratoryrequest");
@@ -507,7 +507,7 @@ internal static class SqliteMigrationTests
         AssertVersion5Schema(connection);
         AssertSnapshot(data, Snapshot(connection, excludeVersion5Columns: true, includeRetentionTables: true));
         AssertSnapshot(schema, QuerySnapshot(connection, unchangedSchema));
-        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 3);
+        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 4);
         AssertOnlyVersion5ColumnAdded(connection, "laboratoryrequest", requestDefinition);
         AssertOnlyVersion5ColumnAdded(connection, "DeletedUserAttribution", archiveDefinition);
         AssertSnapshot(requestColumns, LegacyColumnSnapshot(connection, "laboratoryrequest", "PregnancyStatus"));
@@ -544,8 +544,8 @@ internal static class SqliteMigrationTests
         var currentSchema = QuerySnapshot(connection, "SELECT rowid, * FROM sqlite_schema ORDER BY name;");
         SqliteDatabase.Initialize(connectionString);
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 8);
-        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 3);
+        AssertScalar(connection, "PRAGMA user_version;", 9);
+        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 4);
         AssertSnapshot(currentData, Snapshot(connection, includeRetentionTables: true));
         AssertSnapshot(currentSchema, QuerySnapshot(connection, "SELECT rowid, * FROM sqlite_schema ORDER BY name;"));
     }
@@ -562,7 +562,7 @@ internal static class SqliteMigrationTests
             UPDATE laboratoryrequest SET PatientName='LEGACY PATIENT' WHERE EntryId=321;
             """);
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 8);
+        AssertScalar(connection, "PRAGMA user_version;", 9);
         AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE EntryId=322;", "Maria Luisa Del Cruz Dela Cruz III");
         AssertText(connection, "SELECT FirstName FROM laboratoryrequest WHERE EntryId=322;", "Maria Luisa");
         AssertText(connection, "SELECT MiddleName FROM laboratoryrequest WHERE EntryId=322;", "Del Cruz");
@@ -633,11 +633,11 @@ internal static class SqliteMigrationTests
         await CreateLegacyFixtureAsync(connectionString, 3);
         using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync();
-        Execute(connection, "PRAGMA user_version=9;");
+        Execute(connection, "PRAGMA user_version=10;");
         var data = Snapshot(connection);
         var schema = QuerySnapshot(connection, "SELECT * FROM sqlite_schema ORDER BY name;");
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 9);
+        AssertScalar(connection, "PRAGMA user_version;", 10);
         AssertSnapshot(data, Snapshot(connection));
         AssertSnapshot(schema, QuerySnapshot(connection, "SELECT * FROM sqlite_schema ORDER BY name;"));
     }
@@ -825,11 +825,12 @@ internal static class SqliteMigrationTests
         using var restored = new SqliteConnection(connectionString);
         await restored.OpenAsync();
         AssertScalar(restored, "PRAGMA foreign_keys;", foreignKeys);
-        AssertScalar(restored, "PRAGMA user_version;", fail ? 2 : 8);
+        AssertScalar(restored, "PRAGMA user_version;", fail ? 2 : 9);
     }
 
     private static string SchemaObjects(SqliteConnection connection) =>
-        QuerySnapshot(connection, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE type IN ('index', 'trigger', 'view') AND sql IS NOT NULL ORDER BY name;");
+        // The activity-log lookup index is an expected app-owned addition, not a preserved fixture object.
+        QuerySnapshot(connection, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE type IN ('index', 'trigger', 'view') AND sql IS NOT NULL AND name <> 'IX_ActivityLog_EntryId_Action' ORDER BY name;");
 
     private static long SchemaVersion(SqliteConnection connection)
     {
@@ -936,7 +937,7 @@ internal static class SqliteMigrationTests
 
     private static void AssertVersion5Schema(SqliteConnection connection)
     {
-        AssertScalar(connection, "PRAGMA user_version;", 8);
+        AssertScalar(connection, "PRAGMA user_version;", 9);
         AssertRetentionSchema(connection);
         AssertVersion5Columns(connection);
         AssertVersion5Constraints(connection);

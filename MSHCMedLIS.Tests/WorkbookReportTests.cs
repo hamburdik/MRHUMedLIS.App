@@ -44,7 +44,7 @@ public static class WorkbookReportTests
                 // Urinalysis and hematology renumber their lanes: the blank workbook rows are gone and the two section headings join the findings below them.
                 var expectedRows = layout.Code switch
                 {
-                    "LABURIA" => Enumerable.Range(13, 16),
+                    "LABURIA" => Enumerable.Range(13, 15),
                     "LABHEMA" => Enumerable.Range(13, 12),
                     _ => Enumerable.Range(13, layout.LastRow - 12).Except(omitted)
                 };
@@ -97,7 +97,7 @@ public static class WorkbookReportTests
                         continue;
                     }
                     // Urinalysis drops each half's own blank lanes, so a merge only prints when its half keeps that row.
-                    if (layout.Code == "LABURIA" && (first.Column <= 4 && first.Row is 17 or 21 or 26 || first.Column >= 5 && first.Row is 15)) continue;
+                    if (layout.Code == "LABURIA" && (first.Column <= 4 && first.Row is 21 || first.Column >= 5 && first.Row is 15)) continue;
                     if (layout.Code == "LABURIA" && first.Row is 18 or 19 or 22 or 23)
                     {
                         // A section heading takes column A, so both workbook label cells keep only their own column.
@@ -129,7 +129,12 @@ public static class WorkbookReportTests
                     else if (layout.Code == "LABURIA")
                         Check(!resultCell.Value.Contains(row.Unit, StringComparison.Ordinal), "Urinalysis units are not printed");
                     else Contains(resultCell.Value, row.Unit, "Saved unit");
-                    Contains(field.DescriptionCell is { } description ? Cell(table, description).Value : resultCell.Value, row.Description, "Saved description");
+                    if (layout.Code == "LABURIA" && field.DescriptionCell is null)
+                        // A row without a remarks line of its own prints only its finding; the saved text is dropped.
+                        Check(!resultCell.Descendants("div").Any(detail => detail.Value.Contains(row.Description, StringComparison.Ordinal)),
+                            "Urinalysis rows without a remarks line print no description");
+                    else
+                        Contains(field.DescriptionCell is { } description ? Cell(table, description).Value : resultCell.Value, row.Description, "Saved description");
                     Contains(field.AfbCell is { } afb ? Cell(table, afb).Value : resultCell.Value, row.AfbField, "Saved AFB field");
                     if (field.ReferenceCells.Length == 0) Contains(resultCell.Value, row.ReferenceRange, "Reference without a dedicated cell is retained");
                     else if (compact) Equal(row.ReferenceRange.Replace("\n", " | "), Cell(table, field.ReferenceCells[0]).Value, "Every saved reference line shares the first reference cell");
@@ -704,8 +709,8 @@ public static class WorkbookReportTests
             foreach (var (address, value) in new[]
             {
                 ("C13", "Yellow"), ("C14", "Hazy"), ("C15", "6"), ("C16", "1.025"), ("C19", "Negative"),
-                ("C20", "Negative"), ("C27", "0-2"), ("C28", "0-2"), ("F13", "Moderate"), ("F14", "Moderate"),
-                ("C23", ""), ("C24", ""), ("C25", ""), ("F17", ""), ("F22", ""), ("F24", "")
+                ("C20", "Negative"), ("C27", "0-2"), ("C28", "0-2"), ("C17", "Moderate"), ("C26", "Moderate"),
+                ("C23", ""), ("C24", ""), ("C25", ""), ("E15", ""), ("F17", ""), ("F22", ""), ("F24", "")
             }) Equal(value, Cell(table, address).Value, "Saved or blank result at " + address);
             Contains(Cell(table, "E22").Value, "Amorphous", "Blank-result labels remain present");
             Check(!table.Value.Contains("/hpf", StringComparison.Ordinal), "No worksheet unit values");
@@ -731,17 +736,78 @@ public static class WorkbookReportTests
                 Equal(value, result.Value, "Saved pregnancy finding is next to its label");
                 Check(ReferenceEquals(label.Parent, result.Parent), "Pregnancy finding and label occupy the same row");
                 Equal(value, result.Element("strong")?.Value, "The entire saved finding is bold");
-                Equal(27, (int?)result.Parent!.Attribute("data-row"), "No blank lane remains below the pregnancy finding");
+                Equal(26, (int?)result.Parent!.Attribute("data-row"), "No blank lane remains below the pregnancy finding");
                 Equal(before, System.Text.Json.JsonSerializer.Serialize(entry.Results), "Printing does not rewrite pregnancy findings");
             }
         });
-        await runner.RunAsync("Print alignment: UA right-lane labels share one vertical line and RESULT opens under Specimen", () =>
+        await runner.RunAsync("Urinalysis: parasites remark prints on the line below its label", () =>
+        {
+            var entry = Entry("LABURIA");
+            var parasites = entry.Results.Single(row => row.Test == "Parasites");
+            parasites.Result = "None";
+            parasites.Description = "No ova or larvae seen <mixed>";
+            var table = Worksheet(LabReportHtml.Build(entry));
+            var rows = table.Element("tbody")!.Elements("tr").ToArray();
+            int LaneOf(string address) => Array.IndexOf(rows, Cell(table, address).Parent);
+            var remark = Cell(table, "E15");
+            Equal("No ova or larvae seen <mixed>", remark.Value, "Parasites remark prints in the worksheet");
+            Equal("2", (string?)remark.Attribute("colspan"), "Parasites remark has the label and finding columns");
+            Check(ReferenceEquals(remark, Cell(table, "F15")), "The remark owns the finding column beside it");
+            var style = (string?)remark.Attribute("style") ?? "";
+            Contains(style, "font-weight:normal", "Parasites remark reads as a statement, not a finding");
+            Contains(style, "text-align:left", "Parasites remark opens under the Parasites label");
+            Contains(style, "font-size:9pt", "Parasites remark matches the REMARKS line size");
+            Equal(LaneOf("E26") + 1, LaneOf("E15"), "The remark opens on the line directly below Parasites");
+            Equal("None", Cell(table, "F26").Value, "Parasites finding keeps its own cell");
+            Contains(Cell(table, "E26").Value, "Parasites", "Parasites label keeps its text");
+            Contains(Cell(table, "E27").Value, "Oil Globules", "Oil globules keeps the line under the remark");
+
+            entry.Results.Single(row => row.Test == "REMARKS").Result = "General remark";
+            var both = Worksheet(LabReportHtml.Build(entry));
+            Check(Cell(both, "E15").Value != Cell(both, "F29").Value, "Parasites remark and panel remarks stay separate");
+        });
+        await runner.RunAsync("Urinalysis: mucus threads and epithelial cells print in the line after pus cells", () =>
+        {
+            var entry = Entry("LABURIA");
+            entry.Results.Single(row => row.Test == "Mucus Threads").Result = "Moderate";
+            entry.Results.Single(row => row.Test == "Epithelial Cells").Result = "Many";
+            var table = Worksheet(LabReportHtml.Build(entry));
+            var rows = table.Element("tbody")!.Elements("tr").ToArray();
+            int LaneOf(string address) => Array.IndexOf(rows, Cell(table, address).Parent);
+            Equal("Mucus Threads:", Cell(table, "A17").Value, "Mucus threads label is written into the left half");
+            Equal("Epithelial Cells:", Cell(table, "A26").Value, "Epithelial cells label is written into the left half");
+            Equal("Moderate", Cell(table, "C17").Value, "Mucus threads finding keeps its own cell");
+            Equal("Many", Cell(table, "C26").Value, "Epithelial cells finding keeps its own cell");
+            Equal("2", (string?)Cell(table, "A17").Attribute("colspan"), "Moved labels keep the merged label cell");
+            Equal(LaneOf("C28") + 1, LaneOf("A17"), "Mucus threads follows pus cells");
+            Equal(LaneOf("A17") + 1, LaneOf("A26"), "Epithelial cells follows mucus threads");
+            Equal(0, LaneOf("E16"), "Crystals opens the right half with no gap left behind");
+            Check(!rows.Any(row => row.Elements("td").Any(cell =>
+                    (string?)cell.Attribute("data-cell") is "E13" or "F13" or "E14" or "F14")),
+                "The two examinations leave the top of the right half");
+        });
+        await runner.RunAsync("Urinalysis: a note saved under pus cells by an older build is not printed", () =>
+        {
+            var entry = Entry("LABURIA");
+            var pus = entry.Results.Single(row => row.Test == "Pus Cells");
+            pus.Result = "25-50";
+            pus.Description = "something lood kaayo";
+            var table = Worksheet(LabReportHtml.Build(entry));
+            var rows = table.Element("tbody")!.Elements("tr").ToArray();
+            int LaneOf(string address) => Array.IndexOf(rows, Cell(table, address).Parent);
+            Equal("25-50", Cell(table, "C28").Value, "Pus cells prints its finding only");
+            Check(!Cell(table, "C28").Descendants("div").Any(), "No remarks line hangs under the pus cells finding");
+            Check(!table.Value.Contains("something lood kaayo", StringComparison.Ordinal), "The saved note appears nowhere in the worksheet");
+            Equal(LaneOf("A28"), LaneOf("E26"), "Pus cells and its finding share the line with Parasites");
+            Equal(LaneOf("E26") + 1, LaneOf("A17"), "The parasites remarks line runs beside Mucus Threads");
+        });
+        await runner.RunAsync("Print alignment: UA moved labels share one vertical line and RESULT opens under Specimen", () =>
         {
             var uaEntry = Entry("LABURIA");
             foreach (var row in uaEntry.Results) row.Result = "Saved";
             var ua = Worksheet(LabReportHtml.Build(uaEntry));
-            foreach (var address in new[] { "E13", "E14", "E28" })
-                Contains((string?)Cell(ua, address).Attribute("style") ?? "", "text-align:right", $"UA {address} right-aligns to the Amorphous Urates / Oil Globules line");
+            foreach (var address in new[] { "A17", "A26", "E28" })
+                Contains((string?)Cell(ua, address).Attribute("style") ?? "", "text-align:right", $"UA {address} right-aligns to the RBC / Pus Cells line");
             Contains((string?)Cell(ua, "F28").Attribute("style") ?? "", "text-align:center", "UA pregnancy finding centres under the value column");
 
             foreach (var (code, resultColumn) in new[] { ("LABIMSER", 4), ("LABSTOE", 3) })
@@ -778,11 +844,12 @@ public static class WorkbookReportTests
             int LaneOf(string address) => Array.IndexOf(rows, Cell(table, address).Parent);
             Check(ReferenceEquals(Cell(table, "A18").Parent, Cell(table, "A19").Parent), "Chemical Reaction shares the Protein line.");
             Check(rows[LaneOf("A18")].Elements("td").Select(cell => (string?)cell.Attribute("data-cell"))
-                .SequenceEqual(["A18", "A19", "C19", "D18", "E18", "F18"]), "The heading keeps its own column before the finding label.");
+                .SequenceEqual(["A18", "A19", "C19", "D20", "E20", "F20"]), "The heading keeps its own column before the finding label.");
             Check(ReferenceEquals(Cell(table, "A22").Parent, Cell(table, "A23").Parent), "Cast shares the Hyaline line.");
-            Equal(LaneOf("E14") + 1, LaneOf("E16"), "Crystals follows Epithelial Cells with no blank lane between.");
+            Equal(0, LaneOf("E16"), "Crystals opens the right half where the moved examinations used to sit.");
+            Equal(LaneOf("E26") + 1, LaneOf("E15"), "The parasites statement closes the gap under its label.");
             Equal(LaneOf("A25") + 1, LaneOf("A27"), "RBC follows Fine Granular with no blank lane between.");
-            Equal(28, (int)rows[^1].Attribute("data-row")!, "The slip ends with its longest half.");
+            Equal(27, (int)rows[^1].Attribute("data-row")!, "The slip ends with its longest half.");
         });
         await runner.RunAsync("Urinalysis: historical pregnancy findings are bold beside a normal label", () =>
         {
@@ -893,7 +960,8 @@ public static class WorkbookReportTests
             foreach (var (address, weight, alignment, size) in new[]
             {
                 ("A13", "bold", "left", 10), ("B13", "normal", "right", 10), ("C13", "bold", "center", 12),
-                ("A14", "normal", "right", 10), ("E13", "normal", "right", 10), ("E14", "normal", "right", 10), ("E16", "bold", "left", 10),
+                ("A14", "normal", "right", 10), ("A17", "normal", "right", 10), ("C17", "bold", "center", 12),
+                ("A26", "normal", "right", 10), ("C26", "bold", "center", 12), ("E16", "bold", "left", 10),
                 ("E17", "normal", "right", 10), ("F17", "bold", "center", 12), ("A18", "bold", "left", 10),
                 ("A22", "bold", "left", 10), ("E23", "bold", "left", 10)
             })

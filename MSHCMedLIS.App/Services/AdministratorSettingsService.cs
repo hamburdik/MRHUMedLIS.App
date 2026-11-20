@@ -6,6 +6,16 @@ public static class AdministratorSettingsService
 {
     private const string PdfDirectoryKey = "PdfOutputDirectory";
 
+    // Reports file away under the operator's own Documents folder, so a shared machine keeps each profile apart.
+    public static string DefaultSaveDirectory { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "MSHCMedLIS");
+
+    public static string EnsureDefaultSaveDirectory()
+    {
+        Directory.CreateDirectory(DefaultSaveDirectory);
+        return DefaultSaveDirectory;
+    }
+
     public static async Task<bool> CanAccessAsync(int actorId)
     {
         using var connection = new SqliteConnection(AppConfig.ConnectionString);
@@ -30,7 +40,7 @@ public static class AdministratorSettingsService
         command.Parameters.Add("@key", SqliteType.Text).Value = PdfDirectoryKey;
         var directory = await command.ExecuteScalarAsync() as string;
         await transaction.CommitAsync();
-        return directory ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        return directory ?? DefaultSaveDirectory;
     }
 
     public static Task SavePdfDirectoryAsync(int actorId, string directory)

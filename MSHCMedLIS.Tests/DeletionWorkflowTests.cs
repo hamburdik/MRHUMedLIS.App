@@ -24,7 +24,7 @@ public static class DeletionWorkflowTests
                 "Refusing to modify any database outside the isolated runner directory.");
             using var connection = new SqliteConnection(settings.ConnectionString);
             await connection.OpenAsync();
-            Equal(8L, Scalar(connection, "PRAGMA user_version;"), "Version 8 prerequisite");
+            Equal(9L, Scalar(connection, "PRAGMA user_version;"), "Version 9 prerequisite");
             Equal(1L, Scalar(connection, "PRAGMA foreign_keys;"), "Foreign-key enforcement");
             await runner.RunAsync("Deletion: fresh actor authorization, protected accounts and exact target confirmations", () => PermissionsAsync(connection));
             await runner.RunAsync("Deletion: account removal preserves laboratory attribution, signatures, charts and every activity", () => RetentionAsync(connection));

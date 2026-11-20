@@ -60,7 +60,7 @@ public static class SettingsWorkflowTests
             var caseVariant = await UserAsync(AccountRoles.Superuser, username: "MSHC.SUPERUSER");
             var paddedVariant = await UserAsync(AccountRoles.Superuser, username: "mshc.superuser ");
             var denied = new[] { admin, superuser, staff, inactive, pending, caseVariant, paddedVariant, 0, -1, int.MaxValue };
-            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var documents = AdministratorSettingsService.DefaultSaveDirectory;
             await runner.RunAsync("Settings: only the seeded permanent account can access and authorize Settings", async () =>
             {
                 Equal(true, await AdministratorSettingsService.CanAccessAsync(permanent));
@@ -76,10 +76,10 @@ public static class SettingsWorkflowTests
                 }
                 Equal(auditStart, Convert.ToInt64(await ScalarAsync(connection, "SELECT COALESCE(MAX(Id), 0) FROM ActivityLog;")));
             });
-            await runner.RunAsync("Settings: default PDF location is Desktop for laboratory staff and administrators", async () =>
+            await runner.RunAsync("Settings: default PDF location is Documents\\MSHCMedLIS for laboratory staff and administrators", async () =>
             {
                 foreach (var id in new[] { permanent, admin, superuser, staff })
-                    Equal(desktop, await AdministratorSettingsService.GetPdfDirectoryAsync(id));
+                    Equal(documents, await AdministratorSettingsService.GetPdfDirectoryAsync(id));
             });
             await runner.RunAsync("Settings: chosen PDF root persists in SQLite and is shared with MLS", async () =>
             {
@@ -124,10 +124,10 @@ public static class SettingsWorkflowTests
                 await RejectAsync<DirectoryNotFoundException>(() => AdministratorSettingsService.SavePdfDirectoryAsync(permanent, Path.Combine(directory, "missing")));
                 Equal(before, await AdministratorSettingsService.GetPdfDirectoryAsync(admin));
             });
-            await runner.RunAsync("Settings: reset restores Desktop and setting updates are audited", async () =>
+            await runner.RunAsync("Settings: reset restores Documents\\MSHCMedLIS and setting updates are audited", async () =>
             {
                 await AdministratorSettingsService.ResetPdfDirectoryAsync(permanent);
-                Equal(desktop, await AdministratorSettingsService.GetPdfDirectoryAsync(staff));
+                Equal(documents, await AdministratorSettingsService.GetPdfDirectoryAsync(staff));
                 var log = await AuditService.GetEntriesAsync(admin);
                 Equal(2, log.Count(entry => entry.Action == "PdfSaveFolderUpdated"));
                 Equal(1, log.Count(entry => entry.Action == "PdfSaveFolderReset"));

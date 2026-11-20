@@ -86,7 +86,8 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("Hyaline", "C23", "A23", [], Section: "Cast"), new("Coarse Granular", "C24", "A24", [], Section: "Cast"),
             new("Fine Granular", "C25", "A25", [], Section: "Cast"),
             new("RBC", "C27", "A27", [], Unit: "/hpf"), new("Pus Cells", "C28", "A28", [], Unit: "/hpf"),
-            new("Mucus Threads", "F13", "E13", [], Column: 1), new("Epithelial Cells", "F14", "E14", [], Column: 1),
+            // Mucus threads and epithelial cells follow pus cells in the left half's two blank rows.
+            new("Mucus Threads", "C17", "A17", []), new("Epithelial Cells", "C26", "A26", []),
             new("Amorphous Urates", "F17", "E17", [], Section: "Crystals", Column: 1),
             new("Uric Acid", "F18", "E18", [], Section: "Crystals", Column: 1),
             new("Calcium Oxalates", "F19", "E19", [], Section: "Crystals", Column: 1),
@@ -95,7 +96,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("Amorphous Phosphates", "F22", "E22", [], Section: "Crystals", Column: 1),
             new("Bacteria", "F24", "E24", [], Section: "Others", Column: 1),
             new("Yeast Cells", "F25", "E25", [], Section: "Others", Column: 1),
-            new("Parasites", "F26", "E26", [], Section: "Others", Column: 1),
+            new("Parasites", "F26", "E26", [], Section: "Others", Column: 1, DescriptionCell: "E15"),
             new("Oil Globules", "F27", "E27", [], Column: 1),
             new("PREGNANCY TEST", "E29", "E28", [], Column: 1),
             new("REMARKS", "F29", "E29", [], Column: 1)
@@ -195,12 +196,22 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             MaleLimits = male is null && female is null ? common : Limits(male ?? string.Empty),
             FemaleLimits = male is null && female is null ? common : Limits(female ?? string.Empty),
             ResultChoices = options, HasDescription = field.DescriptionCell is not null, HasAfbField = field.AfbCell is not null,
-            DescriptionChoices = field.DescriptionCell is null ? [] : Code == "LABASSS" ? SkinSlitSmearDescriptions : LaboratoryReferenceData.List("F", 22, 26),
+            DescriptionChoices = DescriptionSuggestions(field),
+            DescriptionHeader = Code == "LABURIA" ? "Remarks" : "Description / Cell Structure",
             AfbFieldChoices = field.AfbCell is null ? [] : AfbFieldChoices
         };
         row.ApplySex(string.Empty);
         return row;
     }
+
+    private IReadOnlyList<string> DescriptionSuggestions(LaboratoryField field) => field.DescriptionCell switch
+    {
+        null => [],
+        _ when Code == "LABASSS" => SkinSlitSmearDescriptions,
+        // Urinalysis remarks lines record a free-text statement, so they get no fixed findings.
+        _ when Code == "LABURIA" => [],
+        _ => LaboratoryReferenceData.List("F", 22, 26)
+    };
 
     private IReadOnlyList<string> Choices(LaboratoryField field)
     {
@@ -219,10 +230,10 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         return field.Test switch
         {
             "Color" => LaboratoryReferenceData.List("A", 4, 10), "Transparency" => LaboratoryReferenceData.List("B", 4, 7),
-            "Specific Gravity" => LaboratoryReferenceData.List("C", 4, 9), "pH" => LaboratoryReferenceData.List("D", 4, 10),
+            "Specific Gravity" => LaboratoryReferenceData.List("C", 4, 9), "pH" => LaboratoryReferenceData.List("D", 4, 8),
             "Protein" => LaboratoryReferenceData.List("E", 4, 9), "Glucose" => LaboratoryReferenceData.List("F", 4, 9),
             "Hyaline" => LaboratoryReferenceData.List("G", 4, 7), "Coarse Granular" => LaboratoryReferenceData.List("H", 4, 7), "Fine Granular" => LaboratoryReferenceData.List("I", 4, 7),
-            "RBC" => LaboratoryReferenceData.List("A", 14, 19), "Pus Cells" => LaboratoryReferenceData.List("B", 14, 18),
+            "RBC" => LaboratoryReferenceData.List("A", 14, 19), "Pus Cells" => LaboratoryReferenceData.List("B", 14, 19),
             "Mucus Threads" => LaboratoryReferenceData.List("C", 14, 17), "Epithelial Cells" => LaboratoryReferenceData.List("D", 14, 17),
             "PREGNANCY TEST" => ["POSITIVE", "NEGATIVE"],
             _ when field.Section == "Crystals" => LaboratoryReferenceData.List("E", 14, 17),

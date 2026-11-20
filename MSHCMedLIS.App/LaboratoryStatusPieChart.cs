@@ -29,7 +29,8 @@ public sealed class LaboratoryStatusPieChart : UserControl
         body.Children.Add(_summary);
         _legendScroll = new ScrollViewer
         {
-            Content = _legend, MaxHeight = 100,
+            // Legend entries carry a specimen line as well, so the strip needs room for two wrapped rows.
+            Content = _legend, MaxHeight = 150,
             VerticalScrollBarVisibility = ScrollBarVisibility.Visible,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
@@ -115,16 +116,25 @@ public sealed class LaboratoryStatusPieChart : UserControl
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             content.Children.Add(new Rectangle { Width = 28, Height = 10, Fill = color, VerticalAlignment = VerticalAlignment.Center });
-            var text = new TextBlock { Text = label, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(text, 1);
-            content.Children.Add(text);
+            var lines = new StackPanel { Spacing = 1 };
+            lines.Children.Add(new TextBlock { Text = label, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+            var specimens = SpecimenSummary(slice);
+            if (specimens.Length > 0)
+                lines.Children.Add(new TextBlock
+                {
+                    Text = specimens, FontSize = 11, Foreground = Brush(0x667085), TextWrapping = TextWrapping.Wrap,
+                    MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis
+                });
+            Grid.SetColumn(lines, 1);
+            content.Children.Add(lines);
             var button = new Button
             {
                 Content = content, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
                 Padding = new Thickness(5, 4, 5, 4), HorizontalContentAlignment = HorizontalAlignment.Stretch
             };
-            AutomationProperties.SetName(button, $"{Heading}: {label}");
-            ToolTipService.SetToolTip(button, label);
+            var spoken = specimens.Length > 0 ? $"{label}. Specimens: {specimens}" : label;
+            AutomationProperties.SetName(button, $"{Heading}: {spoken}");
+            ToolTipService.SetToolTip(button, spoken);
             button.Click += (_, _) => SliceInvoked?.Invoke(this, slice);
             _legendButtons.Add(button);
         }
@@ -155,6 +165,10 @@ public sealed class LaboratoryStatusPieChart : UserControl
     }
 
     private static Point Edge(double angle) => new(160 + 159 * Math.Cos(angle), 160 + 159 * Math.Sin(angle));
+
+    // The specimen types counted inside one laboratory-type slice, e.g. "Urine 12 • Blood 8".
+    private static string SpecimenSummary(LaboratoryStatusSlice slice) =>
+        string.Join(" • ", slice.Specimens.Select(specimen => $"{specimen.Label} {specimen.Count:N0}"));
 
     private static SolidColorBrush Brush(uint rgb) => new(Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 

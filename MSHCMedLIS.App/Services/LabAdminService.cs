@@ -115,8 +115,40 @@ public static class LabAdminService
                 };
                 slices.Add(new LaboratoryStatusSlice(key, label, reader.GetInt64(1)));
             }
+        if (grouping is LaboratoryEntryGrouping.LaboratoryRequest or LaboratoryEntryGrouping.ReleasedLaboratoryType)
+        {
+            var breakdown = await ReadSpecimenCountsAsync(connection, transaction, expression);
+            for (var index = 0; index < slices.Count; index++)
+                if (breakdown.TryGetValue(slices[index].Key, out var specimens))
+                    slices[index] = slices[index] with { Specimens = specimens };
+        }
         await transaction.CommitAsync();
         return slices;
+    }
+
+    // Laboratory-type slices also report which specimens produced them, largest count first.
+    private static async Task<Dictionary<string, List<LaboratoryStatusSlice>>> ReadSpecimenCountsAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string groupingExpression)
+    {
+        using var command = new SqliteCommand($"""
+            SELECT ({groupingExpression}) COLLATE BINARY AS SliceKey,
+                   CASE WHEN TRIM(COALESCE(r.Specimen, '')) = '' THEN 'Unspecified' ELSE TRIM(r.Specimen) END AS Specimen,
+                   COUNT(*) AS Records
+            FROM laboratoryrequest AS r
+            GROUP BY SliceKey, Specimen
+            ORDER BY SliceKey, Records DESC, Specimen;
+            """, connection, transaction);
+        var breakdown = new Dictionary<string, List<LaboratoryStatusSlice>>(StringComparer.Ordinal);
+        using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            if (reader.IsDBNull(0)) continue;
+            var key = Text(reader, 0);
+            var name = Text(reader, 1);
+            if (!breakdown.TryGetValue(key, out var specimens)) breakdown[key] = specimens = [];
+            specimens.Add(new LaboratoryStatusSlice(name, name, reader.GetInt64(2)));
+        }
+        return breakdown;
     }
 
     private static string GroupingExpression(LaboratoryEntryGrouping grouping) => grouping switch

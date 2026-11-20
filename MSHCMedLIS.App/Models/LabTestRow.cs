@@ -42,6 +42,8 @@ public sealed class LabTestRow : INotifyPropertyChanged
     public bool HasDescription { get; init; }
     public bool HasInlineDescription => HasDescription && IsSkinSlitSmearSite;
     public bool HasSeparateDescription => HasDescription && !HasInlineDescription;
+    // Each panel prints its description in a differently meant workbook cell, so the input is labelled per panel.
+    public string DescriptionHeader { get; init; } = "Description / Cell Structure";
     public bool HasAfbField { get; init; }
     public IReadOnlyList<string> DescriptionChoices { get; init; } = [];
     public IReadOnlyList<string> AfbFieldChoices { get; init; } = [];

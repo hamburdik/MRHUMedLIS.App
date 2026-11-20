@@ -210,6 +210,7 @@ public sealed partial class AdministratorSettingsView : UserControl
     {
         var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(WindowId)
         {
+            SuggestedFolder = AdministratorSettingsService.EnsureDefaultSaveDirectory(),
             SuggestedFileName = $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}",
             DefaultFileExtension = ".xlsx"
         };
@@ -272,7 +273,7 @@ public sealed partial class AdministratorSettingsView : UserControl
         var actorId = Actor.Id;
         await Task.Run(() => AdministratorSettingsService.ResetPdfDirectoryAsync(actorId));
         PdfFolderText.Text = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorId));
-        SettingsResultText.Text = "Future PDF saves will start in the Desktop month/day folders.";
+        SettingsResultText.Text = @"Future PDF saves will start in the Documents\MSHCMedLIS month/day folders.";
     });
 
     private async void FindDeleteUserButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(LoadDeletionUsersAsync);

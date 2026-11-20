@@ -18,6 +18,7 @@ public sealed class EntryDraft
     public string PhysicianId { get; set; } = string.Empty;
     public DateTimeOffset? ReceivedDate { get; set; }
     public TimeSpan ReceivedTime { get; set; }
+    public bool ReceivedDateTimeModified { get; set; }
     public string? SelectedCode { get; set; }
     public bool ResultsVisible { get; set; }
     public List<EntryDraftLab> Labs { get; set; } = [];

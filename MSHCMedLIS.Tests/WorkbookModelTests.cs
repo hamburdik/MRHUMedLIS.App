@@ -43,8 +43,10 @@ internal static class WorkbookModelTests
                     foreach (var field in category.Fields)
                     {
                         // Serology rows 18-22 and every panel's remarks line are printed by the renderer itself, so
-                        // their coordinates may be absent from the paper form they otherwise mirror.
-                        var synthetic = category.Code == "LABIMSER" || LaboratoryCategory.IsRemarks(field.Test);
+                        // their coordinates may be absent from the paper form they otherwise mirror. Urinalysis
+                        // mucus threads and epithelial cells reuse blank left-half rows whose labels the renderer writes.
+                        var synthetic = category.Code == "LABIMSER" || LaboratoryCategory.IsRemarks(field.Test)
+                            || category.Code == "LABURIA" && field.Test is "Mucus Threads" or "Epithelial Cells";
                         Check(category.Worksheet.Cells.ContainsKey(field.ResultCell) || synthetic, $"Missing result coordinate {field.ResultCell}.");
                         Check(category.Worksheet.Cell(field.LabelCell).Length > 0 || synthetic, $"Missing label {field.LabelCell}.");
                     }
@@ -108,15 +110,24 @@ internal static class WorkbookModelTests
             Equal("Clear|Slightly Hazy|Hazy|Turbid", string.Join('|', Find(rows, "Transparency").ResultChoices));
             Equal("Negative|Trace|1+|2+|3+|4+", string.Join('|', Find(rows, "Protein").ResultChoices));
             Equal("0-2|2-5|5-10|10-25|25-50|>100", string.Join('|', Find(rows, "RBC").ResultChoices));
-            Equal("0-2|5-10|10-25|25-50|>100", string.Join('|', Find(rows, "Pus Cells").ResultChoices));
+            Equal("0-2|2-5|5-10|10-25|25-50|>100", string.Join('|', Find(rows, "Pus Cells").ResultChoices));
+            Equal("5|5.5|7|7.5|8", string.Join('|', Find(rows, "pH").ResultChoices));
+            var parasites = Find(rows, "Parasites");
+            Check(parasites.HasDescription && parasites.HasSeparateDescription && !parasites.HasInlineDescription,
+                "Parasites gets a remarks input of its own beneath the row.");
+            Equal(0, parasites.DescriptionChoices.Count);
+            Equal("Remarks", parasites.DescriptionHeader);
+            Check(!Find(rows, "Pus Cells").HasDescription, "Pus Cells has no remarks input.");
             Equal("1.005", Find(rows, "Specific Gravity").LowerLimit);
             Equal("1.030", Find(rows, "Specific Gravity").UpperLimit);
             Find(rows, "pH").Result = "4.5";
             Equal(-1, Find(rows, "pH").RangePosition);
             Find(rows, "pH").Result = "8.5";
             Equal(1, Find(rows, "pH").RangePosition);
-            Equal(11, rows.Count(row => row.TemplateColumn == 0));
-            Equal(14, rows.Count(row => row.TemplateColumn == 1));
+            Equal(13, rows.Count(row => row.TemplateColumn == 0));
+            Equal(12, rows.Count(row => row.TemplateColumn == 1));
+            Equal(0, Find(rows, "Mucus Threads").TemplateColumn);
+            Equal(0, Find(rows, "Epithelial Cells").TemplateColumn);
         });
         await runner.RunAsync("Workbook: sex-specific chemistry limits and exclusive thresholds", () =>
         {
@@ -448,6 +459,7 @@ internal static class WorkbookModelTests
             var cells = Find(stool, "CELL STRUCTURE");
             Check(cells.HasDescription && cells.HasSeparateDescription && !cells.HasInlineDescription, "Cell structure keeps its separate cell-type dropdown.");
             Equal(5, cells.DescriptionChoices.Count);
+            Equal("Description / Cell Structure", cells.DescriptionHeader);
             Equal(5, cells.ResultChoices.Count);
             Equal("/hpf", cells.Unit);
             Equal(2, Find(Rows("LABGRAM"), "RESULT").ResultChoices.Count);

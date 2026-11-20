@@ -254,7 +254,7 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
 '@ @{id=$id;submission=$submission;payload=('A'*64)}
                     $patient = Invoke-SqliteScalar 'SELECT PatientId FROM laboratoryrequest WHERE EntryId=@entry AND CreatedByUserId=@id;' @{entry=$entryId;id=$id}
                     $reportDate=Get-Date
-                    $dailyPath=Join-Path (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) $reportDate.ToString('MMMM yyyy',[Globalization.CultureInfo]::InvariantCulture)) $reportDate.ToString('MMddyyyy',[Globalization.CultureInfo]::InvariantCulture)
+                    $dailyPath=Join-Path (Join-Path (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)) 'MSHCMedLIS') $reportDate.ToString('MMMM yyyy',[Globalization.CultureInfo]::InvariantCulture)) $reportDate.ToString('MMddyyyy',[Globalization.CultureInfo]::InvariantCulture)
                     $reportPdf=Join-Path $dailyPath ($patient+'.pdf')
                     if (Test-Path -LiteralPath $reportPdf) { throw 'Unique fixture unexpectedly has an existing PDF; refusing to overwrite it.' }
                     $fixtureFolders = @($dailyPath, (Split-Path $dailyPath) | Where-Object { !(Test-Path -LiteralPath $_) })

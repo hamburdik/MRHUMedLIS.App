@@ -87,7 +87,7 @@
                                 <TextBlock Text="{Binding Comparison}" FontSize="13" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextWrapping="Wrap" AutomationProperties.AutomationId="ComparisonText" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
                         </Grid>
-                        <ComboBox Header="Description / Cell Structure" ItemsSource="{Binding DescriptionChoices}" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasSeparateDescription, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="DescriptionInput"/>
+                        <ComboBox Header="{Binding DescriptionHeader}" ItemsSource="{Binding DescriptionChoices}" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WorkbookEditableComboBoxStyle}" IsEditable="True" Visibility="{Binding HasSeparateDescription, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="DescriptionInput"/>
                     </StackPanel>
                 </Border>
             </DataTemplate>
@@ -192,7 +192,7 @@
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                     <CalendarDatePicker x:Name="DateOfBirthInput" Header="Date of Birth" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" DateChanged="DateOfBirthInput_DateChanged" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="DateOfBirthInput"/>
-                                    <TextBox Grid.Column="1" x:Name="AgeInput" Header="Age" Text="—" IsReadOnly="True" Width="76" IsTabStop="False"/>
+                                    <TextBox Grid.Column="1" x:Name="AgeInput" Header="Age" Text="—" IsReadOnly="True" MinWidth="76" IsTabStop="False"/>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                     <StackPanel Spacing="12">
@@ -214,12 +214,6 @@
                                         <ComboBoxItem Content="Divorced"/>
                                     </ComboBox>
                                 </Grid>
-                                <ComboBox x:Name="PhysicianIdInput" Header="Requesting Physician" IsEditable="True" PlaceholderText="Select or type the Requesting Physician" AutomationProperties.AutomationId="PhysicianIdInput" >
-                                    <x:String>Mari Yentl T. Divinagracia, MD</x:String>
-                                    <x:String>Rialane Arriza, MD</x:String>
-                                    <x:String>Gleda Russelle Fuentes, MD</x:String>
-                                    <x:String>Rafaida G. Hernandez, MD</x:String>
-                                </ComboBox>
                                 <TextBlock Text="* Required fields. Your account ID is recorded automatically." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             </StackPanel>
                         </StackPanel>
@@ -234,6 +228,15 @@
                             <StackPanel Spacing="8">
                                 <TimePicker x:Name="ReceivedTimeInput" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch" AutomationProperties.Name="Time received" AutomationProperties.AutomationId="ReceivedTimeInput"/>
                                 <TextBlock Text="The received date and time can be edited before submitting. Choose the Specimen Type of each laboratory request under &quot;Edit test rows for&quot;. The released date and time are set later under Laboratory Entries with Save Edit Released Date/Time." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
+                                <StackPanel Spacing="4" Margin="0,24,0,0">
+                                    <TextBlock Text="REQUESTING PHYSICIAN" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                    <ComboBox x:Name="PhysicianIdInput" IsEditable="True" PlaceholderText="Select or type the Requesting Physician" HorizontalAlignment="Stretch" AutomationProperties.Name="Requesting Physician" AutomationProperties.AutomationId="PhysicianIdInput">
+                                        <x:String>Mari Yentl T. Divinagracia, MD</x:String>
+                                        <x:String>Rialane Arriza, MD</x:String>
+                                        <x:String>Gleda Russelle Fuentes, MD</x:String>
+                                        <x:String>Rafaida G. Hernandez, MD</x:String>
+                                    </ComboBox>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Grid>

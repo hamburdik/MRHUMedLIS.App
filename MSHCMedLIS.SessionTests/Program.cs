@@ -99,7 +99,7 @@ internal static class SessionTests
         using (var connection = Open())
         {
             Check(Scalar(connection, "PRAGMA cipher_version;") is string { Length: > 0 }, "SQLCipher must actually be active");
-            Equal(8L, Scalar(connection, "PRAGMA user_version;"), "Fresh schema version");
+            Equal(9L, Scalar(connection, "PRAGMA user_version;"), "Fresh schema version");
             Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM laboratoryrequest;"), "Migration fixture must start with a fresh DB");
         }
         var owner = await StaffAsync();
@@ -134,7 +134,7 @@ internal static class SessionTests
         Equal(before, Snapshot(preserved), "All historical rows must survive v5-to-v8 migration byte-for-byte");
         using (var connection = Open())
         {
-            Equal(8L, Scalar(connection, "PRAGMA user_version;"), "Migrated version");
+            Equal(9L, Scalar(connection, "PRAGMA user_version;"), "Migrated version");
             Equal(schema, Schema(connection, excludeDraft: true), "Existing table/index definitions must not change");
             Equal("Pregnant", Scalar(connection, "SELECT PregnancyStatus FROM laboratoryrequest WHERE EntryId = $entry;", ("$entry", saved.EntryId)), "Pregnancy status survives");
             Equal("Laboratory Administrator", Scalar(connection, "SELECT RoleName FROM DeletedUserAttribution WHERE UserId = 987654;"), "Archived role survives");
@@ -707,7 +707,7 @@ internal static class SessionTests
         foreach (var row in rows.Where(row => row.IsSkinSlitSmearSite).ToArray()) rows.Remove(row);
         Find(rows, "RESULT").Result = "POSITIVE";
         var restored = RestoreAndAssert("LABASSS", rows);
-        Equal(2, restored.Count, "Only treatment and final result remain");
+        Equal(3, restored.Count, "Only treatment, final result and remarks remain");
         Check(restored.All(row => !row.IsSkinSlitSmearSite), "Deleted template sites must not reappear");
     }
 
@@ -720,7 +720,7 @@ internal static class SessionTests
         cell.Result = "12-15";
         cell.Description = "Custom cell description";
         var restored = RestoreAndAssert("LABSTOE", rows);
-        Equal(4, restored.Count, "Removed extra fecal row stays deleted");
+        Equal(5, restored.Count, "Removed extra fecal row stays deleted");
         var actual = Find(restored, "CELL STRUCTURE");
         Equal("12-15", actual.Result, "CELL STRUCTURE is not overwritten by shifted indices");
         Equal("Custom cell description", actual.Description, "Cell description retained");

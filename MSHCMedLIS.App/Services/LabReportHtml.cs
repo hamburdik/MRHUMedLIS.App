@@ -201,9 +201,15 @@ public static class LabReportHtml
     {
         if (entry.DateOfBirth == default || entry.DateTimeReceived == default || entry.DateOfBirth.Date > entry.DateTimeReceived.Date)
             return entry.Sex;
-        var years = entry.DateTimeReceived.Year - entry.DateOfBirth.Year;
-        if (entry.DateOfBirth.Date.AddYears(years) > entry.DateTimeReceived.Date) years--;
-        return years.ToString(CultureInfo.InvariantCulture) + " / " + entry.Sex;
+        var birthday = entry.DateOfBirth.Date;
+        var collected = entry.DateTimeReceived.Date;
+        var months = (collected.Year - birthday.Year) * 12 + collected.Month - birthday.Month;
+        if (collected.Day < birthday.Day) months--;
+        // An infant under one year old is reported in months instead of "0".
+        var age = months < 12
+            ? months + (months == 1 ? " month" : " months")
+            : (months / 12).ToString(CultureInfo.InvariantCulture);
+        return age + " / " + entry.Sex;
     }
 
     private static bool HasEntry(LabTestRow row) =>
@@ -300,6 +306,9 @@ public static class LabReportHtml
             merges.Add(new WorksheetMerge(5, 21, 6, 21));
             merges.Add(new WorksheetMerge(4, 24, 6, 24));
         }
+        if (category.Code == "LABURIA")
+            // The parasites statement takes the spacer row under its label, with the finding column beside it.
+            merges.Add(new WorksheetMerge(5, 15, 6, 15));
         string Anchor(string address)
         {
             var (column, row) = ParseAddress(address);
@@ -351,6 +360,11 @@ public static class LabReportHtml
         foreach (var field in fields.Where(field => LaboratoryCategory.IsRemarks(field.Test) && !missingRemarks.Contains(field.Test)))
             if (sheet.Cell(field.LabelCell).Length == 0)
                 SetText(field.LabelCell, category.Code is "LABURIA" or "LABASSS" ? "REMARKS:" : "REMARKS");
+        // Urinalysis moved mucus threads and epithelial cells into the left half's blank rows, which carry no
+        // workbook text of their own, so their labels are written the same colon style as the rows around them.
+        foreach (var field in fields.Where(field => category.Code == "LABURIA" && !LaboratoryCategory.IsRemarks(field.Test)
+                        && sheet.Cell(field.LabelCell).Length == 0))
+            SetText(field.LabelCell, field.Test + ":");
         foreach (var field in fields)
         {
             // An entry recorded before its panel gained the remarks line prints that line as blank.
@@ -367,7 +381,9 @@ public static class LabReportHtml
             else if (category.Code != "LABURIA" && row.Unit.Length > 0)
                 result.Append(" <span class=\"unit value\">").Append(Encode(row.Unit)).Append("</span>");
             if (field.DescriptionCell is { } description) SetText(description, row.Description);
-            else AppendDetail(result, "Description", row.Description);
+            // A urinalysis row without a remarks line of its own keeps none: a note saved while Pus Cells still
+            // had one would otherwise print under the finding and break its pairing with the Crystals half.
+            else if (category.Code != "LABURIA") AppendDetail(result, "Description", row.Description);
             if (field.AfbCell is { } afb) SetText(afb, row.AfbField);
             else AppendDetail(result, "AFB", row.AfbField);
             if (row.Section.Length > 0 && row.Section != field.Section) AppendDetail(result, "Section", row.Section);
@@ -481,13 +497,15 @@ public static class LabReportHtml
                 html.Append('"');
                 if (category.Code == "LABURIA" && sheet.CellFormats.TryGetValue(address, out var format))
                 {
-                    // Right-lane labels share one vertical line: Mucus Threads and Epithelial Cells right-align to
-                    // "Amorphous Urates", and the pregnancy label to "Oil Globules"; the pregnancy finding centres
-                    // under the other findings instead of hugging the left edge.
-                    var alignment = address is "E13" or "E14" or "E28" ? "right" : address == "F28" ? "center" : format.HorizontalAlignment;
-                    html.Append(" style=\"font-weight:").Append(format.Bold && address != "E28" ? "bold" : "normal")
+                    // Right-lane labels share one vertical line: the pregnancy label right-aligns to "Oil Globules"
+                    // and its finding centres under the other findings instead of hugging the left edge.
+                    // The parasites statement borrows the REMARKS line's plain 9pt left-aligned look.
+                    var isStatement = address == "E15";
+                    var alignment = address == "E28" ? "right" : address == "F28" ? "center"
+                        : isStatement ? "left" : format.HorizontalAlignment;
+                    html.Append(" style=\"font-weight:").Append(format.Bold && address is not ("E28" or "E15") ? "bold" : "normal")
                         .Append(";text-align:").Append(alignment).Append(";font-size:")
-                        .Append(format.FontSize.ToString("0.######", CultureInfo.InvariantCulture)).Append("pt\"");
+                        .Append((isStatement ? 9 : format.FontSize).ToString("0.######", CultureInfo.InvariantCulture)).Append("pt\"");
                 }
                 if (merge.LastColumn > merge.FirstColumn) html.Append(" colspan=\"").Append(merge.LastColumn - merge.FirstColumn + 1).Append('"');
                 var rowSpan = merge.LastRow - merge.FirstRow + 1 - omittedRows.Count(omitted => omitted >= merge.FirstRow && omitted <= merge.LastRow);
@@ -502,9 +520,12 @@ public static class LabReportHtml
 
     private static List<(int? Left, int? Right, int? Heading)> UrinalysisLanes()
     {
-        // Left rows 17, 21 and 26 and right row 15 are workbook spacers; rows 18 and 22 only carry a section heading.
-        (int Row, int? Heading)[] left = [(13, null), (14, null), (15, null), (16, null), (19, 18), (20, null), (23, 22), (24, null), (25, null), (27, null), (28, null)];
-        int[] right = [13, 14, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29];
+        // Left row 21 is a workbook spacer and rows 18 and 22 only carry a section heading. Mucus threads and
+        // epithelial cells close the left half under pus cells, and the parasites statement takes the right half's
+        // own spacer row directly below its label.
+        (int? Row, int? Heading)[] left = [(13, null), (14, null), (15, null), (16, null), (19, 18), (20, null),
+            (23, 22), (24, null), (25, null), (27, null), (28, null), (17, null), (26, null)];
+        int[] right = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 15, 27, 28, 29];
         var lanes = new List<(int? Left, int? Right, int? Heading)>();
         for (var index = 0; index < Math.Max(left.Length, right.Length); index++)
             lanes.Add((index < left.Length ? left[index].Row : null, index < right.Length ? right[index] : null,
