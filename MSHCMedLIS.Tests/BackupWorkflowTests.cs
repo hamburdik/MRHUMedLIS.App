@@ -38,7 +38,7 @@ public static class BackupWorkflowTests
         Check(string.Equals(Path.GetDirectoryName(new SqliteConnectionStringBuilder(connection.ConnectionString).DataSource),
             configured, StringComparison.OrdinalIgnoreCase), "Only the wrapper's disposable SQLite database may be used.");
         await connection.OpenAsync();
-        Equal(8L, await ScalarAsync(connection, "PRAGMA user_version;"), "Schema 8 pregnancy, role attribution, entry draft and proper-case patient text including suffix prerequisite");
+        Equal(9L, await ScalarAsync(connection, "PRAGMA user_version;"), "Schema 9 pregnancy, role attribution, entry draft and proper-case patient text including suffix prerequisite");
         Equal(1L, await ScalarAsync(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='DeletedUserAttribution';"), "Attribution table prerequisite");
         var root = Path.Combine(configured!, "backup-output-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
