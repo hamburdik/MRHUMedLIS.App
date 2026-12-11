@@ -6,22 +6,28 @@
     UseLayoutRounding="True">
     <UserControl.Resources>
         <local:ReleaseForegroundConverter x:Key="ReleaseForeground"/>
+        <local:MonitoringStatusForegroundConverter x:Key="MonitoringStatusForeground"/>
+        <local:OverdueForegroundConverter x:Key="OverdueForeground"/>
+        <local:BoolToVisibilityConverter x:Key="BoolVisibility"/>
+        <local:MonitoringColumnsState x:Key="MonitoringColumns"/>
     </UserControl.Resources>
     <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
             <TextBox x:Name="LabSearchInput" PlaceholderText="Search Patient ID, patient name or laboratory code" HorizontalAlignment="Stretch" AutomationProperties.Name="Search Patient Laboratory Entries" AutomationProperties.AutomationId="LabSearchInput" MaxLength="100"/>
             <Button Grid.Column="1" x:Name="RefreshEntriesButton" Content="Search / refresh" Click="RefreshEntriesButton_Click" AutomationProperties.AutomationId="RefreshEntriesButton"/>
         </Grid>
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
             <TextBlock x:Name="LabFilterText" Text="Latest 200 matches • Select an Entry for full details, Released Date/Time Editing and PDF Preview/Print" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="LabFilterText"/>
-            <Button Grid.Column="1" x:Name="ClearLabFilterButton" Content="Clear Filter" Click="ClearLabFilterButton_Click" Visibility="Collapsed" AutomationProperties.AutomationId="ClearLabFilterButton"/>
+            <CheckBox Grid.Column="1" x:Name="MonitoringColumnsToggle" Content="Monitoring columns" IsChecked="True" VerticalAlignment="Center" Checked="MonitoringColumnsToggle_Changed" Unchecked="MonitoringColumnsToggle_Changed" AutomationProperties.Name="Show Elapsed Time and Remarks columns" AutomationProperties.AutomationId="MonitoringColumnsToggle"/>
+            <Button Grid.Column="2" x:Name="ClearLabFilterButton" Content="Clear Filter" Click="ClearLabFilterButton_Click" Visibility="Collapsed" AutomationProperties.AutomationId="ClearLabFilterButton"/>
         </Grid>
         <ListView Grid.Row="2" x:Name="LaboratoryEntriesList" SelectionChanged="LaboratoryEntriesList_SelectionChanged" ContainerContentChanging="EntriesList_ContainerContentChanging" Background="White" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Saved Patient Laboratory Entries" AutomationProperties.AutomationId="LaboratoryEntriesList">
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <!-- Negative margins cancel the item container's 16,0,12,0 padding so the hover outline hugs the row edges. -->
                     <Border x:Name="RowHoverBorder" BorderThickness="2" BorderBrush="Transparent" CornerRadius="{ThemeResource ListViewItemCornerRadius}" Margin="-16,0,-12,0">
-                        <Grid ColumnDefinitions="2*,2*,2*,2*" ColumnSpacing="18" Padding="10">
+                        <!-- The extra right padding keeps the monitoring column clear of the always-visible vertical scrollbar. -->
+                        <Grid ColumnDefinitions="2*,2*,2*,2*,Auto" ColumnSpacing="18" Padding="10,10,30,10">
                         <StackPanel Spacing="4"><TextBlock Text="{Binding PatientId}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}" FontWeight="SemiBold"/><TextBlock Text="{Binding LaboratoryName}" TextWrapping="Wrap" FontSize="13"/></StackPanel>
                         <StackPanel Grid.Column="1" Spacing="4">
                             <TextBlock Text="{Binding PatientName}" FontWeight="Bold" TextWrapping="Wrap"/>
@@ -34,6 +40,12 @@
                             <TextBlock Text="Received" FontWeight="Bold" FontSize="13"/>
                             <TextBlock Text="{Binding ReceivedText}"/>
                             <TextBlock Text="Released" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding ReleasedText}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}"/></StackPanel>
+                        <!-- An overdue request is only highlighted inside its own row, and the whole column is a saved display preference. -->
+                        <StackPanel Grid.Column="4" Spacing="4" Visibility="{Binding MonitoringVisible, Source={StaticResource MonitoringColumns}, Converter={StaticResource BoolVisibility}}">
+                            <TextBlock Text="Elapsed Time" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding ElapsedText}" Foreground="{Binding IsOverdue, Converter={StaticResource OverdueForeground}}"/>
+                            <TextBlock Text="Remarks" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding MonitoringStatus}" FontWeight="Bold" Foreground="{Binding MonitoringStatus, Converter={StaticResource MonitoringStatusForeground}}"/></StackPanel>
                         </Grid>
                     </Border>
                 </DataTemplate>

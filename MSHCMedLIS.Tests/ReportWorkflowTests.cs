@@ -345,11 +345,117 @@ public static class ReportWorkflowTests
             var contentStyles = System.Text.RegularExpressions.Regex.Replace(html, @"\.signature img\s*\{[^}]*\}", "");
             Check(!contentStyles.Contains("overflow: hidden", StringComparison.OrdinalIgnoreCase) && !contentStyles.Contains("max-height", StringComparison.OrdinalIgnoreCase), "Only signature images may have a maximum height; patient and result content must not be clipped.");
         });
+        await MonitoringTestsAsync(runner);
         await FileTestsAsync(runner);
         await runner.RunAsync("Report SQLite: migrated prerequisites and isolated fixture cleanup", () => IntegrationAsync(runner));
         await runner.RunAsync("Dashboard SQLite: isolated status and activity fixtures", () => StatusIntegrationAsync(runner));
         Console.WriteLine($"Report results: {runner.Passed} passed, {runner.Failed} failed, {runner.Skipped} skipped.");
         return runner.Failed == 0 ? 0 : 1;
+    }
+
+    private const string MonitoringPatientId = "MSHC-MON-0001";
+
+    private static LabEntryRecord MonitoringEntry(DateTime? received, DateTime? released) => new()
+    {
+        EntryId = 17,
+        PatientId = MonitoringPatientId,
+        LaboratoryCode = "LABURIA",
+        DateTimeReceived = received ?? new DateTime(2024, 4, 15, 9, 15, 0),
+        DateTimeReleased = released
+    };
+
+    private static async Task MonitoringTestsAsync(TestRunner runner)
+    {
+        var received = new DateTime(2024, 4, 15, 9, 15, 0);
+        await runner.RunAsync("Monitoring: exactly one remark per entry describes its turnaround against one hour", () =>
+        {
+            Equal(TimeSpan.FromHours(1), LabEntryRecord.MonitoringTarget, "The monitored turnaround target");
+
+            var pending = MonitoringEntry(received, null);
+            pending.RefreshMonitoring(received.AddMinutes(59));
+            Equal("PENDING", pending.MonitoringStatus, "An unreleased request inside the hour");
+            Equal("0:59", pending.ElapsedText, "Elapsed time prints as hours and minutes");
+            Equal(false, pending.IsOverdue, "A pending request is not overdue");
+
+            var boundary = MonitoringEntry(received, null);
+            boundary.RefreshMonitoring(received.AddMinutes(60));
+            Equal("PENDING", boundary.MonitoringStatus, "An unreleased request at exactly one hour");
+            Equal("1:00", boundary.ElapsedText, "Elapsed time at the boundary");
+
+            var overdue = MonitoringEntry(received, null);
+            overdue.RefreshMonitoring(received.AddMinutes(61));
+            Equal("OVERDUE", overdue.MonitoringStatus, "An unreleased request past one hour");
+            Equal("1:01", overdue.ElapsedText, "Elapsed time just past the boundary");
+            Equal(true, overdue.IsOverdue, "An unreleased request past one hour is overdue");
+
+            var onTime = MonitoringEntry(received, received.AddMinutes(45));
+            onTime.RefreshMonitoring(received);
+            Equal("ON TIME", onTime.MonitoringStatus, "A request released inside the hour");
+            Equal("0:45", onTime.ElapsedText, "Released entries keep the turnaround, not the tick time");
+
+            var releasedBoundary = MonitoringEntry(received, received.AddMinutes(60));
+            Equal("ON TIME", releasedBoundary.MonitoringStatus, "A request released at exactly one hour");
+
+            var lateRelease = MonitoringEntry(received, received.AddHours(2).AddMinutes(5));
+            lateRelease.RefreshMonitoring(received);
+            Equal("RELEASED", lateRelease.MonitoringStatus, "A request released after the hour already ran late");
+            Equal("2:05", lateRelease.ElapsedText, "Late turnaround prints in hours and minutes");
+
+            var daysLater = MonitoringEntry(received, received.AddDays(2));
+            Equal("RELEASED", daysLater.MonitoringStatus, "A request released days later");
+            Equal("48:00", daysLater.ElapsedText, "Elapsed time keeps counting past a day");
+
+            foreach (var entry in new[] { pending, boundary, overdue, onTime, releasedBoundary, lateRelease, daysLater })
+                Equal(1, new[] { "PENDING", "OVERDUE", "ON TIME", "RELEASED" }.Count(status => status == entry.MonitoringStatus),
+                    "Every row shows exactly one monitoring remark");
+
+            var fixture = Entry("LABCLCH");
+            Set(fixture, "DateTimeReleased", null);
+            Equal("OVERDUE", Value<string>(fixture, "MonitoringStatus"),
+                "An entry that was never released is judged against the machine clock");
+            Equal("Not Yet Released", Value<string>(fixture, "ReleasedText"), "The saved fixture still shows its release text");
+        });
+        await runner.RunAsync("Monitoring: the live tick only moves unreleased rows and announces every change", () =>
+        {
+            var changed = new List<string>();
+            var entry = MonitoringEntry(received, null);
+            entry.PropertyChanged += (_, e) => changed.Add(e.PropertyName!);
+            entry.RefreshMonitoring(received.AddMinutes(30));
+            Equal("PENDING", entry.MonitoringStatus, "The tick at the half hour");
+            entry.RefreshMonitoring(received.AddMinutes(75));
+            Equal("OVERDUE", entry.MonitoringStatus, "The tick past the hour");
+            Equal("1:15", entry.ElapsedText, "The tick advances elapsed time");
+            Equal(true, entry.IsOverdue, "The tick raises the overdue flag");
+            foreach (var name in new[] { "ElapsedText", "MonitoringStatus", "IsOverdue" })
+                Check(changed.Contains(name), $"The row re-renders {name} without another search.");
+
+            var released = MonitoringEntry(received, received.AddHours(3));
+            var frozen = released.ElapsedText;
+            released.RefreshMonitoring(received.AddDays(30));
+            Equal(frozen, released.ElapsedText, "A released request stops accruing elapsed time");
+        });
+        await runner.RunAsync("Monitoring: a request created before the list opens is already validated", () =>
+        {
+            Equal("PENDING", MonitoringEntry(DateTime.Now.AddMinutes(-3), null).MonitoringStatus,
+                "A request received minutes ago is pending");
+            Equal("OVERDUE", MonitoringEntry(DateTime.Now.AddHours(-3), null).MonitoringStatus,
+                "A request left unreleased for hours is overdue the moment the list loads");
+        });
+        await runner.RunAsync("Monitoring: impossible clock skews never show a negative or shifted duration", () =>
+        {
+            var backwards = MonitoringEntry(received, received.AddMinutes(-30));
+            Equal("0:00", backwards.ElapsedText, "A release stamp older than the receipt");
+            Equal("ON TIME", backwards.MonitoringStatus, "A release stamp older than the receipt stays inside the hour");
+
+            var utcReceived = new DateTime(2024, 4, 15, 1, 15, 0, DateTimeKind.Utc);
+            var utc = MonitoringEntry(utcReceived, utcReceived.AddMinutes(45));
+            Equal("0:45", utc.ElapsedText, "Stored UTC timestamps are measured against each other, not a shifted clock");
+            Equal("ON TIME", utc.MonitoringStatus, "A stored UTC release inside the hour");
+
+            var utcLate = MonitoringEntry(utcReceived, utcReceived.AddHours(2));
+            Equal("2:00", utcLate.ElapsedText, "A stored UTC turnaround past the hour");
+            Equal("RELEASED", utcLate.MonitoringStatus, "A stored UTC turnaround past the hour already ran late");
+        });
     }
 
     private static async Task FileTestsAsync(TestRunner runner)

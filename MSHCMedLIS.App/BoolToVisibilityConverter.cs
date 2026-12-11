@@ -57,3 +57,35 @@ public sealed partial class ReleaseForegroundConverter : IValueConverter
     public object ConvertBack(object value, Type targetType, object parameter, string language) =>
         throw new NotSupportedException();
 }
+
+public sealed partial class MonitoringStatusForegroundConverter : IValueConverter
+{
+    private static readonly SolidColorBrush Overdue = new(Color.FromArgb(0xFF, 0xFF, 0x00, 0x00));
+    private static readonly SolidColorBrush OnTime = new(Color.FromArgb(0xFF, 0x0F, 0x7B, 0x3F));
+    private static readonly SolidColorBrush Pending = new(Color.FromArgb(0xFF, 0xB0, 0x5A, 0x00));
+    private static readonly SolidColorBrush Closed = new(Color.FromArgb(0xFF, 0x00, 0x00, 0x00));
+
+    public object Convert(object value, Type targetType, object parameter, string language) => (value as string) switch
+    {
+        "OVERDUE" => Overdue,
+        "ON TIME" => OnTime,
+        "PENDING" => Pending,
+        _ => Closed
+    };
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
+
+// An overdue request is highlighted inside its own row, so the elapsed clock is reddened with the remark.
+public sealed partial class OverdueForegroundConverter : IValueConverter
+{
+    private static readonly SolidColorBrush Overdue = new(Color.FromArgb(0xFF, 0xFF, 0x00, 0x00));
+    private static readonly SolidColorBrush OnTarget = new(Color.FromArgb(0xFF, 0x00, 0x00, 0x00));
+
+    public object Convert(object value, Type targetType, object parameter, string language) =>
+        value is true ? Overdue : OnTarget;
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}

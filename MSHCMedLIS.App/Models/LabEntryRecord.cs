@@ -1,7 +1,15 @@
+using System.ComponentModel;
+
 namespace MSHCMedLIS.App.Models;
 
-public sealed class LabEntryRecord
+public sealed class LabEntryRecord : INotifyPropertyChanged
 {
+    // A request is expected out of the laboratory within an hour of being received; the entries list
+    // monitors every saved request against this target.
+    public static readonly TimeSpan MonitoringTarget = TimeSpan.FromHours(1);
+
+    private DateTime _monitoredAt = DateTime.Now;
+
     public int EntryId { get; set; }
     public string PatientId { get; set; } = string.Empty;
     public string PatientName { get; set; } = string.Empty;
@@ -34,4 +42,34 @@ public sealed class LabEntryRecord
 
     public string LaboratoryName => LaboratoryCategory.All.FirstOrDefault(category => category.Code == LaboratoryCode)?.Name
         ?? "Legacy Laboratory Request";
+
+    // Monitoring reads as hours and minutes because the turnaround target is an hour.
+    public string ElapsedText => $"{(int)MonitoringElapsed.TotalHours}:{MonitoringElapsed.Minutes:00}";
+
+    public string MonitoringStatus => DateTimeReleased is { } released
+        ? Turnaround(released) <= MonitoringTarget ? "ON TIME" : "RELEASED"
+        : MonitoringElapsed <= MonitoringTarget ? "PENDING" : "OVERDUE";
+
+    public bool IsOverdue => MonitoringStatus == "OVERDUE";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    // The entries list ticks this each minute so a pending request turns overdue without a manual refresh,
+    // while a released request keeps its fixed turnaround.
+    public void RefreshMonitoring(DateTime? now = null)
+    {
+        _monitoredAt = now ?? DateTime.Now;
+        foreach (var name in new[] { nameof(ElapsedText), nameof(MonitoringStatus), nameof(IsOverdue) })
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+
+    private TimeSpan MonitoringElapsed => DateTimeReleased is { } released ? Turnaround(released) : Turnaround(_monitoredAt);
+
+    private TimeSpan Turnaround(DateTime until)
+    {
+        var elapsed = Local(until) - Local(DateTimeReceived);
+        return elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed;
+    }
+
+    private static DateTime Local(DateTime value) => value.Kind == DateTimeKind.Utc ? value.ToLocalTime() : value;
 }

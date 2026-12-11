@@ -5,6 +5,7 @@ namespace MSHCMedLIS.App.Services;
 public static class AdministratorSettingsService
 {
     private const string PdfDirectoryKey = "PdfOutputDirectory";
+    private const string MonitoringColumnsKey = "LaboratoryMonitoringColumns";
 
     // Reports file away under the operator's own Documents folder, so a shared machine keeps each profile apart.
     public static string DefaultSaveDirectory { get; } = Path.Combine(
@@ -73,4 +74,35 @@ public static class AdministratorSettingsService
         await AuditService.RecordAsync(connection, transaction, actorId, "PdfSaveFolderReset");
         return true;
     });
+
+    // Monitoring columns are a display preference for any laboratory staff member, so they stay outside the
+    // administrator-only settings flow and are remembered per machine.
+    public static async Task<bool> GetMonitoringColumnsAsync(int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
+        command.Parameters.Add("@key", SqliteType.Text).Value = MonitoringColumnsKey;
+        var value = await command.ExecuteScalarAsync() as string;
+        await transaction.CommitAsync();
+        return value is null || value == "1";
+    }
+
+    public static async Task SaveMonitoringColumnsAsync(int actorId, bool visible)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        using var command = new SqliteCommand("""
+            INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @visible)
+            ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+            """, connection, transaction);
+        command.Parameters.Add("@key", SqliteType.Text).Value = MonitoringColumnsKey;
+        command.Parameters.Add("@visible", SqliteType.Text).Value = visible ? "1" : "0";
+        await command.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
+    }
 }

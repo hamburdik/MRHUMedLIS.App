@@ -116,6 +116,27 @@ public static class SettingsWorkflowTests
                 foreach (var id in new[] { inactive, pending, 0, -1 })
                     await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.GetPdfDirectoryAsync(id));
             });
+            await runner.RunAsync("Settings: monitoring columns default on and remember one machine-wide choice", async () =>
+            {
+                Equal(true, await AdministratorSettingsService.GetMonitoringColumnsAsync(staff));
+                await AdministratorSettingsService.SaveMonitoringColumnsAsync(staff, false);
+                Equal(false, await AdministratorSettingsService.GetMonitoringColumnsAsync(admin));
+                using (var query = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = 'LaboratoryMonitoringColumns';", connection))
+                    Equal("0", await query.ExecuteScalarAsync());
+                await AdministratorSettingsService.SaveMonitoringColumnsAsync(permanent, true);
+                Equal(true, await AdministratorSettingsService.GetMonitoringColumnsAsync(superuser));
+                using (var query = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = 'LaboratoryMonitoringColumns';", connection))
+                    Equal("1", await query.ExecuteScalarAsync());
+            });
+            await runner.RunAsync("Settings: inactive, pending and missing accounts cannot read or save monitoring columns", async () =>
+            {
+                foreach (var id in new[] { inactive, pending, 0, -1 })
+                {
+                    await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.GetMonitoringColumnsAsync(id));
+                    await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.SaveMonitoringColumnsAsync(id, false));
+                }
+                Equal(true, await AdministratorSettingsService.GetMonitoringColumnsAsync(staff));
+            });
             await runner.RunAsync("Settings: invalid or unavailable folders never replace the saved destination", async () =>
             {
                 var before = await AdministratorSettingsService.GetPdfDirectoryAsync(admin);

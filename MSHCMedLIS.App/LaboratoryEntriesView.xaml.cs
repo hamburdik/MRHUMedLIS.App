@@ -15,8 +15,20 @@ public sealed partial class LaboratoryEntriesView : UserControl
     private int? _previewAfterSaveEntryId;
     private LaboratoryEntryFilter? _filter;
     private string _filterLabel = string.Empty;
+    private readonly MonitoringColumnsState _monitoringColumns;
+    private readonly DispatcherTimer _monitoringTimer;
+    private bool _monitoringPreferenceLoaded;
+    private bool _applyingMonitoringPreference;
 
-    public LaboratoryEntriesView() => InitializeComponent();
+    public LaboratoryEntriesView()
+    {
+        InitializeComponent();
+        _monitoringColumns = (MonitoringColumnsState)Resources["MonitoringColumns"];
+        _monitoringTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _monitoringTimer.Tick += (_, _) => RefreshMonitoring();
+        Loaded += (_, _) => { if (LaboratoryEntriesList.ItemsSource is not null) _monitoringTimer.Start(); };
+        Unloaded += (_, _) => _monitoringTimer.Stop();
+    }
 
     public int ActorId { get; set; }
 
@@ -30,8 +42,49 @@ public sealed partial class LaboratoryEntriesView : UserControl
     public void ExpireSession()
     {
         _sessionExpired = true;
+        _monitoringTimer.Stop();
         _reportWindow?.ExpireSession();
     }
+
+    // Checked and Unchecked rather than Click so keyboard, mouse and UI Automation all reach the same path.
+    // The markup's initial IsChecked raises Checked inside InitializeComponent, before a host has assigned
+    // ActorId, and an unhandled exception from an async void handler there fails the window out natively.
+    private async void MonitoringColumnsToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_applyingMonitoringPreference || _sessionExpired || ActorId == 0) return;
+        await Run(async () =>
+        {
+            var visible = MonitoringColumnsToggle.IsChecked == true;
+            _monitoringColumns.MonitoringVisible = visible;
+            var actorId = ActorId;
+            await Task.Run(() => AdministratorSettingsService.SaveMonitoringColumnsAsync(actorId, visible));
+        });
+    }
+
+    // One shared state object hides the monitoring column in every realized row, and the choice survives
+    // the next sign-in because it is stored with the other laboratory preferences.
+    private void ApplyMonitoringPreference(bool visible)
+    {
+        _applyingMonitoringPreference = true;
+        _monitoringColumns.MonitoringVisible = visible;
+        MonitoringColumnsToggle.IsChecked = visible;
+        _applyingMonitoringPreference = false;
+    }
+
+    // Elapsed time for an unreleased request is measured against the clock, so the rows re-evaluate each minute.
+    private void RefreshMonitoring()
+    {
+        if (LaboratoryEntriesList.ItemsSource is IEnumerable<LabEntryRecord> entries)
+            foreach (var entry in entries) entry.RefreshMonitoring();
+        if (_selectedEntry is { } selected) ReleaseInfoText.Text = ReleaseInfo(selected);
+    }
+
+    private static string ReleaseInfo(LabEntryRecord entry) => string.Join("\n",
+        $"Received: {entry.DateTimeReceived:yyyy-MM-dd HH:mm}",
+        $"Released: {entry.ReleasedText}",
+        $"Elapsed Time: {entry.ElapsedText}",
+        $"Remarks: {entry.MonitoringStatus}",
+        $"Encoded By: {entry.EnteredByName}");
 
     public async Task ApplyFilterAsync(LaboratoryEntryFilter filter, string label)
     {
@@ -48,6 +101,7 @@ public sealed partial class LaboratoryEntriesView : UserControl
         var filter = _filter;
         var entries = await Task.Run(() => LabAdminService.GetEntriesAsync(actorId, search, filter));
         LaboratoryEntriesList.ItemsSource = entries;
+        _monitoringTimer.Start();
         LabFilterText.Text = filter is null
             ? "Latest 200 matches • select an entry for full details, released date/time editing and PDF preview/print"
             : $"{_filterLabel} • {entries.Count:N0} matching entries • newest first";
@@ -61,6 +115,9 @@ public sealed partial class LaboratoryEntriesView : UserControl
         ReleaseDateInput.Date = null;
         ReleaseTimeInput.SelectedTime = null;
         SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = false;
+        if (_monitoringPreferenceLoaded) return;
+        _monitoringPreferenceLoaded = true;
+        ApplyMonitoringPreference(await Task.Run(() => AdministratorSettingsService.GetMonitoringColumnsAsync(actorId)));
     }
 
     private static readonly SolidColorBrush RowHoverBrush = new(Microsoft.UI.Colors.DodgerBlue);
@@ -138,10 +195,7 @@ public sealed partial class LaboratoryEntriesView : UserControl
             $"Suffix: {entry.Suffix}",
             $"Gender: {entry.Sex}");
         PatientDetailsText.Visibility = Visibility.Visible;
-        ReleaseInfoText.Text = string.Join("\n",
-            $"Received: {entry.DateTimeReceived:yyyy-MM-dd HH:mm}",
-            $"Released: {entry.ReleasedText}",
-            $"Encoded By: {entry.EnteredByName}");
+        ReleaseInfoText.Text = ReleaseInfo(entry);
         ReleaseInfoPanel.Visibility = Visibility.Visible;
         ReleaseDateInput.Date = entry.DateTimeReleased is { } released ? new DateTimeOffset(released.Date) : null;
         ReleaseTimeInput.SelectedTime = entry.DateTimeReleased?.TimeOfDay;
