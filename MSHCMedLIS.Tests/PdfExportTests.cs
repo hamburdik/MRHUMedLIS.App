@@ -56,7 +56,7 @@ public static class PdfExportTests
             Check(!html.Contains("size: 8.5in 6.5in", StringComparison.Ordinal) && !html.Contains("zoom:", StringComparison.Ordinal),
                 $"{code} must not shrink its page box; a centered half-sheet box changes the top margin on long bond paper.");
             if (code != "LABURIA") continue;
-            Check(html.Contains(".findings td, .findings th { font-size: 8pt; padding: 0.15mm 0.7mm; line-height: 1.12; }", StringComparison.Ordinal)
+            Check(html.Contains(".findings td, .findings th { font-size: 8pt; padding: 0.05mm 0.7mm; line-height: 1.12; }", StringComparison.Ordinal)
                 && html.Contains(".band td { font-size: 8pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }", StringComparison.Ordinal),
                 "Only the findings area shrinks, and only in print, so each slip fits the top 6.5 in half of the sheet.");
             Check(html.Contains(".signatory .license { font-size: 8pt; margin-top: 0.3mm; }", StringComparison.Ordinal)

@@ -658,6 +658,8 @@ public static class WorkbookReportTests
                 Check(!Regex.IsMatch(markup, @">\s*FINDINGS\s*:?\s*<", RegexOptions.IgnoreCase), "No static FINDINGS label remains");
                 Equal(1, Regex.Matches(markup, "role=\"separator\"").Count, "Exactly one patient/results separator remains");
                 Contains(markup, "<th scope=\"col\">TEST</th>", "Every laboratory names its columns");
+                Contains(markup, "<th scope=\"col\" class=\"finding-head\">RESULT</th>",
+                    "Every laboratory heads its centered results with the aligned RESULT column");
                 AssertTagBalance(markup, Dom(markup));
             }
             var crowded = Entry("LABCLCH");
@@ -685,6 +687,8 @@ public static class WorkbookReportTests
             Contains(html, ".band td { background: #EEF1F5;", "Section bands read as bands, not as data");
             Contains(html, ".findings .test { font-weight: normal; }", "Test names stay regular weight under the bold heading");
             Contains(html, ".findings .finding { text-align: center; font-weight: bold;", "Findings are the emphasized column");
+            Contains(html, ".findings th.finding-head, .findings th.flag-head { text-align: center; }",
+                "The RESULT and FLAG headings sit centered over their values instead of drifting to the left edge");
         });
         await runner.RunAsync("Half-sheet contract: only the findings area shrinks for print", () =>
         {
@@ -696,7 +700,7 @@ public static class WorkbookReportTests
                 Check(!html.Contains("size: 8.5in 6.5in", StringComparison.Ordinal) && !html.Contains("zoom:", StringComparison.Ordinal),
                     code + " never shrinks the page box, which would move the 0.2 mm top margin on long bond paper.");
                 var print = PrintBlock(html);
-                Contains(print, ".findings td, .findings th { font-size: 8pt; padding: 0.15mm 0.7mm; line-height: 1.12; }",
+                Contains(print, ".findings td, .findings th { font-size: 8pt; padding: 0.05mm 0.7mm; line-height: 1.12; }",
                     code + " compacts only the findings area, and only in print");
                 foreach (var untouched in new[] { ".letterhead", ".signatory", ".patient", "body {", "@page" })
                     Check(!print.Contains(untouched, StringComparison.Ordinal), code + " print rules leave " + untouched + " alone.");

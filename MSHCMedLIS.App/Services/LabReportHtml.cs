@@ -86,6 +86,7 @@ public static class LabReportHtml
         .findings thead { display: table-header-group; }
         .findings thead th { font-size: 8pt; font-weight: bold; color: #4A5361; text-transform: uppercase; letter-spacing: 0.25pt;
             border-bottom: 0.75pt solid #9AA5B1; padding: 0.3mm 1.2mm; }
+        .findings th.finding-head, .findings th.flag-head { text-align: center; }
         .findings th.flag-head { white-space: nowrap; }
         .findings td { border-bottom: 0.5pt solid #EAEEF2; padding: 0.35mm 1.2mm; }
         .findings tbody tr:last-child td { border-bottom: 0.5pt solid #C9D1D9; }
@@ -148,7 +149,7 @@ public static class LabReportHtml
             .results { line-height: 1.2; }
             .clinical { padding: 0.5mm 1.2mm; margin-bottom: 1.2mm; font-size: 8pt; }
             .findings { line-height: 1.12; margin-bottom: 1.1mm; }
-            .findings td, .findings th { font-size: 8pt; padding: 0.15mm 0.7mm; line-height: 1.12; }
+            .findings td, .findings th { font-size: 8pt; padding: 0.05mm 0.7mm; line-height: 1.12; }
             .findings .unit, .findings .reference, .findings .flag, .findings thead th { font-size: 8pt; }
             .band td { font-size: 8pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }
             .reference-text { font-size: 7.5pt; }
@@ -330,7 +331,7 @@ public static class LabReportHtml
         var span = 2 + (hasUnit ? 1 : 0) + (referenceColumn ? 1 : 0) + (hasFlag ? 1 : 0);
         html.Append("<table class=\"findings\" aria-label=\"Saved laboratory results\"><colgroup>");
         AppendWidths(html, hasUnit, referenceColumn, hasFlag, inline);
-        html.Append("</colgroup><thead><tr><th scope=\"col\">TEST</th><th scope=\"col\">RESULT</th>");
+        html.Append("</colgroup><thead><tr><th scope=\"col\">TEST</th><th scope=\"col\" class=\"finding-head\">RESULT</th>");
         if (hasUnit) html.Append("<th scope=\"col\">UNIT</th>");
         if (referenceColumn) html.Append("<th scope=\"col\">REFERENCE RANGE</th>");
         if (hasFlag) html.Append("<th scope=\"col\" class=\"flag-head\">FLAG</th>");
