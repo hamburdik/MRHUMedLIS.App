@@ -56,9 +56,9 @@ public static class PdfExportTests
             Check(!html.Contains("size: 8.5in 6.5in", StringComparison.Ordinal) && !html.Contains("zoom:", StringComparison.Ordinal),
                 $"{code} must not shrink its page box; a centered half-sheet box changes the top margin on long bond paper.");
             if (code != "LABURIA") continue;
-            Check(html.Contains(".worksheet td, .worksheet th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }", StringComparison.Ordinal)
-                && html.Contains(".worksheet tr { height: auto !important; }", StringComparison.Ordinal),
-                "Only the result table shrinks, and only on the slips that need it, so each fits the top 6.5 in half of the sheet.");
+            Check(html.Contains(".findings td, .findings th { font-size: 8pt; padding: 0.15mm 0.7mm; line-height: 1.12; }", StringComparison.Ordinal)
+                && html.Contains(".band td { font-size: 8pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }", StringComparison.Ordinal),
+                "Only the findings area shrinks, and only in print, so each slip fits the top 6.5 in half of the sheet.");
             Check(html.Contains(".signatory .license { font-size: 8pt; margin-top: 0.3mm; }", StringComparison.Ordinal)
                 && html.Contains(".letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }", StringComparison.Ordinal),
                 "Signatory names/licenses/roles and the letterhead must keep their usual font sizes.");
@@ -68,8 +68,8 @@ public static class PdfExportTests
             {
                 PatientName = "Synthetic half sheet patient", LaboratoryCode = code,
                 DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
-            }).Contains(".worksheet td, .worksheet th { font-size: 8pt !important;", StringComparison.Ordinal),
-                $"{code} must compact its result table so the slip still starts inside the top half of the sheet.");
+            }).Contains(".findings td, .findings th { font-size: 8pt;", StringComparison.Ordinal),
+                $"{code} must compact its findings table so the slip still starts inside the top half of the sheet.");
     }
 
     public static void DuplicatePaths()

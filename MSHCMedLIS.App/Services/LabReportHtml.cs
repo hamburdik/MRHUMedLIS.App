@@ -14,105 +14,8 @@ public static class LabReportHtml
         ArgumentNullException.ThrowIfNull(entry);
         var saved = entry.Results ?? throw new ArgumentException("Saved result rows are required.", nameof(entry));
         var rows = saved.Where(HasEntry).ToList();
-        var html = new StringBuilder("""
-            <!DOCTYPE html>
-            <html lang="en"><head><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Laboratory Test Report</title>
-            <style>
-            /* Portrait 8.5 x 13 in long bond with identical margins for every laboratory; each report keeps to the
-               top 6.5 in half of the sheet, so the sheet can be cut or printed twice per page. */
-            @page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }
-            * { box-sizing: border-box; }
-            body { margin: 0; color: #111; background: #fff; font: 9pt Arial, sans-serif; line-height: 1.15; display: flex; flex-direction: column; }
-            header { display: flex; align-items: center; justify-content: space-between; gap: 6mm; margin: 0 4mm 1mm; }
-            header div { flex: 1; min-width: 0; text-align: center; }
-            .letterhead { align-self: flex-start; }
-            .letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }
-            .letterhead .accredited { font-weight: bold; margin-top: 0.5mm; }
-            .title { text-align: center; border-top: 1.5px solid #111; padding-top: 1mm; margin-bottom: 1.5mm; }
-            .logo { width: 20mm; height: 20mm; object-fit: contain; flex-shrink: 0; }
-            .logo-mshc { width: 25mm; height: 25mm; }
-            h1 { font-size: 11.5pt; margin: 0.8mm 0; }
-            h2 { font-size: 10pt; margin: 0; display: inline; }
-            h3 { font-size: 10pt; margin: 0; display: block; }
-            table { border-collapse: collapse; table-layout: fixed; width: 100%; margin-bottom: 1mm; }
-            table[data-compact-ranges] { table-layout: auto; }
-            .worksheet[data-sheet="CHEM"] { table-layout: fixed; }
-            th, td { border: none; padding: 0.3mm 1.2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
-            th { background: #fff; font-weight: bold; }
-            .group th { background: #fff; font-size: 8pt; letter-spacing: 0.3pt; padding-top: 0.1mm; padding-bottom: 0.1mm; }
-            .reference-text { display: block; width: max-content; max-width: 112mm; font-size: 8pt; white-space: normal; overflow-wrap: anywhere; }
-            .worksheet[data-sheet="HEMA"] .reference-text, .worksheet[data-sheet="HGB only"] .reference-text { max-width: 55mm; }
-            thead { display: table-header-group; }
-            tr { break-inside: avoid; }
-            .value { white-space: pre-wrap; overflow-wrap: anywhere; }
-            .remarks-value { font-weight: bold; }
-            .below { color: #004ED6; }
-            .above { color: #D11A1A; }
-            .label { font-size: 8pt; font-weight: bold; color: #333; margin-right: 1mm; }
-            .label::after { content: ":"; }
-            .detail .label, .detail .value { display: inline; }
-            .patient { margin-bottom: 0; }
-            .patient td { border: none; padding: 0.4mm 1.2mm; }
-            .patient .label { display: inline; }
-            .result-divider { border-top: 1.5px solid #111; margin: 2mm 0 1.5mm; }
-            .results { line-height: 1.5; }
-            .worksheet td, .worksheet th { border: none; background: #fff; height: 3.6mm; padding: 0.5mm 1mm; vertical-align: middle; }
-            .worksheet .worksheet-label { font-weight: bold; }
-            .worksheet .unit { font-size: 8pt; }
-            .worksheet[data-sheet="UA"] { font-family: "Trebuchet MS", sans-serif; }
-            .worksheet[data-sheet="UA"] strong.value { font-weight: bold; }
-            .worksheet[data-sheet="SSS"] [data-cell="A13"] { white-space: nowrap; }
-            .treatment-result { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
-            .treatment-offset { visibility: hidden; font-weight: bold; white-space: pre; }
-            .worksheet[data-sheet="HEMA"] [data-cell="D24"] { vertical-align: top; }
-            /* Long remarks must not redistribute the auto-sized worksheet columns. */
-            .worksheet[data-sheet="HEMA"] [data-cell="D24"] > .remarks-line { display: block; width: 0; min-width: 100%; }
-            .empty-results { margin: 1mm; }
-            /* Sits two table-cell heights below the last test entry instead of the foot of the sheet. */
-            .signatures { display: flex; justify-content: space-between; margin-top: 3mm; padding-top: 1mm; break-inside: avoid; }
-            .signatory { flex: 0 0 30%; min-width: 0; text-align: center; }
-            .signature { height: 8mm; display: flex; align-items: flex-end; justify-content: center; }
-            /* Enlarged over the name block without affecting its layout; the negative margin only grazes the top of the name so the letters stay readable. */
-            .signature img { display: block; height: auto; max-height: 20mm; max-width: 100%; object-fit: contain; position: relative; z-index: 2; margin-bottom: -6mm; }
-            .signatory .name { position: relative; z-index: 1; border-top: 1px solid #111; padding-top: 0.3mm; min-height: 3.5mm; font-weight: bold; overflow-wrap: anywhere; text-shadow: 0 0 1.5px #fff, 0 0 1.5px #fff; }
-            .signatory .role { font-size: 8pt; font-weight: bold; }
-            .signatory .license { font-size: 8pt; margin-top: 0.3mm; }
-            @media screen {
-                body { width: 8.5in; min-height: 6.5in; padding: 0.2mm 8mm 6mm; margin: auto; font-size: 10.5pt; }
-                .letterhead p, .label, .group th, .worksheet .unit, .signatory .role, .signatory .license { font-size: 9pt; }
-                /* Match the app's always-visible purple scrollbar; screen only so print output is untouched.
-                   Hover keeps the idle colors, same as the XAML scrollbar. */
-                ::-webkit-scrollbar { width: 20px; height: 20px; }
-                ::-webkit-scrollbar-track { background: #EEEBF6; }
-                ::-webkit-scrollbar-thumb { background: #493D85; border-radius: 4px; }
-                ::-webkit-scrollbar-thumb:hover { background: #493D85; }
-                ::-webkit-scrollbar-corner { background: #EEEBF6; }
-            }
-            @media print { h1, h2, h3 { break-after: avoid; } }
-            /* Composite and historical entries print as a plain one-column list; it gets the same compact rows so
-               it still starts inside the top half of the sheet. */
-            @media print {
-                .results > table:not(.worksheet) { line-height: 1.2; }
-                .results > table:not(.worksheet) td, .results > table:not(.worksheet) th { font-size: 8pt; padding: 0.2mm 0.8mm; }
-            }
-            </style>
-            """);
-        if (entry.LaboratoryCode is "LABURIA" or "LABHEMA" or "LABHGB")
-            html.Append("""
-                <style>
-                /* The slip must fit the top 6.5 in half of the long bond sheet so a second report can share the
-                   sheet. Only the result table shrinks; the top margin, letterhead, patient details and signatory
-                   names/licenses/roles keep their usual sizes.
-                   !important is required because the workbook template writes font-size and row height inline per cell. */
-                @media print {
-                    .worksheet td, .worksheet th { font-size: 8pt !important; height: auto; padding: 0.2mm 0.8mm; line-height: 1.2; }
-                    .worksheet tr { height: auto !important; }
-                }
-                </style>
-                """);
+        var html = new StringBuilder(Styles);
+        if (LayoutFor(entry.LaboratoryCode).Columns > 1) html.Append(TwoColumnStyles);
         html.Append("</head><body><header>");
         AppendLogo(html, "MALUNGON.png", "Municipality of Malungon");
         html.Append("""
@@ -133,69 +36,417 @@ public static class LabReportHtml
         AppendFields(html, ("Requesting Physician", entry.PhysicianId, 6, false),
             ("Specimen", entry.Specimen, 6, true));
         html.Append("</tbody></table><div class=\"result-divider\" role=\"separator\"></div><div class=\"results\">");
-        if (rows.Count == 0)
-            html.Append("<p class=\"empty-results\">No test results entered.</p>");
-        else if ((entry.LaboratoryCode != "LABURIA" && rows.Count != saved.Count) || !TryAppendWorksheet(html, entry))
-            AppendSavedRows(html, rows, entry.LaboratoryCode);
+        if (rows.Count == 0) html.Append("<p class=\"empty-results\">No test results entered.</p>");
+        else AppendFindings(html, rows, entry);
         html.Append("</div>");
         AppendSignatories(html, entry.Signatories ?? [], includeVerifier);
         html.Append("</body></html>");
         return html.ToString();
     }
 
-    private static void AppendSavedRows(StringBuilder html, IReadOnlyList<LabTestRow> rows, string laboratoryCode)
+    private const string Styles = """
+        <!DOCTYPE html>
+        <html lang="en"><head><meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Laboratory Test Report</title>
+        <style>
+        /* Portrait 8.5 x 13 in long bond with identical margins for every laboratory; each report keeps to the
+           top 6.5 in half of the sheet, so the sheet can be cut or printed twice per page. */
+        @page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }
+        * { box-sizing: border-box; }
+        body { margin: 0; color: #111; background: #fff; font: 9pt "Segoe UI", Arial, sans-serif; line-height: 1.15; display: flex; flex-direction: column; }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 6mm; margin: 0 4mm 1mm; }
+        header div { flex: 1; min-width: 0; text-align: center; }
+        .letterhead { align-self: flex-start; }
+        .letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }
+        .letterhead .accredited { font-weight: bold; margin-top: 0.5mm; }
+        .logo { width: 20mm; height: 20mm; object-fit: contain; flex-shrink: 0; }
+        .logo-mshc { width: 25mm; height: 25mm; }
+        h1 { font-size: 12pt; margin: 0.8mm 0; letter-spacing: 0.3pt; }
+        .title { text-align: center; border-top: 1.5px solid #111; padding-top: 1mm; margin-bottom: 1.4mm; }
+        h2 { font-size: 10pt; margin: 0; display: inline; letter-spacing: 0.7pt; text-transform: uppercase; }
+        h3 { font-size: 10pt; margin: 0; display: block; font-weight: normal; color: #4A5361; letter-spacing: 0.5pt; text-transform: uppercase; }
+        table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+        th, td { border: none; padding: 0.35mm 1.2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
+        .patient { margin-bottom: 0; border: 0.5pt solid #BFC7D1; }
+        .patient td { padding: 0.45mm 1.5mm; border-bottom: 0.5pt solid #E7EBF0; }
+        .patient tr:last-child td { border-bottom: none; }
+        .label { font-size: 8pt; font-weight: bold; color: #4A5361; letter-spacing: 0.2pt; margin-right: 1mm; }
+        .label::after { content: ":"; }
+        .value { white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+        .result-divider { border-top: 1.5px solid #111; margin: 2mm 0 1.5mm; }
+        .results { line-height: 1.5; }
+        .clinical { border: 0.5pt solid #BFC7D1; border-left: 2px solid #493D85; padding: 0.7mm 1.5mm; margin-bottom: 1.6mm; font-size: 8.5pt; }
+        .findings { line-height: 1.3; margin-bottom: 1.6mm; }
+        .findings thead { display: table-header-group; }
+        .findings thead th { font-size: 8pt; font-weight: bold; color: #4A5361; text-transform: uppercase; letter-spacing: 0.25pt;
+            border-bottom: 0.75pt solid #9AA5B1; padding: 0.3mm 1.2mm; }
+        .findings th.flag-head { white-space: nowrap; }
+        .findings td { border-bottom: 0.5pt solid #EAEEF2; padding: 0.35mm 1.2mm; }
+        .findings tbody tr:last-child td { border-bottom: 0.5pt solid #C9D1D9; }
+        .band td { background: #EEF1F5; border-top: 0.5pt solid #C9D1D9; border-bottom: 0.5pt solid #C9D1D9;
+            border-left: 2px solid #493D85; font-size: 8.5pt; font-weight: bold; text-transform: uppercase;
+            letter-spacing: 0.4pt; color: #1F2A37; padding: 0.4mm 1.2mm; }
+        .findings .test { font-weight: normal; }
+        .findings .finding { text-align: center; font-weight: bold; overflow-wrap: break-word; }
+        .findings .unit { font-size: 8pt; color: #4A5361; }
+        .unit-inline { font-size: 8pt; font-weight: normal; color: #4A5361; }
+        .findings .reference { font-size: 8pt; color: #333; }
+        .findings .flag { text-align: center; font-weight: bold; font-size: 8pt; }
+        .flag-high { color: #D11A1A; }
+        .flag-low { color: #004ED6; }
+        .reference-text { display: block; white-space: normal; overflow-wrap: anywhere; }
+        .test .reference-text { font-size: 7.5pt; color: #4A5361; }
+        .detail td { border-bottom: 0.5pt solid #EAEEF2; padding: 0 1.2mm 0.5mm 4mm; font-size: 8pt; color: #333; }
+        .detail .detail-label { font-size: 8pt; font-weight: bold; color: #4A5361; margin-right: 0.8mm; }
+        .detail .detail-label::after { content: ":"; }
+        .below { color: #004ED6; }
+        .above { color: #D11A1A; }
+        .remarks-value { font-weight: bold; }
+        .notes { border: 0.5pt solid #BFC7D1; margin-top: 0.4mm; }
+        .note { padding: 0.6mm 1.5mm; border-bottom: 0.5pt solid #E7EBF0; font-size: 8.5pt; }
+        .note:last-child { border-bottom: none; }
+        .note-label { font-size: 8pt; font-weight: bold; color: #4A5361; text-transform: uppercase; letter-spacing: 0.25pt; margin-right: 1.2mm; }
+        .note-label::after { content: ":"; }
+        .legend { font-size: 8pt; color: #4A5361; margin: 0.4mm 0 0; }
+        .legend span { font-weight: bold; }
+        .empty-results { margin: 1mm; }
+        /* Sits two table-cell heights below the last test entry instead of the foot of the sheet. */
+        .signatures { display: flex; justify-content: space-between; margin-top: 3mm; padding-top: 1mm; break-inside: avoid; }
+        .signatory { flex: 0 0 30%; min-width: 0; text-align: center; }
+        .signature { height: 8mm; display: flex; align-items: flex-end; justify-content: center; }
+        /* Enlarged over the name block without affecting its layout; the negative margin only grazes the top of the name so the letters stay readable. */
+        .signature img { display: block; height: auto; max-height: 20mm; max-width: 100%; object-fit: contain; position: relative; z-index: 2; margin-bottom: -6mm; }
+        .signatory .name { position: relative; z-index: 1; border-top: 1px solid #111; padding-top: 0.3mm; min-height: 3.5mm; font-weight: bold; overflow-wrap: anywhere; text-shadow: 0 0 1.5px #fff, 0 0 1.5px #fff; }
+        .signatory .role { font-size: 8pt; font-weight: bold; }
+        .signatory .license { font-size: 8pt; margin-top: 0.3mm; }
+        @media screen {
+            body { width: 8.5in; min-height: 6.5in; padding: 0.2mm 8mm 6mm; margin: auto; font-size: 10.5pt; }
+            .letterhead p, .label, .band td, .note, .note-label, .findings .unit, .findings .reference, .findings .flag,
+                .findings thead th, .detail, .detail .detail-label, .legend, .signatory .role, .signatory .license { font-size: 9pt; }
+            /* Match the app's always-visible purple scrollbar; screen only so print output is untouched.
+               Hover keeps the idle colors, same as the XAML scrollbar. */
+            ::-webkit-scrollbar { width: 20px; height: 20px; }
+            ::-webkit-scrollbar-track { background: #EEEBF6; }
+            ::-webkit-scrollbar-thumb { background: #493D85; border-radius: 4px; }
+            ::-webkit-scrollbar-thumb:hover { background: #493D85; }
+            ::-webkit-scrollbar-corner { background: #EEEBF6; }
+        }
+        /* The slip must fit the top 6.5 in half of the long bond sheet so a second report can share the sheet.
+           Only the findings area shrinks; the top margin, letterhead, patient details and signatory
+           names/licenses/roles keep their usual sizes. Never shrink the page box: Chromium centres a smaller
+           @page box vertically on long bond paper, which destroys the 0.2 mm top margin. */
+        @media print {
+            h1, h2, h3 { break-after: avoid; }
+            .title { margin-bottom: 1mm; }
+            .result-divider { margin: 1.5mm 0 1mm; }
+            .results { line-height: 1.2; }
+            .clinical { padding: 0.5mm 1.2mm; margin-bottom: 1.2mm; font-size: 8pt; }
+            .findings { line-height: 1.12; margin-bottom: 1.1mm; }
+            .findings td, .findings th { font-size: 8pt; padding: 0.15mm 0.7mm; line-height: 1.12; }
+            .findings .unit, .findings .reference, .findings .flag, .findings thead th { font-size: 8pt; }
+            .band td { font-size: 8pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }
+            .reference-text { font-size: 7.5pt; }
+            .test .reference-text, .unit-inline { font-size: 7.5pt; line-height: 1.1; }
+            .detail, .detail .detail-label, .legend { font-size: 8pt; }
+            .detail td { padding: 0 0.7mm 0.2mm 2.6mm; }
+            .notes { margin-top: 0.2mm; }
+            .note { padding: 0.4mm 1.2mm; font-size: 8pt; }
+        }
+        </style>
+        """;
+
+    private const string TwoColumnStyles = """
+        <style>
+        .columns { display: grid; align-items: start; }
+        .columns-2 { grid-template-columns: 1fr 1fr; column-gap: 5mm; }
+        .columns-3 { grid-template-columns: 1fr 1fr 1fr; column-gap: 3.5mm; }
+        .column { min-width: 0; }
+        </style>
+        """;
+
+    // Per-laboratory presentation of the saved rows: the band for rows the panel leaves unsectioned, the
+    // band and tests that lead a composite panel, the printed column count, whether reference ranges sit
+    // under the test name instead of a column, and the clinical reading order of the section bands.
+    private sealed record ReportLayout(string DefaultGroup, string LeadGroup, string[] LeadTests, int Columns,
+        bool InlineReference, string[] MergeSections, string[] GroupOrder);
+
+    private static ReportLayout LayoutFor(string laboratoryCode) => laboratoryCode switch
     {
-        var compactReferences = laboratoryCode is "LABCLCH" or "LABHEMA" or "LABHGB";
-        var hasUnit = laboratoryCode != "LABURIA" && rows.Any(row => !string.IsNullOrWhiteSpace(row.Unit));
-        var hasReferenceRange = rows.Any(row => !string.IsNullOrWhiteSpace(row.ReferenceRange));
-        var hasDetails = rows.Any(row => !string.IsNullOrWhiteSpace(row.Description) || !string.IsNullOrWhiteSpace(row.AfbField));
-        var columns = 2 + (hasUnit ? 1 : 0) + (hasReferenceRange ? 1 : 0) + (hasDetails ? 1 : 0);
-        html.Append("<table aria-label=\"Saved laboratory results\"");
-        if (compactReferences) html.Append(" data-compact-ranges=\"true\"");
-        html.Append("><thead><tr><th scope=\"col\">Test</th><th scope=\"col\">Result</th>");
-        if (hasUnit) html.Append("<th scope=\"col\">Unit</th>");
-        if (hasReferenceRange) html.Append("<th scope=\"col\">REFERENCE RANGE</th>");
-        if (hasDetails) html.Append("<th scope=\"col\">Description / AFB</th>");
-        html.Append("</tr></thead><tbody>");
-        string? section = null;
+        "LABURIA" => new("Microscopic Examination", string.Empty, [], 2, false, [],
+            ["Physical Examination", "Chemical Reaction", "Microscopic Examination", "Cast", "Crystals", "Others"]),
+        // The maternal composite borrows rows from four panels and saves only haemoglobin, the three screening
+        // assays and glucose without a section, so those lead the slip. Casts, crystals and other findings are
+        // microscopy, and the composite has no room to band them separately.
+        "LABMAHP" => new("Microscopic Examination", "General Findings",
+            ["Hemoglobin", "HBsAg (Hepatitis B Surface Antigen)", "Blood Type", "Rapid Syphilis Test", "Random Blood Glucose"],
+            3, true, ["Cast", "Crystals", "Others"],
+            ["General Findings", "Physical Examination", "Chemical Reaction", "Microscopic Examination"]),
+        "LABHEMA" or "LABHGB" => new("Blood Count", string.Empty, [], 2, false, [], ["Blood Count", "Leukocyte differential"]),
+        "LABSTOE" => new("Microscopic Examination", string.Empty, [], 1, false, [], ["Physical Examination", "Microscopic Examination"]),
+        _ => new(string.Empty, string.Empty, [], 1, false, [], [])
+    };
+
+    private static void AppendFindings(StringBuilder html, IReadOnlyList<LabTestRow> rows, LabEntryRecord entry)
+    {
+        var layout = LayoutFor(entry.LaboratoryCode);
+        var treatment = rows.FirstOrDefault(row => Is(row.Test, "ONGOING TREATMENT"));
+        if (treatment is not null)
+            html.Append("<div class=\"clinical\"><span class=\"label\">Ongoing Treatment</span><span class=\"value\">")
+                .Append(Encode(treatment.Result)).Append("</span></div>");
+        var notes = new List<LabTestRow>();
+        var panels = new List<LabTestRow>();
         foreach (var row in rows)
         {
-            // Each section heading is printed once above its tests instead of on every row.
-            if (!string.IsNullOrEmpty(row.Section) && row.Section != section)
-                html.Append("<tr class=\"group\"><th scope=\"rowgroup\" colspan=\"").Append(columns).Append("\" class=\"value\">")
-                    .Append(Encode(row.Section)).Append("</th></tr>");
-            section = row.Section;
-            var labelTag = laboratoryCode == "LABCLCH" && LaboratoryCategory.HasBoldRemarks(laboratoryCode, row.Test) ? "strong" : "span";
-            html.Append("<tr><td><").Append(labelTag).Append(" class=\"value\">").Append(Encode(row.Test))
-                .Append("</").Append(labelTag).Append("></td>");
-            html.Append("<td class=\"value").Append(row.RangePosition switch { < 0 => " below", > 0 => " above", _ => string.Empty });
-            if (BoldRemarksValue(laboratoryCode, row.Test)) html.Append(" remarks-value");
-            var pregnancy = laboratoryCode == "LABURIA" && row.Test.Trim().Equals("PREGNANCY TEST", StringComparison.OrdinalIgnoreCase);
-            html.Append("\">");
-            if (pregnancy) html.Append("<strong>");
-            html.Append(Encode(row.Result));
-            if (pregnancy) html.Append("</strong>");
-            html.Append("</td>");
-            if (hasUnit) AppendCell(html, row.Unit);
-            if (hasReferenceRange)
-            {
-                if (compactReferences)
-                    html.Append("<td class=\"reference-range\">").Append(ReferenceRangeHtml(row.ReferenceRange)).Append("</td>");
-                else AppendCell(html, row.ReferenceRange);
-            }
-            if (hasDetails)
-            {
-                html.Append("<td>");
-                AppendDetail(html, "Description", row.Description);
-                AppendDetail(html, "AFB", row.AfbField);
-                html.Append("</td>");
-            }
-            html.Append("</tr>");
+            if (row == treatment) continue;
+            // Pregnancy is a separate assay rather than a microscopy finding, and remarks is a free-text note;
+            // both read better as labelled statements below the panels.
+            if (LaboratoryCategory.IsRemarks(row.Test) || Is(row.Test, "PREGNANCY TEST")) notes.Add(row);
+            else panels.Add(row);
         }
-        if (rows.Count == 0)
-            html.Append("<tr><td colspan=\"").Append(columns).Append("\">No Test Results Entered.</td></tr>");
+        var groups = GroupRows(panels, layout);
+        var columns = SplitColumns(groups, layout);
+        // Every printed column shows the same set of value columns so the halves stay aligned as one table.
+        var flags = new ColumnFlags(panels.Any(row => !string.IsNullOrWhiteSpace(row.Unit)),
+            panels.Any(row => !string.IsNullOrWhiteSpace(row.ReferenceRange)) && !layout.InlineReference,
+            panels.Any(row => row.RangePosition != 0));
+        var multi = columns.Count > 1;
+        if (multi) html.Append("<div class=\"columns columns-").Append(columns.Count).Append("\">");
+        foreach (var column in columns)
+        {
+            if (multi) html.Append("<div class=\"column\">");
+            AppendResults(html, column, layout, flags, entry);
+            if (multi) html.Append("</div>");
+        }
+        if (multi) html.Append("</div>");
+        AppendNotes(html, notes, entry.LaboratoryCode, flags.HasFlag);
+    }
+
+    private sealed record ColumnFlags(bool HasUnit, bool HasReference, bool HasFlag);
+
+    // Fills each printed column with an equal share of the rendered lines, continuing a section band into
+    // the next column when it runs out of room. Reading order is kept, and the tallest column decides how
+    // much of the half sheet the findings need.
+    private static List<List<RowGroup>> SplitColumns(List<RowGroup> groups, ReportLayout layout)
+    {
+        if (layout.Columns <= 1) return [groups];
+        var lines = groups.SelectMany(group => group.Rows.Select(row => (group.Title, Row: row))).ToArray();
+        if (lines.Length < layout.Columns * 4) return [groups];
+        var prefix = new double[lines.Length + 1];
+        for (var index = 0; index < lines.Length; index++)
+            prefix[index + 1] = prefix[index] + LineCost(lines[index].Row, layout)
+                + (BandCost(lines, index) ? 1 : 0);
+        var bounds = new List<int> { 0 };
+        for (int column = 1, start = 0; column < layout.Columns; column++)
+        {
+            var want = prefix[lines.Length] * column / layout.Columns;
+            var best = start + 1; var bestGap = double.MaxValue;
+            for (var index = start + 1; index <= lines.Length - (layout.Columns - column); index++)
+            {
+                // Prefer a cut that opens a fresh band, so a section is only repeated when that costs balance.
+                var gap = Math.Abs(prefix[index] - want) +
+                    (lines[index].Title.Length > 0 && lines[index].Title != lines[index - 1].Title ? 0 : 0.5);
+                if (gap >= bestGap) continue;
+                bestGap = gap; best = index;
+            }
+            bounds.Add(best); start = best;
+        }
+        bounds.Add(lines.Length);
+        return bounds.Take(bounds.Count - 1).Select((from, column) => ToGroups(lines[from..bounds[column + 1]])).ToList();
+    }
+
+    private static bool BandCost((string Title, LabTestRow Row)[] lines, int index) => index > 0
+        && lines[index].Title.Length > 0 && lines[index].Title != lines[index - 1].Title;
+
+    private static List<RowGroup> ToGroups((string Title, LabTestRow Row)[] slice)
+    {
+        var groups = new List<RowGroup>();
+        foreach (var (title, row) in slice)
+        {
+            if (groups.Count > 0 && groups[^1].Title == title) groups[^1].Rows.Add(row);
+            else groups.Add(new RowGroup(title, [row]));
+        }
+        return groups;
+    }
+
+    // Long test names and an inline reference each take a second printed line, and a saved description or
+    // AFB field adds its own sub-line, so a plain row count would leave the columns visibly uneven.
+    private static double LineCost(LabTestRow row, ReportLayout layout) => 1
+        + (row.Test.Trim().Length > 20 ? 0.7 : 0)
+        + (layout.InlineReference && !string.IsNullOrWhiteSpace(row.ReferenceRange) ? 0.8 : 0)
+        + (!string.IsNullOrEmpty(row.Description) || !string.IsNullOrEmpty(row.AfbField) ? 1 : 0);
+
+    private sealed record RowGroup(string Title, List<LabTestRow> Rows);
+
+    private static List<RowGroup> GroupRows(IReadOnlyList<LabTestRow> rows, ReportLayout layout)
+    {
+        var ordered = new List<RowGroup>();
+        var byTitle = new Dictionary<string, RowGroup>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in rows)
+        {
+            var title = row.Section.Trim();
+            if (title.Length == 0)
+                title = layout.LeadTests.Any(test => Is(row.Test, test)) && layout.LeadGroup.Length > 0
+                    ? layout.LeadGroup : layout.DefaultGroup;
+            else if (layout.MergeSections.Any(section => Is(title, section))) title = layout.DefaultGroup;
+            if (!byTitle.TryGetValue(title, out var group))
+            {
+                group = new RowGroup(title, []);
+                byTitle[title] = group;
+                ordered.Add(group);
+            }
+            group.Rows.Add(row);
+        }
+        if (layout.GroupOrder.Length == 0) return ordered;
+        // Declared bands lead, saved sections follow in their recorded order, and unknown ones never disappear.
+        return ordered
+            .Select((group, index) => (group, index))
+            .OrderBy(item => Rank(item.group.Title, layout.GroupOrder)).ThenBy(item => item.index)
+            .Select(item => item.group).ToList();
+    }
+
+    private static int Rank(string title, string[] order)
+    {
+        var index = Array.FindIndex(order, candidate => candidate.Equals(title, StringComparison.OrdinalIgnoreCase));
+        return index < 0 ? order.Length : index;
+    }
+
+    // One table per printed column: a shared header row and a band row for each saved section. A composite
+    // panel writes its unit and reference under the test name instead of in separate columns, which is what
+    // keeps the maternal slip inside the half-sheet budget.
+    private static void AppendResults(StringBuilder html, IReadOnlyList<RowGroup> groups, ReportLayout layout,
+        ColumnFlags flags, LabEntryRecord entry)
+    {
+        var inline = layout.InlineReference;
+        var hasUnit = flags.HasUnit && !inline;
+        var referenceColumn = flags.HasReference && !inline;
+        // A narrow column cannot hold a "FLAG" heading, so the letter rides beside the finding instead.
+        var hasFlag = flags.HasFlag && !inline;
+        var span = 2 + (hasUnit ? 1 : 0) + (referenceColumn ? 1 : 0) + (hasFlag ? 1 : 0);
+        html.Append("<table class=\"findings\" aria-label=\"Saved laboratory results\"><colgroup>");
+        AppendWidths(html, hasUnit, referenceColumn, hasFlag, inline);
+        html.Append("</colgroup><thead><tr><th scope=\"col\">TEST</th><th scope=\"col\">RESULT</th>");
+        if (hasUnit) html.Append("<th scope=\"col\">UNIT</th>");
+        if (referenceColumn) html.Append("<th scope=\"col\">REFERENCE RANGE</th>");
+        if (hasFlag) html.Append("<th scope=\"col\" class=\"flag-head\">FLAG</th>");
+        html.Append("</tr></thead><tbody>");
+        foreach (var group in groups)
+        {
+            if (group.Title.Length > 0)
+                html.Append("<tr class=\"band\"><td colspan=\"").Append(span).Append("\">")
+                    .Append(Encode(group.Title)).Append("</td></tr>");
+            foreach (var row in group.Rows)
+            {
+                html.Append("<tr><td class=\"test\" data-test=\"").Append(Encode(row.Test)).Append("\">")
+                    .Append(Encode(row.Test));
+                if (inline)
+                {
+                    var reference = ReferenceFor(row, entry.Sex);
+                    if (reference.Length > 0)
+                        html.Append("<span class=\"reference-text\">").Append(Encode(reference)).Append("</span>");
+                }
+                html.Append("</td>");
+                html.Append("<td class=\"finding value").Append(row.RangePosition switch { < 0 => " below", > 0 => " above", _ => string.Empty });
+                if (BoldRemarksValue(entry.LaboratoryCode, row.Test)) html.Append(" remarks-value");
+                html.Append("\">").Append(Encode(row.Result));
+                if (inline)
+                {
+                    if (row.RangePosition != 0)
+                        html.Append(" <span class=\"").Append(row.RangePosition < 0 ? "flag-low" : "flag-high").Append("\">")
+                            .Append(row.RangePosition < 0 ? 'L' : 'H').Append("</span>");
+                    if (!string.IsNullOrWhiteSpace(row.Unit))
+                        html.Append(" <span class=\"unit-inline\">").Append(Encode(row.Unit)).Append("</span>");
+                }
+                html.Append("</td>");
+                if (hasUnit) html.Append("<td class=\"unit value\">").Append(Encode(row.Unit)).Append("</td>");
+                if (referenceColumn)
+                    html.Append("<td class=\"reference\"><span class=\"reference-text\">")
+                        .Append(ReferenceRangeHtml(row.ReferenceRange)).Append("</span></td>");
+                if (hasFlag) AppendFlag(html, row);
+                html.Append("</tr>");
+                AppendDetail(html, row, span);
+            }
+        }
         html.Append("</tbody></table>");
     }
+
+    private static void AppendWidths(StringBuilder html, bool hasUnit, bool hasReference, bool hasFlag, bool inlineReference)
+    {
+        var weights = new List<(string Name, double Weight)>
+        {
+            ("test", inlineReference ? 55 : hasReference || hasUnit ? 32 : 46),
+            ("finding", inlineReference ? 45 : 16)
+        };
+        if (hasUnit) weights.Add(("unit", 9));
+        if (hasReference) weights.Add(("reference", 24));
+        if (hasFlag) weights.Add(("flag", 8));
+        var total = weights.Sum(weight => weight.Weight);
+        foreach (var (name, weight) in weights)
+            html.Append("<col class=\"col-").Append(name).Append("\" style=\"width:")
+                .Append((100 * weight / total).ToString("0.######", CultureInfo.InvariantCulture)).Append("%\">");
+    }
+
+    private static void AppendFlag(StringBuilder html, LabTestRow row) => html.Append(row.RangePosition switch
+    {
+        < 0 => "<td class=\"flag flag-low\" aria-label=\"Below reference range\">L</td>",
+        > 0 => "<td class=\"flag flag-high\" aria-label=\"Above reference range\">H</td>",
+        _ => "<td class=\"flag\"></td>"
+    });
+
+    private static void AppendDetail(StringBuilder html, LabTestRow row, int span)
+    {
+        if (string.IsNullOrEmpty(row.Description) && string.IsNullOrEmpty(row.AfbField)) return;
+        html.Append("<tr class=\"detail\"><td colspan=\"").Append(span).Append("\">");
+        var first = true;
+        foreach (var (label, value) in new[] { ("Description", row.Description), ("AFB Field", row.AfbField) })
+        {
+            if (value.Length == 0) continue;
+            if (!first) html.Append(" &nbsp;&middot;&nbsp; ");
+            first = false;
+            html.Append("<span class=\"detail-label\">").Append(Encode(label)).Append("</span>")
+                .Append("<span class=\"value\">").Append(Encode(value)).Append("</span>");
+        }
+        html.Append("</td></tr>");
+    }
+
+    private static void AppendNotes(StringBuilder html, IReadOnlyList<LabTestRow> notes, string laboratoryCode, bool legend)
+    {
+        if (notes.Count == 0)
+        {
+            AppendLegend(html, legend);
+            return;
+        }
+        html.Append("<section class=\"notes\" aria-label=\"Saved laboratory notes\">");
+        // The flag key rides inside the same bordered block so a dense composite panel does not spend a
+        // separate line on it.
+        if (legend)
+            html.Append("<div class=\"note legend\">").Append(LegendKey).Append("</div>");
+        foreach (var row in notes)
+        {
+            var pregnancy = Is(row.Test, "PREGNANCY TEST");
+            html.Append("<div class=\"note\"><span class=\"note-label\">").Append(Encode(row.Test)).Append("</span>")
+                .Append("<span class=\"value");
+            if (BoldRemarksValue(laboratoryCode, row.Test)) html.Append(" remarks-value");
+            html.Append('"');
+            if (pregnancy) html.Append(" data-pregnancy=\"true\"><strong>");
+            else html.Append('>');
+            html.Append(Encode(row.Result));
+            if (pregnancy) html.Append("</strong>");
+            html.Append("</span></div>");
+        }
+        html.Append("</section>");
+    }
+
+    private const string LegendKey = "<span class=\"flag-low\">L</span> below reference range &nbsp; " +
+        "<span class=\"flag-high\">H</span> above reference range";
+
+    private static void AppendLegend(StringBuilder html, bool legend)
+    {
+        if (legend) html.Append("<p class=\"legend\">").Append(LegendKey).Append("</p>");
+    }
+
+    private static bool Is(string test, string name) => test.Trim().Equals(name, StringComparison.OrdinalIgnoreCase);
 
     private static string AgeAndSex(LabEntryRecord entry)
     {
@@ -215,357 +466,44 @@ public static class LabReportHtml
     private static bool HasEntry(LabTestRow row) =>
         !string.IsNullOrWhiteSpace(row.Result) || !string.IsNullOrWhiteSpace(row.Description) || !string.IsNullOrWhiteSpace(row.AfbField);
 
-    // Gram stain and clinical chemistry print the remarks box like the paper form: the label is bold, the typed finding is not.
+    // Clinical chemistry and gram stain print the remarks box like the paper form: the label is bold, the typed finding is not.
     private static bool BoldRemarksValue(string laboratoryCode, string test) =>
         LaboratoryCategory.HasBoldRemarks(laboratoryCode, test) && laboratoryCode is not ("LABGRAM" or "LABCLCH");
 
-    private static bool TryAppendWorksheet(StringBuilder html, LabEntryRecord entry)
+    private static string[] ReferenceParts(string value) =>
+        System.Text.RegularExpressions.Regex.Split(value, @"\r\n|\r|\n|[ \t]{2,}(?=[A-Za-z][A-Za-z -]*:)")
+            .Select(part => part.Trim()).Where(part => part.Length > 0).ToArray();
+
+    private static string ReferenceRangeHtml(string value) => Encode(string.Join(" | ", ReferenceParts(value)));
+
+    // A composite slip has no room for the whole printed pair, so it shows the range that applies to this
+    // patient; a saved line with no sex prefix is kept in full.
+    private static string ReferenceFor(LabTestRow row, string sex)
     {
-        var category = LaboratoryCategory.All.FirstOrDefault(item => item.Code == entry.LaboratoryCode);
-        if (category is null || category.SheetName.Length == 0) return false;
-        try
-        {
-            var fields = category.Fields;
-            // Metadata is not persisted. Recognize only the complete, unique saved test set, never its order or display-only column.
-            var tests = entry.Results.Select(row => row.Test).ToArray();
-            if (fields.Count == 0 || tests.Distinct(StringComparer.Ordinal).Count() != tests.Length) return false;
-            var saved = entry.Results.ToDictionary(row => row.Test, StringComparer.Ordinal);
-            // Panels gained a remarks line after earlier entries were recorded; those entries keep their layout
-            // and print without the line rather than falling back to the plain result table.
-            var missingRemarks = fields
-                .Where(field => LaboratoryCategory.IsRemarks(field.Test) && !saved.ContainsKey(field.Test))
-                .Select(field => field.Test).ToHashSet(StringComparer.Ordinal);
-            var known = fields.Select(field => field.Test).ToHashSet(StringComparer.Ordinal);
-            if (saved.Count != fields.Count - missingRemarks.Count ||
-                fields.Any(field => !missingRemarks.Contains(field.Test) && !saved.ContainsKey(field.Test)) ||
-                !known.IsSupersetOf(saved.Keys)) return false;
-            var worksheet = RenderWorksheet(category, fields, saved, missingRemarks, entry);
-            html.Append(worksheet);
-            return true;
-        }
-        catch (InvalidDataException) { return false; }
-        catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-        catch (System.Xml.XmlException) { return false; }
-        catch (FormatException) { return false; }
-        catch (KeyNotFoundException) { return false; }
-        // Missing or unusable bundled workbooks must not prevent printing the original saved rows.
+        var parts = ReferenceParts(row.ReferenceRange);
+        return sex.Trim().Length > 0
+            ? parts.FirstOrDefault(part => part.StartsWith(sex.Trim(), StringComparison.OrdinalIgnoreCase)) ?? string.Join(" | ", parts)
+            : string.Join(" | ", parts);
     }
 
-    private static string RenderWorksheet(LaboratoryCategory category, IReadOnlyList<LaboratoryField> fields,
-        IReadOnlyDictionary<string, LabTestRow> saved, IReadOnlySet<string> missingRemarks, LabEntryRecord entry)
+    private static void AppendFields(StringBuilder html, params (string Label, string Value)[] fields) =>
+        AppendFields(html, fields.Select(field => (field.Label, field.Value, 12 / fields.Length, false)).ToArray());
+
+    private static void AppendFields(StringBuilder html, params (string Label, string Value, int Span, bool Bold)[] fields)
     {
-        const int firstRow = 13;
-        var lastRow = category.Code switch
+        // Twelve logical columns allow single, two-, three- and four-field rows without uneven table columns.
+        html.Append("<tr>");
+        foreach (var (label, value, span, bold) in fields)
         {
-            "LABCLCH" => 28, "LABHEMA" or "LABHGB" => 26, "LABURIA" => 29,
-            "LABSTOE" => 21, "LABASSS" => 23, "LABIMSER" => 22, "LABGRAM" => 17, _ => 20
-        };
-        var compactReferences = category.Code is "LABCLCH" or "LABHEMA" or "LABHGB";
-        var omittedRows = compactReferences
-            ? fields.SelectMany(field => field.ReferenceCells.Skip(1)).Select(address => ParseAddress(address).Row).ToHashSet()
-            : [];
-        if (category.Code == "LABASSS") omittedRows.Add(14);
-        var remarksRows = fields.Where(field => missingRemarks.Contains(field.Test))
-            .Select(field => ParseAddress(field.LabelCell).Row).ToHashSet();
-        foreach (var row in remarksRows) omittedRows.Add(row);
-        var columnCount = category.Code switch { "LABHEMA" or "LABHGB" or "LABURIA" => 6, "LABSTOE" => 5, _ => 4 };
-        var sheet = category.Worksheet;
-        var merges = sheet.Merges.Select(ParseMerge).Where(merge => merge.FirstRow >= firstRow && merge.LastRow <= lastRow &&
-            merge.FirstColumn >= 1 && merge.LastColumn <= columnCount).ToList();
-        if (category.Code == "LABIMSER")
-        {
-            // Rows 21 and 22 were workbook footers. Replace their signature merges with test label/result rows.
-            merges.RemoveAll(merge => merge.LastRow >= 21);
-            merges.Add(new WorksheetMerge(1, 21, 3, 21));
-            merges.Add(new WorksheetMerge(1, 22, 3, 22));
+            html.Append("<td colspan=\"").Append(span).Append("\"><span class=\"label\">")
+                .Append(Encode(label)).Append("</span><span class=\"value\">");
+            if (bold) html.Append("<strong>");
+            html.Append(Encode(value));
+            if (bold) html.Append("</strong>");
+            html.Append("</span></td>");
         }
-        if (category.Code == "LABSTOE")
-        {
-            // The fecalysis form simply ends after cell structure, so the remarks line copies the label/result
-            // spans of the rows above it: A:B for the test name, C:D for the note and E keeps the unit column.
-            merges.Add(new WorksheetMerge(1, 21, 2, 21));
-            merges.Add(new WorksheetMerge(3, 21, 4, 21));
-        }
-        if (category.Code == "LABSTOE" && saved["DIRECT FECAL SMEAR"].Unit != saved["DIRECT FECAL SMEAR (additional)"].Unit)
-        {
-            // A shared unit cell would incorrectly apply the first smear's unit to the second (even if blank).
-            merges.RemoveAll(merge => merge.Contains(5, 17) && merge.Contains(5, 18));
-        }
-        if (category.Code == "LABASSS")
-        {
-            merges.RemoveAll(merge => merge.FirstRow == 13);
-            merges.Add(new WorksheetMerge(2, 13, 4, 13));
-            // Row 23 is blank paper below the RESULT line; it borrows the ongoing-treatment row's spans.
-            merges.Add(new WorksheetMerge(1, 23, 2, 23));
-            merges.Add(new WorksheetMerge(3, 23, 4, 23));
-        }
-        if (category.Code == "LABHEMA")
-        {
-            merges.RemoveAll(merge => merge.Contains(5, 25) || merge.FirstRow == 21 && merge.LastRow == 22);
-            merges.Add(new WorksheetMerge(5, 21, 6, 21));
-            merges.Add(new WorksheetMerge(4, 24, 6, 24));
-        }
-        if (category.Code == "LABURIA")
-            // The parasites statement takes the spacer row under its label, with the finding column beside it.
-            merges.Add(new WorksheetMerge(5, 15, 6, 15));
-        string Anchor(string address)
-        {
-            var (column, row) = ParseAddress(address);
-            var merge = merges.FirstOrDefault(item => item.Contains(column, row));
-            return merge == default ? address : Address(merge.FirstColumn, merge.FirstRow);
-        }
-
-        var cells = sheet.Cells.Where(cell =>
-        {
-            var (column, row) = ParseAddress(cell.Key);
-            return row >= firstRow && row <= lastRow && column <= columnCount;
-        }).ToDictionary(cell => cell.Key, cell => cell.Value, StringComparer.Ordinal);
-        var labels = fields.Select(field => field.LabelCell).ToHashSet(StringComparer.Ordinal);
-        var staticCells = new HashSet<string>(labels, StringComparer.Ordinal);
-        staticCells.UnionWith(category.Code switch
-        {
-            "LABCLCH" => new[] { "A13", "B13", "C13" },
-            "LABHEMA" or "LABHGB" => ["C13", "F13", "A18"],
-            "LABURIA" => ["A13", "A18", "A22", "E16", "E23"],
-            "LABSTOE" => ["A13", "C13", "E13", "A14"],
-            "LABASSS" => ["A15", "B15", "C15", "D15"],
-            "LABGRAM" => [],
-            _ => ["A13", "D13"]
-        });
-        // Only known labels are static; every other workbook cell may contain a sample finding and must be cleared.
-        foreach (var address in cells.Keys.ToArray())
-            if (!staticCells.Contains(address)) cells[address] = string.Empty;
-        var markup = new Dictionary<string, string>(StringComparer.Ordinal);
-        void SetText(string address, string value) => cells[Anchor(address)] = value;
-        void SetMarkup(string address, string value) => markup[Anchor(address)] = value;
-
-        if (category.Code == "LABHEMA")
-        {
-            SetText("A13", "TEST");
-            SetText("B13", "RESULT");
-            SetText("C13", "REFERENCE RANGE");
-            SetText("D13", "TEST");
-            SetText("E13", "RESULT");
-            SetText("F13", "REFERENCE RANGE");
-        }
-
-        if (category.SheetName == "SERO")
-        {
-            for (var row = 14; row <= lastRow; row++) SetText("A" + row, string.Empty);
-            foreach (var field in fields) SetText(field.LabelCell, field.Test);
-        }
-        // Only some paper forms already print a remarks line; the others need the label written in the
-        // colon style their surrounding rows use, otherwise the saved finding would appear unlabelled.
-        foreach (var field in fields.Where(field => LaboratoryCategory.IsRemarks(field.Test) && !missingRemarks.Contains(field.Test)))
-            if (sheet.Cell(field.LabelCell).Length == 0)
-                SetText(field.LabelCell, category.Code is "LABURIA" or "LABASSS" ? "REMARKS:" : "REMARKS");
-        // Urinalysis moved mucus threads and epithelial cells into the left half's blank rows, which carry no
-        // workbook text of their own, so their labels are written the same colon style as the rows around them.
-        foreach (var field in fields.Where(field => category.Code == "LABURIA" && !LaboratoryCategory.IsRemarks(field.Test)
-                        && sheet.Cell(field.LabelCell).Length == 0))
-            SetText(field.LabelCell, field.Test + ":");
-        foreach (var field in fields)
-        {
-            // An entry recorded before its panel gained the remarks line prints that line as blank.
-            var row = saved.TryGetValue(field.Test, out var stored) ? stored : new LabTestRow { Test = field.Test };
-            var result = new StringBuilder();
-            var color = row.RangePosition switch { < 0 => " below", > 0 => " above", _ => string.Empty };
-            var pregnancy = category.Code == "LABURIA" && field.Test == "PREGNANCY TEST";
-            var resultTag = pregnancy ? "strong" : "span";
-            result.Append('<').Append(resultTag).Append(" class=\"value").Append(color);
-            if (BoldRemarksValue(category.Code, row.Test)) result.Append(" remarks-value");
-            result.Append("\">").Append(Encode(row.Result)).Append("</").Append(resultTag).Append('>');
-            if (category.Code == "LABSTOE")
-                SetText(field.ResultCell == "C20" ? "E19" : "E" + ParseAddress(field.ResultCell).Row, row.Unit);
-            else if (category.Code != "LABURIA" && row.Unit.Length > 0)
-                result.Append(" <span class=\"unit value\">").Append(Encode(row.Unit)).Append("</span>");
-            if (field.DescriptionCell is { } description) SetText(description, row.Description);
-            // A urinalysis row without a remarks line of its own keeps none: a note saved while Pus Cells still
-            // had one would otherwise print under the finding and break its pairing with the Crystals half.
-            else if (category.Code != "LABURIA") AppendDetail(result, "Description", row.Description);
-            if (field.AfbCell is { } afb) SetText(afb, row.AfbField);
-            else AppendDetail(result, "AFB", row.AfbField);
-            if (row.Section.Length > 0 && row.Section != field.Section) AppendDetail(result, "Section", row.Section);
-            if (field.ReferenceCells.Length == 0) AppendDetail(result, "Reference range", row.ReferenceRange);
-            else if (compactReferences) SetMarkup(field.ReferenceCells[0], ReferenceRangeHtml(row.ReferenceRange));
-            else
-            {
-                // Preserve saved references; current workbook limits must never replace historical values.
-                var lines = row.ReferenceRange.Split('\n');
-                for (var index = 0; index < field.ReferenceCells.Length; index++)
-                    SetText(field.ReferenceCells[index], index >= lines.Length ? string.Empty :
-                        index == field.ReferenceCells.Length - 1 ? string.Join("\n", lines.Skip(index)) : lines[index]);
-            }
-            var remarks = category.Code == "LABHEMA" && field.Test == "REMARKS";
-            var resultAddress = pregnancy ? "F28" : remarks ? "D24"
-                : !compactReferences && entry.Sex.Equals("Female", StringComparison.OrdinalIgnoreCase) && field.FemaleCell is { } female
-                    ? female : field.ResultCell;
-            SetMarkup(resultAddress, remarks
-                ? "<span class=\"remarks-line\">" + Encode(cells.GetValueOrDefault("D24")) + " " + result + "</span>"
-                : category.Code == "LABASSS" && field.Test == "ONGOING TREATMENT"
-                    ? "<div class=\"treatment-result\"><span class=\"treatment-offset\" aria-hidden=\"true\">DESCRIPTIO</span><div>" + result + "</div></div>"
-                    : result.ToString());
-        }
-
-        var html = new StringBuilder("<table class=\"worksheet\" aria-label=\"Saved laboratory results\" data-sheet=\"");
-        html.Append(Encode(category.SheetName)).Append('"');
-        if (compactReferences) html.Append(" data-compact-ranges=\"true\"");
-        html.Append("><colgroup>");
-        var widths = Enumerable.Range(1, columnCount).Select(column => sheet.ColumnWidths.GetValueOrDefault(column, 8.43)).ToArray();
-        if (category.Code == "LABASSS")
-        {
-            // The BACTERIOLOGICAL INDEX heading is longer than its workbook column, and DESCRIPTION is the only column with room to spare.
-            widths[1] -= 7;
-            widths[2] += 7;
-        }
-        if (category.Code == "LABCLCH")
-        {
-            // The centered CLINICAL CHEMISTRY title begins above the reference column after its 1 mm cell padding.
-            widths[1] = widths.Skip(2).Sum() * (0.4 / 0.6) - widths[0];
-        }
-        if (category.Code is "LABIMSER" or "LABSTOE")
-        {
-            // The RESULT column opens under the patient block's "Specimen:" label. The wide spacer column before it
-            // gives up the slack and RESULT takes it back, so the table keeps its full width.
-            const double TableWidthPx = 755.52;
-            const double ResultLeftPx = 378.48;
-            var resultIndex = category.Code == "LABIMSER" ? 3 : 2;
-            var total = widths.Sum();
-            var deltaUnits = (widths.Take(resultIndex).Sum() / total * TableWidthPx - ResultLeftPx) * total / TableWidthPx;
-            widths[1] -= deltaUnits;
-            widths[resultIndex] += deltaUnits;
-        }
-        var totalWidth = widths.Sum();
-        foreach (var width in widths)
-        {
-            if (compactReferences && category.Code != "LABCLCH") html.Append("<col>");
-            else html.Append("<col style=\"width:").Append((100 * width / totalWidth).ToString("0.######", CultureInfo.InvariantCulture)).Append("%\">");
-        }
-        html.Append("</colgroup><tbody>");
-        // Urinalysis and hematology print their two halves as independent lanes: each side keeps only the workbook
-        // rows that carry a label or a finding, and the section headings join the first finding of their group.
-        var lanes = category.Code switch
-        {
-            "LABURIA" => UrinalysisLanes(),
-            "LABHEMA" => HematologyLanes(),
-            _ => Enumerable.Range(firstRow, lastRow - firstRow + 1)
-                .Where(row => !omittedRows.Contains(row)).Select(row => (Left: (int?)row, Right: (int?)row, Heading: (int?)null)).ToList()
-        };
-        if (category.Code is "LABURIA" or "LABHEMA")
-            lanes.RemoveAll(lane => (lane.Left is { } left && remarksRows.Contains(left))
-                || (lane.Right is { } right && remarksRows.Contains(right)));
-        for (var lane = 0; lane < lanes.Count; lane++)
-        {
-            var (leftRow, rightRow, headingRow) = lanes[lane];
-            var row = leftRow ?? rightRow ?? firstRow;
-            var outputRow = category.Code is "LABURIA" or "LABHEMA" ? firstRow + lane : row;
-            html.Append("<tr data-row=\"").Append(outputRow).Append('"');
-            if ((category.Code is "LABURIA" or "LABHEMA") && sheet.RowHeights.TryGetValue(row, out var height))
-                html.Append(" style=\"height:").Append(height.ToString("0.######", CultureInfo.InvariantCulture)).Append("pt\"");
-            html.Append('>');
-            for (var column = 1; column <= columnCount; column++)
-            {
-                var sourceRow = (category.Code is "LABURIA" or "LABHEMA") && column > 3 ? rightRow : leftRow;
-                if (sourceRow is null)
-                {
-                    html.Append("<td class=\"value\"></td>");
-                    continue;
-                }
-                // A heading lane puts the section label in column A and moves that line's own label into column B.
-                var headingCell = headingRow is { } heading
-                    ? column switch { 1 => Address(1, heading), 2 => Address(1, sourceRow.Value), _ => (string?)null }
-                    : null;
-                var address = headingCell ?? Address(column, sourceRow.Value);
-                var merge = headingCell is null ? merges.FirstOrDefault(item => item.Contains(column, sourceRow.Value)) : default;
-                if (merge != default && (column != merge.FirstColumn || sourceRow.Value != merge.FirstRow)) continue;
-                var header = category.Code == "LABASSS" ? row == 15 : category.Code is not ("LABGRAM" or "LABURIA") && row == 13;
-                var tag = header ? "th" : "td";
-                html.Append('<').Append(tag).Append(" data-cell=\"").Append(address).Append("\" class=\"value");
-                var boldLabel = category.Code switch
-                {
-                    "LABIMSER" => false,
-                    "LABURIA" => address != "E28",
-                    "LABCLCH" => address == "A28",
-                    "LABHEMA" => address == "D24",
-                    "LABSTOE" => false,
-                    "LABASSS" => row is < 16 or > 21,
-                    _ => true
-                };
-                if (labels.Contains(address) && boldLabel || category.Code == "LABSTOE" && address == "A14")
-                    html.Append(" worksheet-label");
-                html.Append('"');
-                if (category.Code == "LABURIA" && sheet.CellFormats.TryGetValue(address, out var format))
-                {
-                    // Right-lane labels share one vertical line: the pregnancy label right-aligns to "Oil Globules"
-                    // and its finding centres under the other findings instead of hugging the left edge.
-                    // The parasites statement borrows the REMARKS line's plain 9pt left-aligned look.
-                    var isStatement = address == "E15";
-                    var alignment = address == "E28" ? "right" : address == "F28" ? "center"
-                        : isStatement ? "left" : format.HorizontalAlignment;
-                    html.Append(" style=\"font-weight:").Append(format.Bold && address is not ("E28" or "E15") ? "bold" : "normal")
-                        .Append(";text-align:").Append(alignment).Append(";font-size:")
-                        .Append((isStatement ? 9 : format.FontSize).ToString("0.######", CultureInfo.InvariantCulture)).Append("pt\"");
-                }
-                if (merge.LastColumn > merge.FirstColumn) html.Append(" colspan=\"").Append(merge.LastColumn - merge.FirstColumn + 1).Append('"');
-                var rowSpan = merge.LastRow - merge.FirstRow + 1 - omittedRows.Count(omitted => omitted >= merge.FirstRow && omitted <= merge.LastRow);
-                if (rowSpan > 1) html.Append(" rowspan=\"").Append(rowSpan).Append('"');
-                html.Append('>').Append(markup.GetValueOrDefault(address) ?? Encode(cells.GetValueOrDefault(address)))
-                    .Append("</").Append(tag).Append('>');
-            }
-            html.Append("</tr>");
-        }
-        return html.Append("</tbody></table>").ToString();
+        html.Append("</tr>");
     }
-
-    private static List<(int? Left, int? Right, int? Heading)> UrinalysisLanes()
-    {
-        // Left row 21 is a workbook spacer and rows 18 and 22 only carry a section heading. Mucus threads and
-        // epithelial cells close the left half under pus cells, and the parasites statement takes the right half's
-        // own spacer row directly below its label.
-        (int? Row, int? Heading)[] left = [(13, null), (14, null), (15, null), (16, null), (19, 18), (20, null),
-            (23, 22), (24, null), (25, null), (27, null), (28, null), (17, null), (26, null)];
-        int[] right = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 15, 27, 28, 29];
-        var lanes = new List<(int? Left, int? Right, int? Heading)>();
-        for (var index = 0; index < Math.Max(left.Length, right.Length); index++)
-            lanes.Add((index < left.Length ? left[index].Row : null, index < right.Length ? right[index] : null,
-                index < left.Length ? left[index].Heading : null));
-        return lanes;
-    }
-
-    private static List<(int? Left, int? Right, int? Heading)> HematologyLanes()
-    {
-        int[] left = [13, 14, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26];
-        int[] right = [13, 14, 16, 17, 18, 19, 21, 24];
-        var lanes = new List<(int? Left, int? Right, int? Heading)>();
-        for (var index = 0; index < Math.Max(left.Length, right.Length); index++)
-            lanes.Add((index < left.Length ? left[index] : null, index < right.Length ? right[index] : null, null));
-        return lanes;
-    }
-
-    private readonly record struct WorksheetMerge(int FirstColumn, int FirstRow, int LastColumn, int LastRow)
-    {
-        public bool Contains(int column, int row) => column >= FirstColumn && column <= LastColumn && row >= FirstRow && row <= LastRow;
-    }
-
-    private static WorksheetMerge ParseMerge(string text)
-    {
-        var parts = text.Split(':');
-        var first = ParseAddress(parts[0]);
-        var last = ParseAddress(parts[^1]);
-        return new(first.Column, first.Row, last.Column, last.Row);
-    }
-
-    private static (int Column, int Row) ParseAddress(string address)
-    {
-        var column = 0;
-        var index = 0;
-        while (index < address.Length && address[index] is >= 'A' and <= 'Z')
-            column = column * 26 + address[index++] - 'A' + 1;
-        return (column, int.Parse(address.AsSpan(index), CultureInfo.InvariantCulture));
-    }
-
-    private static string Address(int column, int row) => ((char)('A' + column - 1)).ToString() + row.ToString(CultureInfo.InvariantCulture);
 
     private static void AppendSignatories(StringBuilder html, IReadOnlyList<LabSignatory> signatories, bool includeVerifier)
     {
@@ -601,42 +539,6 @@ public static class LabReportHtml
 
     private static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
     private static string Timestamp(DateTime timestamp) => timestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-
-    private static void AppendFields(StringBuilder html, params (string Label, string Value)[] fields) =>
-        AppendFields(html, fields.Select(field => (field.Label, field.Value, 12 / fields.Length, false)).ToArray());
-
-    private static void AppendFields(StringBuilder html, params (string Label, string Value, int Span, bool Bold)[] fields)
-    {
-        // Twelve logical columns allow single, two-, three- and four-field rows without uneven table columns.
-        html.Append("<tr>");
-        foreach (var (label, value, span, bold) in fields)
-        {
-            html.Append("<td colspan=\"").Append(span).Append("\"><span class=\"label\">")
-                .Append(Encode(label)).Append("</span><span class=\"value\">");
-            if (bold) html.Append("<strong>");
-            html.Append(Encode(value));
-            if (bold) html.Append("</strong>");
-            html.Append("</span></td>");
-        }
-        html.Append("</tr>");
-    }
-
-    private static void AppendCell(StringBuilder html, string value) =>
-        html.Append("<td class=\"value\">").Append(Encode(value)).Append("</td>");
-
-    private static string ReferenceRangeHtml(string value)
-    {
-        var parts = System.Text.RegularExpressions.Regex.Split(value, @"\r\n|\r|\n|[ \t]{2,}(?=[A-Za-z][A-Za-z -]*:)")
-            .Select(part => part.Trim()).Where(part => part.Length > 0);
-        return "<span class=\"reference-text\">" + Encode(string.Join(" | ", parts)) + "</span>";
-    }
-
-    private static void AppendDetail(StringBuilder html, string label, string value)
-    {
-        if (string.IsNullOrEmpty(value)) return;
-        html.Append("<div class=\"detail\"><span class=\"label\">").Append(Encode(label))
-            .Append("</span><span class=\"value\">").Append(Encode(value)).Append("</span></div>");
-    }
 
     private static void AppendLogo(StringBuilder html, string fileName, string alt)
     {

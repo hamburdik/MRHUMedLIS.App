@@ -92,14 +92,15 @@ public static class ReportWorkflowTests
                 foreach (var text in new[] { "Pathologist", LabSignatory.PathologistName, "aria-label=\"Examiner\"", "aria-label=\"Validator\"", "PRC License No. 0057095" })
                     Contains(html, text, "Signatory line");
                 Check(!html.Contains("Medical Technologist", StringComparison.Ordinal), "Unassigned staff lines do not invent a profession.");
-                var previous = -1;
-                foreach (var row in rows)
-                {
-                    var current = html.IndexOf(row.Test, StringComparison.Ordinal);
-                    Check(current > previous, "All saved rows must appear in their saved order, not a fresh template.");
-                    Contains(html, row.Result, "Saved result value");
-                    previous = current;
-                }
+                // Section bands group the slip by saved section, so the printed sequence need not match the raw
+                // saved sequence; what must hold is that the printed rows are exactly the saved rows.
+                var labels = System.Text.RegularExpressions.Regex.Matches(html, "data-test=\"([^\"]*)\"")
+                    .Select(match => match.Groups[1].Value).ToArray();
+                Equal(rows.Count, labels.Length, "Every saved row prints exactly once.");
+                Check(rows.Select(row => row.Test).OrderBy(test => test, StringComparer.Ordinal)
+                        .SequenceEqual(labels.OrderBy(test => test, StringComparer.Ordinal), StringComparer.Ordinal),
+                    "All saved rows must appear, not a fresh template.");
+                foreach (var row in rows) Contains(html, row.Result, "Saved result value");
             });
         await runner.RunAsync("Report HTML: all patient and result text is HTML encoded", () =>
         {
@@ -322,7 +323,7 @@ public static class ReportWorkflowTests
                 new() { Test = "Exclusive upper", Result = "200", UpperLimit = "<200" }
             });
             html = Html(entry);
-            foreach (var text in new[] { "<td class=\"value above\">4</td>", "<td class=\"value below\">0.5</td>", "<td class=\"value above\">200</td>", "Saved description", "Saved AFB" })
+            foreach (var text in new[] { "<td class=\"finding value above\">4</td>", "<td class=\"finding value below\">0.5</td>", "<td class=\"finding value above\">200</td>", "Saved description", "Saved AFB" })
                 Contains(html, text, "Saved result detail");
             Check(!html.Contains("<th scope=\"col\">REFERENCE RANGE</th>", StringComparison.Ordinal), "Empty reference-range column is hidden.");
             Check(!html.Contains("Entered", StringComparison.Ordinal), "Fixed limits are not printed as entered values.");
