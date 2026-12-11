@@ -29,8 +29,8 @@
     <None Include="../MSHCMedLIS.App/Database/LaboratoryEntryDatabase.sql" Link="Database/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../MSHCMedLIS.App/Database/LaboratoryCategoriesV3.sql" Link="Database/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../MSHCMedLIS.App/Database/SetupDatabase.ps1" Link="Database/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.13" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.13" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" />
   </ItemGroup>
 </Project>
