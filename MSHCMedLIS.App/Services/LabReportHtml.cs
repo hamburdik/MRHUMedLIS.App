@@ -7,6 +7,9 @@ namespace MSHCMedLIS.App.Services;
 
 public static class LabReportHtml
 {
+    // Every saved slip carries the application version so a printed report stays traceable to its build.
+    private static readonly string AppVersion = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(3);
+
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
 
     public static string Build(LabEntryRecord entry, bool includeVerifier)
@@ -16,7 +19,7 @@ public static class LabReportHtml
         var rows = saved.Where(HasEntry).ToList();
         var html = new StringBuilder(Styles);
         if (LayoutFor(entry.LaboratoryCode).Columns > 1) html.Append(TwoColumnStyles);
-        html.Append("</head><body><header>");
+        html.Append("</head><body><header><div class=\"version\">").Append(AppVersion).Append("</div>");
         AppendLogo(html, "MALUNGON.png", "Municipality of Malungon");
         html.Append("""
             <div class="letterhead"><p>Municipality of Malungon</p><p>Municipal Health Office</p>
@@ -56,7 +59,8 @@ public static class LabReportHtml
         @page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }
         * { box-sizing: border-box; }
         body { margin: 0; color: #111; background: #fff; font: 9pt "Segoe UI", Arial, sans-serif; line-height: 1.15; display: flex; flex-direction: column; }
-        header { display: flex; align-items: center; justify-content: space-between; gap: 6mm; margin: 0 4mm 1mm; }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 6mm; margin: 0 4mm 1mm; position: relative; }
+        .version { position: absolute; top: 0; right: 0; font-size: 7pt; font-weight: bold; color: #4A5361; letter-spacing: 0.3pt; }
         header div { flex: 1; min-width: 0; text-align: center; }
         .letterhead { align-self: flex-start; }
         .letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }

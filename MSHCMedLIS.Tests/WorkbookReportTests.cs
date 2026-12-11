@@ -797,6 +797,25 @@ public static class WorkbookReportTests
             signatures[1].UserId = null;
             Check(!Html(signed).Contains("&lt;license&gt;&amp;", StringComparison.Ordinal), "Unlinked license is not printed.");
         });
+        await runner.RunAsync("Version: every laboratory stamps the build in the top-right letterhead corner", () =>
+        {
+            var expected = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(3);
+            foreach (var layout in Layouts)
+            {
+                var entry = Entry(layout.Code);
+                foreach (var row in entry.Results) row.Result = "Saved finding";
+                var markup = Html(entry);
+                var stamp = Dom(markup).Descendants("div").Single(node => Classes(node).Contains("version"));
+                var value = stamp.Value.Trim();
+                Check(Regex.IsMatch(value, @"^v\d+\.\d+\.\d+$"), $"{layout.Code} stamps v<major>.<minor>.<patch>: " + value);
+                Check(Version.Parse(value.TrimStart('v')) >= new Version(2, 1, 7),
+                    $"{layout.Code} must not stamp a build older than the released 2.1.7: " + value);
+                Equal(expected, value, $"{layout.Code} stamps the running application version");
+                Check(markup.Contains(".version { position: absolute; top: 0; right: 0;", StringComparison.Ordinal)
+                    && markup.Contains("margin: 0 4mm 1mm; position: relative; }", StringComparison.Ordinal),
+                    $"{layout.Code} pins the stamp to the corner so it spends no half-sheet height.");
+            }
+        });
         await runner.RunAsync("Typography: readable screen and print text with the health center logo", () =>
         {
             var entry = Entry("LABHEMA");
