@@ -9,7 +9,8 @@
     mc:Ignorable="d"
     Title="MSHCMediLIS — Login">
 
-    <ScrollViewer VerticalScrollBarVisibility="Visible" RequestedTheme="Light" Background="White" UseLayoutRounding="True">
+    <ScrollViewer VerticalScrollBarVisibility="Visible" RequestedTheme="Light" Background="White" UseLayoutRounding="True"
+                  Loaded="LicenseNotice_Loaded">
         <StackPanel Width="320" Margin="0,40,0,24" Spacing="0">
 
             <Grid Margin="-24,0,-24,28" RowDefinitions="Auto,Auto" RowSpacing="6">
@@ -138,7 +139,7 @@
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
                 <HyperlinkButton x:Name="LoginEmailLink"
-                                 Content="busines.michaelehidio@gmail.com"
+                                 Content="business.michaelehidio@gmail.com"
                                  NavigateUri="https://gmail.com"
                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="12"
                                  Padding="0" Margin="0"/>

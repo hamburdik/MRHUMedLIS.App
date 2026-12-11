@@ -14,6 +14,7 @@ namespace MSHCMedLIS.App;
 public sealed partial class MainWindow : Window
 {
     private string _captchaCode = string.Empty;
+    private bool _licenseNoticeShown;
 
     private static readonly Color[] CaptchaColors =
     [
@@ -33,6 +34,15 @@ public sealed partial class MainWindow : Window
         CenterOnScreen();
         RegenerateCaptcha();
         VersionText.Text = "v" + GetType().Assembly.GetName().Version?.ToString(3);
+    }
+
+    // The demo notice needs a realized XamlRoot, which the window does not have while it is still activating.
+    private async void LicenseNotice_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_licenseNoticeShown) return;
+        _licenseNoticeShown = true;
+        if (DemoLicense.IsExpired()) await ShowMessageAsync("Demo License Expired", DemoLicense.ExpiredMessage);
+        else if (DemoLicense.IsExpiringSoon()) await ShowMessageAsync("Demo License", DemoLicense.ExpiringMessage);
     }
 
     private void SetWindowSize(int width, int height)
@@ -133,6 +143,13 @@ public sealed partial class MainWindow : Window
 
     private async void LoginButton_Click(object sender, RoutedEventArgs e)
     {
+        if (DemoLicense.IsExpired())
+        {
+            await ShowMessageAsync("Demo License Expired", DemoLicense.ExpiredMessage);
+            RegenerateCaptcha();
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(UsernameInput.Text) || string.IsNullOrWhiteSpace(CurrentPassword))
         {
             await ShowMessageAsync("Login", "Please enter your username and password.");
