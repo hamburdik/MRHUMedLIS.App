@@ -65,6 +65,10 @@ public sealed class LabEntryRecord : INotifyPropertyChanged
 
     private TimeSpan MonitoringElapsed => DateTimeReleased is { } released ? Turnaround(released) : Turnaround(_monitoredAt);
 
+    /// <remarks>A method rather than a property: the saved-entry revision digest serializes this record, and a
+    /// wall-clock reading would change it on every load and break the concurrent-edit guard.</remarks>
+    public TimeSpan ElapsedAt(DateTime now) => Turnaround(now);
+
     private TimeSpan Turnaround(DateTime until)
     {
         var elapsed = Local(until) - Local(DateTimeReceived);

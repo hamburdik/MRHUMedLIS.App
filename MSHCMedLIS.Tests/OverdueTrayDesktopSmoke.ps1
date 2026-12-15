@@ -25,6 +25,8 @@ public static class TrayNative {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int nCmdShow);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
 }
@@ -114,7 +116,7 @@ function Open-Overflow {
 # brand alone; the app-list button is named "MSHCMedLIS.App - 1 running window".
 function Tray-Icon {
     foreach ($button in (Tray-Buttons)) {
-        if ($button.Current.Name -like '*overdue laboratory request*') { return $button }
+        if ($button.Current.Name -like '*Remarks: OVERDUE*') { return $button }
     }
     $null
 }
@@ -179,7 +181,11 @@ function Toast-Text($toast) {
     }
     $names
 }
-function Overdue-Phrase([int]$count) { "$count overdue laboratory request$(if ($count -eq 1) { '' } else { 's' })" }
+# The hover tip repeats the balloon for the request that has waited longest, with "(+N)" for the rest.
+function Overdue-Tip([int]$total) {
+    if ($total -gt 1) { return "*Patient Name:* Elapsed:* Remarks: OVERDUE (+$($total - 1))*" }
+    "*Patient Name:* Elapsed:* Remarks: OVERDUE*"
+}
 function Capture-NotificationArea([string]$path) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $width = [Math]::Min(760, $bounds.Width)
@@ -258,7 +264,17 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     Check ($null -ne $icon) 'signed-in window adds a notification-area icon'
     if (!$icon) { Tray-Dump }
     $tip = if ($icon) { $icon.Current.Name } else { 'none' }
-    Check ($tip -like "*$(Overdue-Phrase ($baseline + 1))*") "tray tooltip reports the overdue request ($tip)"
+    Check ($tip -like (Overdue-Tip ($baseline + 1))) "tray hover reports the overdue request ($tip)"
+    # Hover the icon so the shell renders the tip into a capture, which is the only way to see it.
+    [void](Open-Overflow)
+    $hover = Wait-TrayIcon 20
+    if ($hover) {
+        $hoverRect = $hover.Current.BoundingRectangle
+        [void][TrayNative]::SetCursorPos([int]($hoverRect.X + $hoverRect.Width / 2), [int]($hoverRect.Y + $hoverRect.Height / 2))
+        Start-Sleep -Milliseconds 1800
+        Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-hover.png'
+        Write-Output "HOVERCAPTURE saved with tip: $($hover.Current.Name -replace '\s+', ' ')"
+    }
 
     [void][TrayNative]::SendMessage($mainHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
     [void]$process.WaitForInputIdle(5000)
@@ -280,9 +296,9 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
 
     $counted = Try-Wait {
         $current = Wait-TrayIcon 20
-        if ($current -and $current.Current.Name -like "*$(Overdue-Phrase ($baseline + 2))*") { return $current }
+        if ($current -and $current.Current.Name -like (Overdue-Tip ($baseline + 2))) { return $current }
     } 120
-    Check ($null -ne $counted) 'the tray tooltip follows the live overdue count'
+    Check ($null -ne $counted) 'the tray hover follows the live overdue count'
     if (!$counted) { Tray-Dump }
 
     [void](Open-Overflow)
@@ -290,6 +306,37 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     if (!(Try-Invoke $icon)) { [void](Open-Overflow); [void](Try-Invoke (Wait-TrayIcon 10)) }
     $restored = Try-Wait { [TrayNative]::IsWindowVisible($mainHandle) } 20
     Check ($restored -and $null -ne (Find-Id 'AdminStatusText')) 'tray click opens the laboratory window again'
+
+    # Minimizing leaves the window alive, so the monitor must keep running under it.
+    [void][TrayNative]::ShowWindow($mainHandle, 6)
+    $minimized = Try-Wait { [TrayNative]::IsIconic($mainHandle) } 15
+    Check ($minimized -and !$process.HasExited -and $null -ne (Wait-TrayIcon 20)) 'minimizing keeps the tray monitor running'
+    [void][TrayNative]::ShowWindow($mainHandle, 9)
+    [void](Try-Wait { [TrayNative]::IsWindowVisible($mainHandle) } 15)
+
+    Invoke-Id 'AdminSignOutButton'
+    Use-Window 'LoginButton'
+    $loginHandle = $script:windowHandle
+    Check ($loginHandle -ne [IntPtr]::Zero -and $loginHandle -ne $mainHandle) 'signing out returns the operator to the login page'
+
+    [void][TrayNative]::SendMessage($loginHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+    $loginHidden = Try-Wait {
+        !$process.HasExited -and [TrayNative]::IsWindow($loginHandle) -and ![TrayNative]::IsWindowVisible($loginHandle)
+    } 15
+    Check $loginHidden 'closing the login page hides it instead of ending the process'
+    Check ($null -ne (Wait-TrayIcon 30)) 'the tray icon survives signing out and closing the login page'
+
+    $third = Add-OverdueEntry 'c'
+    $stillWatching = Try-Wait {
+        $ledger = Invoke-SqliteScalar "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='LaboratoryOverdueAlertedEntries';"
+        if ($ledger -and ($ledger.Split(',') -contains "$third")) { return $ledger }
+    } 150
+    Check ($null -ne $stillWatching) 'monitoring keeps alerting after sign-out with every window closed'
+    $thirdCounted = Try-Wait {
+        $current = Wait-TrayIcon 20
+        if ($current -and $current.Current.Name -like (Overdue-Tip ($baseline + 3))) { return $current }
+    } 120
+    Check ($null -ne $thirdCounted) 'the tray hover keeps counting the overdue requests while signed out'
 
     # A banner parked over the notification area swallows the right click and outlasts the accessibility
     # display duration, so dismiss it through its close button (a body click would activate it) and retry.

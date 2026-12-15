@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using MSHCMedLIS.App.Models;
 using MSHCMedLIS.App.Services;
 
 namespace MSHCMedLIS.App;
@@ -19,12 +20,15 @@ public sealed class OverdueWatch : IDisposable
     private readonly OverdueTray? _tray;
     private readonly Action<IReadOnlyList<OverdueAlert>>? _onAlerts;
     private readonly Action<int>? _onCount;
+    private readonly Action<IReadOnlyList<LabEntryRecord>>? _onEntries;
     private readonly Action<string>? _onFailure;
     private readonly Action<int>? _onEntry;
     private Window? _presenter;
     private LaboratoryEntriesView? _entries;
     private Func<Task>? _revealEntries;
     private Action? _restored;
+    private readonly DispatcherQueueTimer _tipTimer;
+    private IReadOnlyList<LabEntryRecord> _tracked = [];
     private int _actorId;
     private int _pendingEntryId;
     private bool _hidden;
@@ -59,10 +63,30 @@ public sealed class OverdueWatch : IDisposable
             if (!_hidden) tray.SetStatus(null);
         });
         _onFailure = error => _queue.TryEnqueue(() => tray.SetStatus(error));
+        _tipTimer = _queue.CreateTimer();
+        _tipTimer.Interval = TimeSpan.FromSeconds(1);
+        _tipTimer.Tick += (_, _) => RefreshTip();
+        _onEntries = entries => _queue.TryEnqueue(() =>
+        {
+            _tracked = entries;
+            if (entries.Count == 0) { _tipTimer.Stop(); tray.SetTip(null); return; }
+            RefreshTip();
+            _tipTimer.Start();
+        });
         OverdueMonitor.AlertsReady += _onAlerts;
         OverdueMonitor.OverdueCountChanged += _onCount;
+        OverdueMonitor.OverdueEntriesChanged += _onEntries;
         OverdueMonitor.CycleFailed += _onFailure;
         Current = this;
+    }
+
+    // The monitor only reports once a minute, so the hover line is reticked here to keep the clock moving.
+    private void RefreshTip()
+    {
+        if (_tray is null || _disposed || _tracked.Count == 0) return;
+        var line = OverdueAlerts.TooltipLine(_tracked[0], DateTime.Now);
+        if (_tracked.Count > 1) line = $"{line} (+{_tracked.Count - 1})";
+        _tray.SetTip(line.Length <= 127 ? line : line[..127]);
     }
 
     public bool IsActive => _tray is not null && !_disposed;
@@ -164,8 +188,10 @@ public sealed class OverdueWatch : IDisposable
         if (_disposed) return;
         _disposed = true;
         OverdueMonitor.Stop(this);
+        _tipTimer.Stop();
         OverdueMonitor.AlertsReady -= _onAlerts;
         OverdueMonitor.OverdueCountChanged -= _onCount;
+        OverdueMonitor.OverdueEntriesChanged -= _onEntries;
         OverdueMonitor.CycleFailed -= _onFailure;
         if (_onEntry is not null) OverdueToasts.EntryRequested -= _onEntry;
         OverdueToasts.Unregister();

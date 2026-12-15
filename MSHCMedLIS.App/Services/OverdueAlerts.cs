@@ -7,10 +7,12 @@ public sealed record OverdueAlert(int EntryId, string Title, string Body);
 // The alert decision is kept free of Win32 and database calls so the desktop harness can assert on it directly.
 public static class OverdueAlerts
 {
-    public const string OverdueRemark = "OVERDUE – if Exceeded 1 hour without release";
+    public const string OverdueRemark = "OVERDUE";
     public const int MaxAlertsPerCycle = 8;
     public const int MaxTrackedEntries = 500;
     private const int MaxTitleLength = 63;
+    // Shell_NotifyIcon truncates the hover tip at 127 characters, so the patient name gives way first.
+    private const int MaxTipLength = 127;
 
     public static string PatientDisplayName(LabEntryRecord entry)
     {
@@ -22,11 +24,31 @@ public static class OverdueAlerts
     public static string Title(LabEntryRecord entry)
     {
         var name = PatientDisplayName(entry);
-        return name.Length <= MaxTitleLength ? name : name[..MaxTitleLength];
+        var label = $"Patient Name: {name}";
+        return label.Length <= MaxTitleLength ? label : label[..MaxTitleLength];
     }
 
+    // Hours keep counting past 24 so a request left for days still reads as a running clock.
+    public static string ElapsedClock(LabEntryRecord entry, DateTime now)
+    {
+        var elapsed = entry.ElapsedAt(now);
+        return $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+    }
+
+    public static string ElapsedClock(LabEntryRecord entry) => ElapsedClock(entry, DateTime.Now);
+
     public static string Body(LabEntryRecord entry) =>
-        $"Patient ID: {entry.PatientId} • Elapsed: {entry.ElapsedText}\r\nRemarks: {OverdueRemark}";
+        $"Elapsed: {ElapsedClock(entry)}\r\nRemarks: {OverdueRemark}";
+
+    // The hover tip repeats the balloon so the state can be read without opening the window.
+    public static string TooltipLine(LabEntryRecord entry, DateTime now)
+    {
+        var tail = $" • Elapsed: {ElapsedClock(entry, now)} • Remarks: {OverdueRemark}";
+        var prefix = "Patient Name: ";
+        var room = Math.Max(8, MaxTipLength - prefix.Length - tail.Length);
+        var name = PatientDisplayName(entry);
+        return $"{prefix}{(name.Length <= room ? name : name[..room])}{tail}";
+    }
 
     public static OverdueAlert ToAlert(LabEntryRecord entry) => new(entry.EntryId, Title(entry), Body(entry));
 

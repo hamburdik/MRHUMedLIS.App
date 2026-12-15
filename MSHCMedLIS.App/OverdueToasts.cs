@@ -30,10 +30,14 @@ public static class OverdueToasts
     {
         if (!_registered) EnsureRegistered();
         var manager = AppNotificationManager.Default;
+        var remark = RemarkImage;
         foreach (var alert in alerts)
         {
             var lines = string.Join("", alert.Body.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => $"      <text>{Escape(line)}</text>\n"));
+                .Select(line => line.StartsWith("Remarks:", StringComparison.Ordinal) && remark is not null
+                    // Windows toasts cannot colour text, so the overdue remark is drawn as a red image.
+                    ? $"      <image placement=\"inline\" src=\"{remark}\" alt=\"{Escape(line)}\"/>\n"
+                    : $"      <text>{Escape(line)}</text>\n"));
             var xml = new Windows.Data.Xml.Dom.XmlDocument();
             xml.LoadXml($"""
                 <toast launch="{EntryIdArgument}={alert.EntryId}">
@@ -45,6 +49,15 @@ public static class OverdueToasts
                 </toast>
                 """);
             manager.Show(new AppNotification(xml.GetXml()));
+        }
+    }
+
+    private static string? RemarkImage
+    {
+        get
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "OverdueRemark.png");
+            return File.Exists(path) ? new Uri(path).AbsoluteUri : null;
         }
     }
 

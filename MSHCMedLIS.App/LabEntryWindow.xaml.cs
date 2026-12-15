@@ -78,17 +78,18 @@ public sealed partial class LabEntryWindow : Window
             LaboratoryEntriesSection.ExpireSession();
             UpdateBusyState();
         }, () => !_isClosed && !IsBusy && !LaboratoryEntriesSection.HasOpenReport, () => SignOutAsync(idle: true));
-        _overdue = new OverdueWatch(this, LaboratoryEntriesSection, user.Id, ShowEntriesTabAsync);
-        // Idle sign-out only applies while the operator can see the window; a hidden window receives no input.
-        _overdue.Hidden += _idleMonitor.Stop;
-        _overdue.Shown += () => { if (!_isClosed) UpdateBusyState(); };
+        _overdue = OverdueWatch.Start();
+        _overdue.Monitor(user.Id);
+        _overdue.Present(this, LaboratoryEntriesSection, ShowEntriesTabAsync,
+            () => { if (!_isClosed) UpdateBusyState(); });
         AppWindow.Closing += async (_, args) =>
         {
             if (_reopeningLogin) { args.Cancel = IsLocked; return; }
             args.Cancel = true;
             if (IsLocked) return;
             // Closing the window keeps overdue monitoring alive; the tray menu is the way out.
-            if (!_overdue.HideToTray()) await SignOutAsync(idle: false);
+            if (_overdue.HideToTray(this)) _idleMonitor.Stop();
+            else await SignOutAsync(idle: false);
         };
         Closed += LabEntryWindow_Closed;
         UpdateBusyState();
@@ -689,7 +690,7 @@ public sealed partial class LabEntryWindow : Window
                     details: idle ? IdleSignOutMonitor.IdleLogoutDetail : "");
             });
             if (_isClosed) return;
-            new MainWindow().Activate();
+            MainWindow.ShowLogin();
             _reopeningLogin = true;
             _isNavigating = false;
             _idleSignOutPending = false;
@@ -743,13 +744,13 @@ public sealed partial class LabEntryWindow : Window
 
     private void LabEntryWindow_Closed(object sender, WindowEventArgs args)
     {
-        _overdue.Dispose();
+        _overdue.Retire(this);
         _idleMonitor.Stop();
         _isClosed = true;
         ++_previewRevision;
         if (_reopeningLogin) return;
         _reopeningLogin = true;
-        new MainWindow().Activate();
+        MainWindow.ShowLogin();
     }
 
     private EntryDraft CaptureDraft() => new()
@@ -828,7 +829,7 @@ public sealed partial class LabEntryWindow : Window
 
     private void ReturnToLogin()
     {
-        new MainWindow().Activate();
+        MainWindow.ShowLogin();
         _reopeningLogin = true;
         _isRestoringDraft = false;
         _idleSignOutPending = false;

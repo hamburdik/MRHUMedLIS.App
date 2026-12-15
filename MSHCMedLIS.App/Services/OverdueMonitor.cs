@@ -1,3 +1,5 @@
+using MSHCMedLIS.App.Models;
+
 namespace MSHCMedLIS.App.Services;
 
 /// <summary>
@@ -17,6 +19,7 @@ public static class OverdueMonitor
 
     public static event Action<IReadOnlyList<OverdueAlert>>? AlertsReady;
     public static event Action<int>? OverdueCountChanged;
+    public static event Action<IReadOnlyList<LabEntryRecord>>? OverdueEntriesChanged;
     public static event Action<string>? CycleFailed;
 
     public static bool IsRunning { get { lock (Gate) return _timer is not null; } }
@@ -66,6 +69,9 @@ public static class OverdueMonitor
             // Ledger first: a crash while notifying must not produce a duplicate alert later.
             if (!tracked.SequenceEqual(alerted)) await AdministratorSettingsService.SaveOverdueAlertedEntriesAsync(actorId, tracked);
             OverdueCountChanged?.Invoke(overdue.Count);
+            // Oldest first: the tray hover shows the request that has waited longest, and its clock is ticked
+            // between cycles so the elapsed time keeps counting.
+            OverdueEntriesChanged?.Invoke(overdue.OrderBy(entry => entry.DateTimeReceived).ToList());
             if (fresh.Count > 0)
                 AlertsReady?.Invoke(fresh.Take(OverdueAlerts.MaxAlertsPerCycle).Select(OverdueAlerts.ToAlert).ToList());
             LastError = null;

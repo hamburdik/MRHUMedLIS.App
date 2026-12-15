@@ -413,9 +413,9 @@ public sealed partial class AdministratorWindow : Window
             await AuditService.RecordAsync(connection, null, actorId, "Logout",
                 details: idle ? IdleSignOutMonitor.IdleLogoutDetail : "");
         });
-        new MainWindow().Activate();
+        MainWindow.ShowLogin();
         _navigating = true;
-        _overdue.Dispose();
+        _overdue.Retire(this);
         _idleMonitor.Stop();
         Close();
     }, signingOut: true);

@@ -41,7 +41,7 @@ public sealed partial class RegisterWindow : Window
     private void ReturnToLogin()
     {
         if (_isClosed) return;
-        new MainWindow().Activate();
+        MainWindow.ShowLogin();
         _reopeningLogin = true;
         Close();
     }
@@ -54,7 +54,7 @@ public sealed partial class RegisterWindow : Window
             return;
         }
         _reopeningLogin = true;
-        new MainWindow().Activate();
+        MainWindow.ShowLogin();
     }
 
     private async void RegisterWindow_Loaded(object sender, RoutedEventArgs e)

@@ -755,15 +755,22 @@ public static class SettingsWorkflowTests
             await LabAdminService.UpdateReleasedAsync(staff, entry.EntryId, null, reference, aged.ResultsRevision);
             Equal(false, OverdueAlerts.IsOverdue(await LabAdminService.GetEntryAsync(staff, entry.EntryId), reference));
         });
-        await runner.RunAsync("Overdue alerts: one toast carries the patient name, ID, elapsed time and overdue remark", async () =>
+        await runner.RunAsync("Overdue alerts: one toast carries the patient name, a running elapsed clock and the overdue remark", async () =>
         {
             var entry = await UnreleasedAsync();
             var reference = DateTime.Now;
             entry.RefreshMonitoring(reference);
             var alert = OverdueAlerts.ToAlert(entry);
             Equal(entry.EntryId, alert.EntryId);
-            Equal("Settings Fixture", alert.Title);
-            Equal($"Patient ID: {entry.PatientId} • Elapsed: {entry.ElapsedText}\r\nRemarks: OVERDUE – if Exceeded 1 hour without release", alert.Body);
+            Equal("Patient Name: Settings Fixture", alert.Title);
+            var lines = alert.Body.Split("\r\n");
+            Check(lines.Length == 2, "The toast body carries the elapsed clock and the overdue remark");
+            Check(System.Text.RegularExpressions.Regex.IsMatch(lines[0], @"^Elapsed: \d{2,}:\d{2}:\d{2}$"),
+                "Elapsed counts on as a zero-padded hour, minute and second clock");
+            Equal("Remarks: OVERDUE", lines[1]);
+            var tip = OverdueAlerts.TooltipLine(entry, reference);
+            Check(tip.StartsWith("Patient Name: Settings Fixture • Elapsed: ") && tip.EndsWith(" • Remarks: OVERDUE") && tip.Length <= 127,
+                "The tray hover repeats the balloon inside the shell tip limit");
             Equal("Cruz, Ana B", OverdueAlerts.PatientDisplayName(new LabEntryRecord { FirstName = "Ana", MiddleName = "B", LastName = "Cruz" }));
             Equal("Cruz", OverdueAlerts.PatientDisplayName(new LabEntryRecord { LastName = "Cruz", FirstName = "   " }));
             var longName = new LabEntryRecord { FirstName = new string('A', 80), LastName = "B" };

@@ -35,6 +35,7 @@ public sealed class OverdueTray : IDisposable
     private Native.NotifyIconData _icon;
     private readonly IntPtr _handle;
     private int _overdueCount;
+    private string? _detail;
     private string? _status;
     private bool _disposed;
 
@@ -75,10 +76,19 @@ public sealed class OverdueTray : IDisposable
         Refresh();
     }
 
+    /// <summary>Replaces the count phrase with the live overdue line shown while the cursor hovers the icon.</summary>
+    public void SetTip(string? detail)
+    {
+        if (_detail == detail) return;
+        _detail = detail;
+        Refresh();
+    }
+
     private string Tip()
     {
         var parts = new List<string>();
-        if (_overdueCount > 0) parts.Add($"{_overdueCount} overdue laboratory request{(_overdueCount == 1 ? "" : "s")}");
+        if (!string.IsNullOrWhiteSpace(_detail)) parts.Add(_detail);
+        else if (_overdueCount > 0) parts.Add($"{_overdueCount} overdue laboratory request{(_overdueCount == 1 ? "" : "s")}");
         if (!string.IsNullOrWhiteSpace(_status)) parts.Add(_status);
         return string.Join(" • ", parts);
     }
