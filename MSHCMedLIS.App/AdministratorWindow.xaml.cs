@@ -11,6 +11,7 @@ public sealed partial class AdministratorWindow : Window
 {
     private readonly User _actor;
     private readonly IdleSignOutMonitor _idleMonitor;
+    private readonly OverdueWatch _overdue;
     private bool _busy;
     private bool _navigating;
     private bool _isClosed;
@@ -55,9 +56,17 @@ public sealed partial class AdministratorWindow : Window
             SessionDialogs.Expire(this);
             LaboratorySection.ExpireSession();
         }, () => !_isClosed && !_busy && !_navigating && !LaboratorySection.HasOpenReport, () => SignOutAsync(idle: true));
+        _overdue = new OverdueWatch(this, LaboratorySection, user.Id,
+            () => { SelectSection("Laboratory"); return Task.CompletedTask; });
+        // Idle sign-out only applies while the operator can see the window; a hidden window receives no input.
+        _overdue.Hidden += _idleMonitor.Stop;
+        _overdue.Shown += () => { if (!_isClosed && !_navigating) _idleMonitor.Start(); };
         AppWindow.Closing += (_, args) =>
         {
             args.Cancel = (_busy || LaboratorySection.HasOpenReport) && !_navigating;
+            if (args.Cancel || _navigating) { if (!args.Cancel) _idleMonitor.Stop(); return; }
+            // Closing the window keeps overdue monitoring alive; the tray menu is the way out.
+            args.Cancel = _overdue.HideToTray();
             if (!args.Cancel) _idleMonitor.Stop();
         };
         _idleMonitor.Start();
@@ -65,6 +74,7 @@ public sealed partial class AdministratorWindow : Window
         Closed += (_, _) =>
         {
             _isClosed = true;
+            _overdue.Dispose();
             _idleMonitor.Stop();
             if (!_navigating) new MainWindow().Activate();
         };
@@ -405,6 +415,7 @@ public sealed partial class AdministratorWindow : Window
         });
         new MainWindow().Activate();
         _navigating = true;
+        _overdue.Dispose();
         _idleMonitor.Stop();
         Close();
     }, signingOut: true);

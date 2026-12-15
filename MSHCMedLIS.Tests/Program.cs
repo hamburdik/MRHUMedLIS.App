@@ -1114,7 +1114,7 @@ internal static class LabRequestTests
                     }
                     else await RegisterAsync();
                 });
-            foreach (var (code, _) in Categories)
+            foreach (var (code, laboratoryName) in Categories)
                 await runner.RunAsync($"Integration: Superuser can preview, create and retry {code} with the Laboratory Request Number in the ID", async () =>
                 {
                     var roleId = await RoleIdAsync(connection, "Superuser");
@@ -1127,6 +1127,39 @@ internal static class LabRequestTests
                     var saved = await CreateAsync(request);
                     Equal(baseSerial + 1, saved.SerialNumber, "Superuser continues the shared form serial");
                     Equal(preview, saved.PatientId, "Uncontended preview agrees with the saved ID");
+                    var expectedDetails = $"{Get<string>(request, "PatientName")} • {laboratoryName} • {Get<string>(request, "Specimen")}";
+                    var audits = await ReadRowsAsync(connection,
+                        "SELECT Action, EntryId, Details FROM ActivityLog WHERE EntryId=@id AND Action='Laboratory entry created';",
+                        ("@id", saved.EntryId));
+                    Equal(1, audits.Count, "Laboratory creation is audited exactly once");
+                    Equal(saved.EntryId, audits[0]!["EntryId"]!.GetValue<int>(), "Creation audit retains its entry linkage");
+                    Equal(expectedDetails, audits[0]!["Details"]!.GetValue<string>(), "Creation audit identifies patient, request and specimen");
+                    var activity = new MSHCMedLIS.App.Models.ActivityLogEntry
+                    {
+                        Action = "Laboratory entry created", EntryId = saved.EntryId, Details = expectedDetails
+                    };
+                    Equal($"Laboratory entry created  •  {expectedDetails}", activity.ActionText, "Creation text replaces the entry number");
+                    Equal(string.Empty, activity.DetailsText, "Creation details are not repeated in the next column");
+                    var listed = (await MSHCMedLIS.App.Services.AuditService.GetEntriesAsync(userId))
+                        .Single(entry => entry.EntryId == saved.EntryId && entry.Action == "Laboratory entry created");
+                    Equal(expectedDetails, listed.Details, "Activity query returns the stored creation description");
+                    using (var legacy = new SqliteCommand(
+                        "UPDATE ActivityLog SET Details='' WHERE EntryId=@id AND Action='Laboratory entry created';", connection))
+                    {
+                        legacy.Parameters.AddWithValue("@id", saved.EntryId);
+                        await legacy.ExecuteNonQueryAsync();
+                    }
+                    var historical = (await MSHCMedLIS.App.Services.AuditService.GetEntriesAsync(userId))
+                        .Single(entry => entry.EntryId == saved.EntryId && entry.Action == "Laboratory entry created");
+                    Equal(expectedDetails, historical.Details, "Historical creation rows derive their description from the linked request");
+                    Equal($"Laboratory entry created  •  {expectedDetails}", historical.ActionText, "Historical rows no longer need the entry-number label");
+                    using (var restore = new SqliteCommand(
+                        "UPDATE ActivityLog SET Details=@details WHERE EntryId=@id AND Action='Laboratory entry created';", connection))
+                    {
+                        restore.Parameters.AddWithValue("@id", saved.EntryId);
+                        restore.Parameters.AddWithValue("@details", expectedDetails);
+                        await restore.ExecuteNonQueryAsync();
+                    }
                     Equal(saved, await CreateAsync(request), "Superuser retries remain idempotent");
                     Equal(1, await RequestCountAsync(connection, userId), "Superuser retry creates no duplicate");
                     AssertNumberedId(await PreviewAsync(code, userId), baseSerial + 2);

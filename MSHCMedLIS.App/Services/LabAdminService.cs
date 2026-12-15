@@ -52,6 +52,33 @@ public static class LabAdminService
     public static Task<List<LabEntryRecord>> GetEntriesAsync(int actorId, string search = "") =>
         GetEntriesAsync(actorId, search, null);
 
+    /// <summary>
+    /// Requests still awaiting release, oldest first, for the overdue monitor. Empty release text counts as
+    /// unreleased because the status charts group it that way.
+    /// </summary>
+    public static async Task<List<LabEntryRecord>> GetUnreleasedEntriesAsync(int actorId, int limit = 500)
+    {
+        if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
+        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        using var command = new SqliteCommand($"""
+            SELECT {EntryColumns}
+            FROM laboratoryrequest AS r
+            {CreatorJoin}
+            WHERE r.DateTimeReleased IS NULL OR trim(r.DateTimeReleased) = ''
+            ORDER BY r.EntryId ASC
+            LIMIT @limit;
+            """, connection, transaction);
+        command.Parameters.Add("@limit", SqliteType.Integer).Value = limit;
+        var entries = new List<LabEntryRecord>();
+        using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync()) entries.Add(ReadEntry(reader));
+        await transaction.CommitAsync();
+        return entries;
+    }
+
     public static async Task<List<LabEntryRecord>> GetEntriesAsync(int actorId, string search, LaboratoryEntryFilter? filter)
     {
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);

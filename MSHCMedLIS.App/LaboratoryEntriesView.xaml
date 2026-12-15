@@ -67,9 +67,6 @@
                         <Button x:Name="ReprintPdfButton" Content="Preview / Print PDF" Click="ReprintPdfButton_Click" IsEnabled="False" AutomationProperties.AutomationId="ReprintPdfButton"/>
                     </StackPanel>
                     <TextBlock x:Name="ReleaseHintText" FontSize="13" TextWrapping="Wrap" MaxWidth="400" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ReleaseHintText"/>
-                    <Border x:Name="ReleaseInfoPanel" Background="#F6F5FA" CornerRadius="4" Padding="10,8" Visibility="Collapsed">
-                        <TextBlock x:Name="ReleaseInfoText" FontSize="13" TextWrapping="Wrap" LineHeight="18" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="ReleaseInfoText"/>
-                    </Border>
                 </StackPanel>
             </Grid>
         </Border>

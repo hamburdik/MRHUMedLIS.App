@@ -6,6 +6,7 @@ public static class AdministratorSettingsService
 {
     private const string PdfDirectoryKey = "PdfOutputDirectory";
     private const string MonitoringColumnsKey = "LaboratoryMonitoringColumns";
+    private const string OverdueAlertedKey = "LaboratoryOverdueAlertedEntries";
 
     // Reports file away under the operator's own Documents folder, so a shared machine keeps each profile apart.
     public static string DefaultSaveDirectory { get; } = Path.Combine(
@@ -102,6 +103,37 @@ public static class AdministratorSettingsService
             """, connection, transaction);
         command.Parameters.Add("@key", SqliteType.Text).Value = MonitoringColumnsKey;
         command.Parameters.Add("@visible", SqliteType.Text).Value = visible ? "1" : "0";
+        await command.ExecuteNonQueryAsync();
+        await transaction.CommitAsync();
+    }
+
+    // The overdue ledger is machine-wide like the column preference: one alert per request per desktop, kept
+    // across restarts so relaunching does not repeat notifications the operator has already seen.
+    public static async Task<List<int>> GetOverdueAlertedEntriesAsync(int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
+        command.Parameters.Add("@key", SqliteType.Text).Value = OverdueAlertedKey;
+        var value = await command.ExecuteScalarAsync() as string;
+        await transaction.CommitAsync();
+        return OverdueAlerts.Parse(value);
+    }
+
+    public static async Task SaveOverdueAlertedEntriesAsync(int actorId, IEnumerable<int> entryIds)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        using var command = new SqliteCommand("""
+            INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @ids)
+            ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+            """, connection, transaction);
+        command.Parameters.Add("@key", SqliteType.Text).Value = OverdueAlertedKey;
+        command.Parameters.Add("@ids", SqliteType.Text).Value = OverdueAlerts.Serialize(entryIds);
         await command.ExecuteNonQueryAsync();
         await transaction.CommitAsync();
     }

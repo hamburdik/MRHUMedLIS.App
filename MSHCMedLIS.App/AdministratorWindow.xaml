@@ -157,7 +157,7 @@
                                 <TextBlock Text="{Binding CreatedAtText}"/>
                                 <TextBlock Grid.Column="1" Text="{Binding ActorUsername}"/>
                                 <StackPanel Grid.Column="2"><TextBlock Text="{Binding ActionText}" FontWeight="SemiBold" TextWrapping="Wrap"/></StackPanel>
-                                <TextBlock Grid.Column="3" Text="{Binding Details}" TextWrapping="Wrap"/>
+                                <TextBlock Grid.Column="3" Text="{Binding DetailsText}" TextWrapping="Wrap"/>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>

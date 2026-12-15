@@ -1,0 +1,276 @@
+param(
+    [string]$AppPath = (Join-Path $PSScriptRoot '../MSHCMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MSHCMedLIS.App.exe')
+)
+# Overdue tray smoke. Creates one fixture account and two fixture requests, and stops only the process it
+# starts. The fixture password and the alerted-entry ledger are restored, never printed.
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll |
+    Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+# Windows PowerShell binds by exact assembly version, so serve the BCrypt dependencies from the NuGet cache.
+$packageRoot = Join-Path $env:USERPROFILE '.nuget/packages'
+$resolve = [ResolveEventHandler] {
+    param($sender, $event)
+    $name = ($event.Name -split ',')[0].Trim()
+    $candidate = Get-ChildItem -Path $packageRoot -Recurse -Filter "$name.dll" -ErrorAction SilentlyContinue |
+        Where-Object FullName -match 'lib.(net461|net462|netstandard2.0).' | Select-Object -First 1
+    if ($candidate) { [Reflection.Assembly]::LoadFrom($candidate.FullName) }
+}
+[AppDomain]::CurrentDomain.add_AssemblyResolve($resolve)
+Add-Type -Path $bcryptDll.FullName
+Add-Type -TypeDefinition @'
+public static class TrayNative {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+}
+'@
+if (!(Test-Path -LiteralPath $AppPath -PathType Leaf)) { throw "Build the app before running this smoke. Missing: $AppPath" }
+if (Get-Process -Name 'MSHCMedLIS.App' -ErrorAction SilentlyContinue) { throw 'Close the running MSHCMedLIS window first; two trays would fight over the alerts.' }
+
+$fixture = 'tray_' + [Guid]::NewGuid().ToString('N').Substring(0, 16)
+$password = 'Tray!26-' + [Guid]::NewGuid().ToString('N')
+$hash = [BCrypt.Net.BCrypt]::HashPassword($password, 12, $false)
+if ($hash -notmatch '^\$2[aby]\$12\$') { throw 'Fixture password hash is not a bcrypt cost-12 hash.' }
+$users = @{}
+$entries = @()
+$startedAt = Get-Date
+$process = $null
+$failures = [Collections.Generic.List[string]]::new()
+$script:window = $null
+$script:windowHandle = [IntPtr]::Zero
+
+function Wait-For([scriptblock]$condition, [string]$description = 'desktop state', [int]$seconds = 20) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do { $result = & $condition } while (!$result -and $timer.Elapsed.TotalSeconds -lt $seconds)
+    if (!$result) { throw "Timeout: $description" }
+    $result
+}
+function Try-Wait([scriptblock]$condition, [int]$seconds = 20) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do { $result = & $condition } while (!$result -and $timer.Elapsed.TotalSeconds -lt $seconds)
+    $result
+}
+function Check([bool]$condition, [string]$description) {
+    if ($condition) { Write-Output "PASS $description" }
+    else { $failures.Add($description); Write-Output "FAIL $description" }
+}
+function Find-Id($id, $parent = $null) {
+    if (!$parent) { $parent = [Windows.Automation.AutomationElement]::FromHandle($script:windowHandle) }
+    $parent.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $id))
+}
+function App-Windows {
+    [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id))
+}
+function Use-Window($id) {
+    $script:window = Wait-For {
+        foreach ($candidate in (App-Windows)) { $found = Find-Id $id $candidate; if ($found) { return $candidate } }
+    } "window containing $id"
+    $script:windowHandle = [IntPtr]$window.Current.NativeWindowHandle
+}
+function Set-Text($id, $value) {
+    (Wait-For { Find-Id $id } $id).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+}
+function Invoke-Id($id) {
+    (Wait-For { $c = Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $id").GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Tray-Buttons {
+    $buttons = @()
+    foreach ($child in [Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [Windows.Automation.TreeScope]::Children, [Windows.Automation.PropertyCondition]::TrueCondition)) {
+        if ($child.Current.ClassName -notmatch 'Tray|Notify|Overflow') { continue }
+        $buttons += $child.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
+    }
+    $buttons
+}
+function Tray-Dump {
+    $names = @()
+    foreach ($button in (Tray-Buttons)) { $names += ($button.Current.Name -replace '\s+', ' ') }
+    Write-Output "TRAYSCAN $($names.Count): $($names -join ' | ')"
+}
+# Windows 11 parks freshly added icons in the overflow flyout, which is only realized once it is open. The
+# chevron toggles on invoke, so expand it through its pattern and leave it alone when it is already open.
+function Open-Overflow {
+    foreach ($button in (Tray-Buttons)) {
+        if ($button.Current.Name -notmatch 'Show Hidden Icons') { continue }
+        try {
+            $expand = $button.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { return $true }
+            $expand.Expand()
+        } catch { $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        Start-Sleep -Milliseconds 900
+        return $true
+    }
+    $false
+}
+# A killed process leaves its icon in the overflow island, so match the live tooltip phrase rather than the
+# brand alone; the app-list button is named "MSHCMedLIS.App - 1 running window".
+function Tray-Icon {
+    foreach ($button in (Tray-Buttons)) {
+        if ($button.Current.Name -like '*overdue laboratory request*') { return $button }
+    }
+    $null
+}
+function Wait-TrayIcon([int]$seconds = 60) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt $seconds) {
+        $current = Tray-Icon
+        if ($current) { return $current }
+        [void](Open-Overflow)
+        $current = Tray-Icon
+        if ($current) { return $current }
+        Start-Sleep -Milliseconds 1000
+    }
+    $null
+}
+function Try-Invoke($element) {
+    if (!$element) { return $false }
+    try { $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); $true }
+    catch { Write-Output "INVOKE skipped: $($_.Exception.Message)"; $false }
+}
+function Add-OverdueEntry($label) {
+    $received = (Get-Date).AddHours(-2).ToString('yyyy-MM-dd HH:mm')
+    $id = Invoke-SqliteScalar @'
+INSERT INTO laboratoryrequest
+    (PatientId, PatientName, FirstName, MiddleName, LastName, LaboratoryCode, SerialNumber, PatientAddress,
+     DateOfBirth, Sex, CivilStatus, PhysicianId, DateTimeReceived, Specimen, CreatedByUserId, SubmissionId, PayloadHash)
+VALUES (@patient, @label, 'Tray', 'Smoke', 'Fixture', 'LABCLCH', @serial, 'Fixture address',
+    '1990-01-02', 'Female', 'Single', 'Fixture physician', @received, 'Smoke specimen', @creator, @submission, @hash)
+RETURNING EntryId;
+'@ @{patient=$fixture+$label; label='Tray Smoke Fixture'; serial=(Get-Random -Minimum 900000 -Maximum 999999);
+    received=$received; creator=$users.super.Id; submission=[Guid]::NewGuid().ToString(); hash=('A' * 64)}
+    if (!$id) { throw "Could not create the $label overdue fixture." }
+    $script:entries += [int]$id
+    [int]$id
+}
+
+try {
+    $ledgerBefore = Invoke-SqliteScalar "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='LaboratoryOverdueAlertedEntries';"
+    $id = Invoke-SqliteScalar @'
+INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus)
+SELECT @name,'Tray','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE RoleName='Superuser' RETURNING Id;
+'@ @{name=$fixture+'_super'; email=$fixture+'@example.invalid'; hash=$hash}
+    if (!$id) { throw 'Superuser role is not installed.' }
+    $users.super = @{Id=[int]$id; Name=$fixture+'_super'}
+    $first = Add-OverdueEntry 'a'
+
+    $process = Start-Process -FilePath $AppPath -PassThru
+    Use-Window 'LoginButton'
+    Set-Text 'UsernameInput' $users.super.Name
+    (Find-Id 'ShowPasswordCheck').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Set-Text 'PasswordRevealInput' $password
+    $texts = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))
+    $captcha = ($texts | Where-Object { $_.Current.Name -match '^[A-Z2-9]$' } | ForEach-Object { $_.Current.Name }) -join ''
+    Set-Text 'CaptchaInput' $captcha
+    Invoke-Id 'LoginButton'
+    Use-Window 'AdminStatusText'
+    [void](Wait-For { $s = Find-Id 'AdminStatusText'; $s -and $s.Current.Name -eq 'Ready' } 'administrator ready')
+    $mainHandle = $script:windowHandle
+
+    $icon = Wait-TrayIcon 90
+    Check ($null -ne $icon) 'signed-in window adds a notification-area icon'
+    if (!$icon) { Tray-Dump }
+    $tip = if ($icon) { $icon.Current.Name } else { 'none' }
+    Check ($tip -like '*1 overdue laboratory request*') "tray tooltip reports the overdue request ($tip)"
+
+    [void][TrayNative]::SendMessage($mainHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+    [void]$process.WaitForInputIdle(5000)
+    $hidden = Try-Wait { ![TrayNative]::IsWindowVisible($mainHandle) } 15
+    Check ($hidden -and !$process.HasExited) 'closing the window keeps monitoring alive in the tray'
+    $fellBack = $false
+    foreach ($candidate in (App-Windows)) { if (Find-Id 'LoginButton' $candidate) { $fellBack = $true } }
+    Check (!$fellBack) 'closing the window hides it instead of signing the operator out'
+    $kept = Wait-TrayIcon 30
+    Check ($null -ne $kept) 'the hidden app still owns its tray icon'
+    if (!$kept) { Tray-Dump }
+
+    $second = Add-OverdueEntry 'b'
+    $tracked = Try-Wait {
+        $ledger = Invoke-SqliteScalar "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='LaboratoryOverdueAlertedEntries';"
+        if ($ledger -and ($ledger.Split(',') -contains "$first") -and ($ledger.Split(',') -contains "$second")) { return $ledger }
+    } 150
+    Check ($null -ne $tracked) 'background monitoring keeps alerting while the window is closed'
+    $counted = Try-Wait {
+        $current = Wait-TrayIcon 20
+        if ($current -and $current.Current.Name -like '*2 overdue laboratory requests*') { return $current }
+    } 120
+    Check ($null -ne $counted) 'the tray tooltip follows the live overdue count'
+    if (!$counted) { Tray-Dump }
+
+    [void](Open-Overflow)
+    $icon = Wait-TrayIcon 20
+    if (!(Try-Invoke $icon)) { [void](Open-Overflow); [void](Try-Invoke (Wait-TrayIcon 10)) }
+    $restored = Try-Wait { [TrayNative]::IsWindowVisible($mainHandle) } 20
+    Check ($restored -and $null -ne (Find-Id 'AdminStatusText')) 'tray click opens the laboratory window again'
+
+    # Restoring the window takes the foreground and dismisses the flyout, so reopen it before the right click.
+    [void](Open-Overflow)
+    $icon = Wait-TrayIcon 20
+    if ($icon) {
+        $rect = $icon.Current.BoundingRectangle
+        Write-Output "ICONRECT $([int]$rect.X),$([int]$rect.Y) $([int]$rect.Width)x$([int]$rect.Height) name=$($icon.Current.Name -replace '\s+', ' ')"
+        [void][TrayNative]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+        Start-Sleep -Milliseconds 300
+        [TrayNative]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
+        [TrayNative]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+    }
+    $exit = Try-Wait {
+        foreach ($menu in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Menu))) {
+            $item = $menu.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Exit MSHCMedLIS'))
+            if ($item) { return $item }
+        }
+    } 15
+    Check ($null -ne $exit) 'the tray context menu offers Exit'
+    if ($exit) { [void](Try-Invoke $exit) }
+    [void]$process.WaitForExit(20000)
+    $process.Refresh()
+    Check $process.HasExited 'Exit from the tray stops the background monitor and the process'
+    $script:process = $null
+}
+finally {
+    if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id; [void]$process.WaitForExit() }
+    # The WinUI host can hand the window to a second process, so also stop any child of this exact build
+    # that started after this script began. Nothing else is touched.
+    foreach ($orphan in (Get-Process -Name 'MSHCMedLIS.App' -ErrorAction SilentlyContinue)) {
+        if ($orphan.StartTime -lt $startedAt) { continue }
+        if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($orphan.Id)").ExecutablePath -ne (Resolve-Path -LiteralPath $AppPath).Path) { continue }
+        Stop-Process -Id $orphan.Id -ErrorAction SilentlyContinue
+    }
+    if ($entries.Count) {
+        foreach ($entry in $entries) {
+            [void](Invoke-SqliteScalar 'DELETE FROM ActivityLog WHERE EntryId=@id; DELETE FROM laboratoryrequest WHERE EntryId=@id;' @{id=$entry})
+        }
+    }
+    if ($null -eq $ledgerBefore) {
+        [void](Invoke-SqliteScalar "DELETE FROM ApplicationSettings WHERE SettingKey='LaboratoryOverdueAlertedEntries';")
+    } else {
+        [void](Invoke-SqliteScalar "INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES ('LaboratoryOverdueAlertedEntries', @value)
+            ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;" @{value=$ledgerBefore})
+    }
+    foreach ($user in $users.Values) {
+        if ((Invoke-SqliteScalar 'SELECT COUNT(*) FROM Users WHERE Id=@id AND Username=@name;' @{id=$user.Id; name=$user.Name}) -ne 1) {
+            throw 'Fixture identity changed; refusing cleanup.'
+        }
+        [void](Invoke-SqliteScalar @'
+BEGIN IMMEDIATE;
+DELETE FROM PasswordResetRequests WHERE UserId=@id AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
+DELETE FROM ActivityLog WHERE (ActorUserId=@id OR TargetUserId=@id) AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
+DELETE FROM laboratoryrequest WHERE CreatedByUserId=@id AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
+DELETE FROM LaboratoryRequestSerial WHERE CreatedByUserId=@id AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
+DELETE FROM Users WHERE Id=@id AND Username=@name;
+COMMIT;
+'@ @{id=$user.Id; name=$user.Name})
+    }
+}
+if ($failures.Count) { throw "$($failures.Count) overdue tray assertion(s) failed: $($failures -join '; ')" }
+Write-Output 'PASS overdue tray desktop smoke; fixture account, requests and ledger restored.'

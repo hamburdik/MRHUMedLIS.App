@@ -86,15 +86,19 @@ public static class AuditService
         await AuthorizeAdministratorAsync(connection, transaction, actorId);
         var entries = new List<ActivityLogEntry>();
         using var command = new SqliteCommand("""
-            SELECT Id, ActorUsername, Action, TargetUserId, EntryId, Details, CreatedAt,
-                (SELECT Username FROM Users AS target WHERE target.Id = ActivityLog.TargetUserId)
+            SELECT ActivityLog.Id, ActivityLog.ActorUsername, ActivityLog.Action, ActivityLog.TargetUserId,
+                ActivityLog.EntryId, ActivityLog.Details, ActivityLog.CreatedAt,
+                (SELECT Username FROM Users AS target WHERE target.Id = ActivityLog.TargetUserId),
+                request.PatientName, request.LaboratoryCode, request.Specimen
             FROM ActivityLog
-            WHERE (@search = '' OR instr(lower(ActorUsername), lower(@search)) > 0
-                OR instr(lower(Action), lower(@search)) > 0
-                OR instr(lower(Details), lower(@search)) > 0
-                OR CAST(TargetUserId AS TEXT) = @search OR CAST(EntryId AS TEXT) = @search)
-                AND (@hasFilter = 0 OR ActorUserId IS @userId)
-            ORDER BY CreatedAt DESC, Id DESC
+            LEFT JOIN laboratoryrequest AS request
+                ON request.EntryId = ActivityLog.EntryId AND ActivityLog.Action = 'Laboratory entry created'
+            WHERE (@search = '' OR instr(lower(ActivityLog.ActorUsername), lower(@search)) > 0
+                OR instr(lower(ActivityLog.Action), lower(@search)) > 0
+                OR instr(lower(ActivityLog.Details), lower(@search)) > 0
+                OR CAST(ActivityLog.TargetUserId AS TEXT) = @search OR CAST(ActivityLog.EntryId AS TEXT) = @search)
+                AND (@hasFilter = 0 OR ActivityLog.ActorUserId IS @userId)
+            ORDER BY ActivityLog.CreatedAt DESC, ActivityLog.Id DESC
             LIMIT @limit;
             """, connection, transaction);
         command.Parameters.Add("@search", SqliteType.Text, 256).Value = search ?? string.Empty;
@@ -103,14 +107,24 @@ public static class AuditService
         command.Parameters.Add("@limit", SqliteType.Integer).Value = ActivityWindow;
         using (var reader = await command.ExecuteReaderAsync())
             while (await reader.ReadAsync())
+            {
+                var action = reader.GetString(2);
+                var details = reader.GetString(5);
+                if (action == "Laboratory entry created" && details.Length == 0 && !reader.IsDBNull(8))
+                {
+                    var code = reader.GetString(9);
+                    var laboratoryName = LaboratoryCategory.All.SingleOrDefault(category => category.Code == code)?.Name ?? code;
+                    details = $"{reader.GetString(8)} • {laboratoryName} • {reader.GetString(10)}";
+                }
                 entries.Add(new ActivityLogEntry
                 {
-                    Id = reader.GetInt64(0), ActorUsername = reader.GetString(1), Action = reader.GetString(2),
+                    Id = reader.GetInt64(0), ActorUsername = reader.GetString(1), Action = action,
                     TargetUserId = reader.IsDBNull(3) ? null : reader.GetInt32(3),
-                    EntryId = reader.IsDBNull(4) ? null : reader.GetInt32(4), Details = reader.GetString(5),
+                    EntryId = reader.IsDBNull(4) ? null : reader.GetInt32(4), Details = details,
                     TargetUsername = reader.IsDBNull(7) ? null : reader.GetString(7),
                     CreatedAt = DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc)
                 });
+            }
         await transaction.CommitAsync();
         return entries;
     }

@@ -158,6 +158,7 @@ public static class SettingsWorkflowTests
                     """, ("@start", auditStart), ("@actor", permanent))));
             });
             await ResultTestsAsync(runner, connection, permanent, staff, denied, entries, directory);
+            await OverdueAlertTestsAsync(runner, connection, permanent, staff, inactive, entries);
             await runner.RunAsync("Settings: seeded credentials, account data and schema remain unchanged", async () =>
             {
                 Equal(permanentBefore, (await LabRequestTests.ReadRowsAsync(connection, "SELECT * FROM Users WHERE Id = @id;", ("@id", permanent))).ToJsonString());
@@ -714,6 +715,88 @@ public static class SettingsWorkflowTests
                     Equal(true, await LabAdminService.UpdateResultsAsync(permanent, entry.EntryId, entry.ResultsRevision, entry.Results));
                 }
             });
+    }
+
+    private static async Task OverdueAlertTestsAsync(TestRunner runner, SqliteConnection connection, int permanent, int staff,
+        int inactive, List<int> entries)
+    {
+        async Task<LabEntryRecord> UnreleasedAsync()
+        {
+            var id = await CreateEntryAsync(connection, staff, entries.Count + 1, "LABCLCH", DefaultRows(), signed: false);
+            entries.Add(id);
+            return await LabAdminService.GetEntryAsync(staff, id);
+        }
+
+        await runner.RunAsync("Overdue alerts: only unreleased requests reach the monitor and staff may read them", async () =>
+        {
+            var open = await UnreleasedAsync();
+            var done = await UnreleasedAsync();
+            await LabAdminService.UpdateReleasedAsync(staff, done.EntryId, null, DateTime.Now, done.ResultsRevision);
+            var monitored = await Task.Run(() => LabAdminService.GetUnreleasedEntriesAsync(staff));
+            Check(monitored.Any(entry => entry.EntryId == open.EntryId), "An unreleased request must be monitored.");
+            Check(!monitored.Any(entry => entry.EntryId == done.EntryId), "A released request must drop out of monitoring.");
+            Check(monitored.All(entry => entry.DateTimeReleased is null), "Only unreleased rows may come back.");
+            await RejectAsync<InvalidOperationException>(() => LabAdminService.GetUnreleasedEntriesAsync(inactive));
+            await RejectAsync<ArgumentOutOfRangeException>(() => LabAdminService.GetUnreleasedEntriesAsync(staff, 0));
+        });
+        await runner.RunAsync("Overdue alerts: the turnaround target turns an entry overdue after 60 minutes", async () =>
+        {
+            var entry = await UnreleasedAsync();
+            var reference = DateTime.Now;
+            async Task<LabEntryRecord> AgedAsync(TimeSpan elapsed)
+            {
+                await ExecuteAsync(connection, "UPDATE laboratoryrequest SET DateTimeReceived = @received WHERE EntryId = @id;",
+                    ("@received", reference - elapsed), ("@id", entry.EntryId));
+                return await LabAdminService.GetEntryAsync(staff, entry.EntryId);
+            }
+            Equal(false, OverdueAlerts.IsOverdue(await AgedAsync(TimeSpan.FromHours(1)), reference));
+            Equal(true, OverdueAlerts.IsOverdue(await AgedAsync(TimeSpan.FromHours(1).Add(TimeSpan.FromSeconds(1))), reference));
+            var aged = await AgedAsync(TimeSpan.FromHours(2));
+            await LabAdminService.UpdateReleasedAsync(staff, entry.EntryId, null, reference, aged.ResultsRevision);
+            Equal(false, OverdueAlerts.IsOverdue(await LabAdminService.GetEntryAsync(staff, entry.EntryId), reference));
+        });
+        await runner.RunAsync("Overdue alerts: one toast carries the patient ID, patient name and elapsed time", async () =>
+        {
+            var entry = await UnreleasedAsync();
+            var reference = DateTime.Now;
+            entry.RefreshMonitoring(reference);
+            var alert = OverdueAlerts.ToAlert(entry);
+            Equal(entry.EntryId, alert.EntryId);
+            Equal("Overdue laboratory request", alert.Title);
+            Equal($"{entry.PatientId} • Settings Fixture • elapsed {entry.ElapsedText}", alert.Body);
+            Equal("Cruz, Ana B", OverdueAlerts.PatientDisplayName(new LabEntryRecord { FirstName = "Ana", MiddleName = "B", LastName = "Cruz" }));
+            Equal("Cruz", OverdueAlerts.PatientDisplayName(new LabEntryRecord { LastName = "Cruz", FirstName = "   " }));
+            var tracked = OverdueAlerts.TrackedIds(Enumerable.Range(1, OverdueAlerts.MaxTrackedEntries + 25)
+                .Select(id => new LabEntryRecord { EntryId = id }));
+            Equal(OverdueAlerts.MaxTrackedEntries, tracked.Count);
+            Equal(1, tracked[0]);
+            Equal(OverdueAlerts.MaxTrackedEntries, tracked[^1]);
+        });
+        await runner.RunAsync("Overdue alerts: alerted requests never repeat and the ledger survives a restart", async () =>
+        {
+            var older = await UnreleasedAsync();
+            var newer = await UnreleasedAsync();
+            var overdue = new[] { newer, older };
+            Check(OverdueAlerts.TrackedIds(overdue).SequenceEqual(new[] { older.EntryId, newer.EntryId }),
+                "The ledger tracks overdue requests oldest first.");
+            Equal(2, OverdueAlerts.NotYetAlerted(overdue, []).Count);
+            Equal(newer.EntryId, OverdueAlerts.NotYetAlerted(overdue, [older.EntryId]).Single().EntryId);
+            Equal(0, OverdueAlerts.NotYetAlerted(overdue, OverdueAlerts.TrackedIds(overdue)).Count);
+            await AdministratorSettingsService.SaveOverdueAlertedEntriesAsync(staff, OverdueAlerts.TrackedIds(overdue));
+            using (var query = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = 'LaboratoryOverdueAlertedEntries';", connection))
+                Equal($"{older.EntryId},{newer.EntryId}", await query.ExecuteScalarAsync());
+            var loaded = await AdministratorSettingsService.GetOverdueAlertedEntriesAsync(permanent);
+            Check(loaded.SequenceEqual(new[] { older.EntryId, newer.EntryId }), "Every machine account reads the same alerted ledger.");
+            await ExecuteAsync(connection, "UPDATE ApplicationSettings SET SettingValue = '7,7,x,9,' WHERE SettingKey = 'LaboratoryOverdueAlertedEntries';");
+            Check((await AdministratorSettingsService.GetOverdueAlertedEntriesAsync(staff)).SequenceEqual(new[] { 7, 9 }),
+                "Stored ids are de-duplicated, sorted and unreadable entries ignored.");
+            foreach (var id in new[] { inactive, 0, -1 })
+            {
+                await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.GetOverdueAlertedEntriesAsync(id));
+                await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.SaveOverdueAlertedEntriesAsync(id, [1]));
+            }
+            await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE SettingKey = 'LaboratoryOverdueAlertedEntries';");
+        });
     }
 
     private static string RequireIsolatedDirectory()

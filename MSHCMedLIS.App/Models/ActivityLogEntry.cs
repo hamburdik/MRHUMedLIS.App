@@ -15,6 +15,8 @@ public sealed class ActivityLogEntry
 
     public string CreatedAtText => Services.TimestampFormat.Local(CreatedAt);
 
+    public string DetailsText => Action == "Laboratory entry created" ? string.Empty : Details;
+
     public string ActionText
     {
         get
@@ -22,8 +24,9 @@ public sealed class ActivityLogEntry
             var label = Regex.Replace(Action, "([a-z0-9])([A-Z])", "$1 $2").Replace("Pdf", "PDF");
             var target = TargetUsername is { Length: > 0 } username ? username
                 : TargetUserId is { } user ? $"USER #{user}" : null;
-            var entry = EntryId is { } id ? $"ENTRY #{id}" : null;
-            return string.Join("  •  ", new[] { label, target, entry }.Where(part => !string.IsNullOrEmpty(part)));
+            var created = Action == "Laboratory entry created" && Details.Length > 0 ? Details : null;
+            var entry = EntryId is { } id && created is null ? $"ENTRY #{id}" : null;
+            return string.Join("  •  ", new[] { label, target, created, entry }.Where(part => !string.IsNullOrEmpty(part)));
         }
     }
 }

@@ -76,15 +76,7 @@ public sealed partial class LaboratoryEntriesView : UserControl
     {
         if (LaboratoryEntriesList.ItemsSource is IEnumerable<LabEntryRecord> entries)
             foreach (var entry in entries) entry.RefreshMonitoring();
-        if (_selectedEntry is { } selected) ReleaseInfoText.Text = ReleaseInfo(selected);
     }
-
-    private static string ReleaseInfo(LabEntryRecord entry) => string.Join("\n",
-        $"Received: {entry.DateTimeReceived:yyyy-MM-dd HH:mm}",
-        $"Released: {entry.ReleasedText}",
-        $"Elapsed Time: {entry.ElapsedText}",
-        $"Remarks: {entry.MonitoringStatus}",
-        $"Encoded By: {entry.EnteredByName}");
 
     public async Task ApplyFilterAsync(LaboratoryEntryFilter filter, string label)
     {
@@ -110,8 +102,6 @@ public sealed partial class LaboratoryEntriesView : UserControl
         LabDetailsText.Text = "Select a Patient Laboratory Entry.";
         PatientDetailsText.Text = string.Empty;
         PatientDetailsText.Visibility = Visibility.Collapsed;
-        ReleaseInfoText.Text = string.Empty;
-        ReleaseInfoPanel.Visibility = Visibility.Collapsed;
         ReleaseDateInput.Date = null;
         ReleaseTimeInput.SelectedTime = null;
         SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = false;
@@ -173,8 +163,6 @@ public sealed partial class LaboratoryEntriesView : UserControl
             ReleaseHintText.Text = string.Empty;
         }
         SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = false;
-        ReleaseInfoText.Text = string.Empty;
-        ReleaseInfoPanel.Visibility = Visibility.Collapsed;
         LabDetailsText.Text = selected is null ? "Select a PatientLaboratory Entry." : "Loading saved entry…";
         PatientDetailsText.Text = string.Empty;
         PatientDetailsText.Visibility = Visibility.Collapsed;
@@ -205,8 +193,6 @@ public sealed partial class LaboratoryEntriesView : UserControl
             $"Suffix: {entry.Suffix}",
             $"Gender: {entry.Sex}");
         PatientDetailsText.Visibility = Visibility.Visible;
-        ReleaseInfoText.Text = ReleaseInfo(entry);
-        ReleaseInfoPanel.Visibility = Visibility.Visible;
         ReleaseDateInput.Date = entry.DateTimeReleased is { } released ? new DateTimeOffset(released.Date) : null;
         ReleaseTimeInput.SelectedTime = entry.DateTimeReleased?.TimeOfDay;
     }
@@ -289,6 +275,17 @@ public sealed partial class LaboratoryEntriesView : UserControl
             LaboratoryEntriesList.SelectedItem = match;
             LaboratoryEntriesList.ScrollIntoView(match);
         }
+    }
+
+    // Used by the tray toast: an overdue request is usually outside the current filter or search, so the
+    // unfiltered list is reloaded before the row is selected.
+    public async Task<bool> OpenEntryAsync(int entryId)
+    {
+        if (_sessionExpired) return false;
+        _filter = null;
+        _filterLabel = string.Empty;
+        await ReloadAndSelectAsync(entryId);
+        return (LaboratoryEntriesList.SelectedItem as LabEntryRecord)?.EntryId == entryId;
     }
 
     private async Task OpenReportAsync(int entryId)

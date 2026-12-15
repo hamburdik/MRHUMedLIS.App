@@ -224,7 +224,9 @@ public static class LabRequestService
                 await result.ExecuteNonQueryAsync();
             }
         }
-        await AuditService.RecordAsync(connection, transaction, request.CreatedByUserId, "Laboratory entry created", entryId: entryId);
+        var laboratoryName = LaboratoryCategory.All.Single(category => category.Code == request.LaboratoryCode).Name;
+        await AuditService.RecordAsync(connection, transaction, request.CreatedByUserId, "Laboratory entry created", entryId: entryId,
+            details: $"{request.PatientName} • {laboratoryName} • {request.Specimen}");
         return new SavedLabRequest(entryId, patientId, serial);
     }
 

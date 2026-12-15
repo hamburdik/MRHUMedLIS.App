@@ -22,6 +22,7 @@
     <Compile Include="../MSHCMedLIS.App/Services/AdministratorSettingsService.cs" Link="Services/AdministratorSettingsService.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/BackupService.cs" Link="Services/BackupService.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/GeneratedReportService.cs" Link="Services/GeneratedReportService.cs" />
+    <Compile Include="../MSHCMedLIS.App/Services/OverdueAlerts.cs" Link="Services/OverdueAlerts.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/SqliteDatabase.cs" Link="Services/SqliteDatabase.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/DatabaseService.cs" Link="Services/DatabaseService.cs" />
     <Compile Include="../MSHCMedLIS.App/Services/PasswordCommand.cs" Link="Services/PasswordCommand.cs" Condition="Exists('../MSHCMedLIS.App/Services/PasswordCommand.cs')" />

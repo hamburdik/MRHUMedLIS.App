@@ -17,6 +17,7 @@ public sealed partial class LabEntryWindow : Window
     private readonly Dictionary<string, Guid> _submissionIds = new();
     private readonly Dictionary<string, string> _specimens = new();
     private readonly IdleSignOutMonitor _idleMonitor;
+    private readonly OverdueWatch _overdue;
     private bool _draftOffered;
     private bool _isRestoringDraft = true;
     private bool _idleSignOutPending;
@@ -77,10 +78,17 @@ public sealed partial class LabEntryWindow : Window
             LaboratoryEntriesSection.ExpireSession();
             UpdateBusyState();
         }, () => !_isClosed && !IsBusy && !LaboratoryEntriesSection.HasOpenReport, () => SignOutAsync(idle: true));
+        _overdue = new OverdueWatch(this, LaboratoryEntriesSection, user.Id, ShowEntriesTabAsync);
+        // Idle sign-out only applies while the operator can see the window; a hidden window receives no input.
+        _overdue.Hidden += _idleMonitor.Stop;
+        _overdue.Shown += () => { if (!_isClosed) UpdateBusyState(); };
         AppWindow.Closing += async (_, args) =>
         {
-            args.Cancel = !_reopeningLogin || IsLocked;
-            if (args.Cancel && !IsLocked) await SignOutAsync(idle: false);
+            if (_reopeningLogin) { args.Cancel = IsLocked; return; }
+            args.Cancel = true;
+            if (IsLocked) return;
+            // Closing the window keeps overdue monitoring alive; the tray menu is the way out.
+            if (!_overdue.HideToTray()) await SignOutAsync(idle: false);
         };
         Closed += LabEntryWindow_Closed;
         UpdateBusyState();
@@ -633,6 +641,11 @@ public sealed partial class LabEntryWindow : Window
             LaboratoryEntriesTab.IsChecked = !RequestEntryTab.IsChecked;
             return;
         }
+        await ShowTabAsync(showEntries);
+    }
+
+    private async Task ShowTabAsync(bool showEntries)
+    {
         RequestEntryTab.IsChecked = !showEntries;
         LaboratoryEntriesTab.IsChecked = showEntries;
         FormScrollViewer.Visibility = showEntries ? Visibility.Collapsed : Visibility.Visible;
@@ -641,6 +654,10 @@ public sealed partial class LabEntryWindow : Window
         EntriesStatusText.Visibility = showEntries ? Visibility.Visible : Visibility.Collapsed;
         if (showEntries) await RunEntriesAsync(LaboratoryEntriesSection.LoadAsync);
     }
+
+    // A tray alert has to land on the list, so the entries tab opens before its row is selected.
+    private Task ShowEntriesTabAsync() =>
+        LaboratoryEntriesSection.Visibility == Visibility.Visible || IsLocked ? Task.CompletedTask : ShowTabAsync(true);
 
     private async void SignOutButton_Click(object sender, RoutedEventArgs e) => await SignOutAsync(idle: false);
 
@@ -726,6 +743,7 @@ public sealed partial class LabEntryWindow : Window
 
     private void LabEntryWindow_Closed(object sender, WindowEventArgs args)
     {
+        _overdue.Dispose();
         _idleMonitor.Stop();
         _isClosed = true;
         ++_previewRevision;
