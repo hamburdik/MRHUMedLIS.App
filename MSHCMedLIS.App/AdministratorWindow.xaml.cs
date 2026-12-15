@@ -56,27 +56,27 @@ public sealed partial class AdministratorWindow : Window
             SessionDialogs.Expire(this);
             LaboratorySection.ExpireSession();
         }, () => !_isClosed && !_busy && !_navigating && !LaboratorySection.HasOpenReport, () => SignOutAsync(idle: true));
-        _overdue = new OverdueWatch(this, LaboratorySection, user.Id,
-            () => { SelectSection("Laboratory"); return Task.CompletedTask; });
-        // Idle sign-out only applies while the operator can see the window; a hidden window receives no input.
-        _overdue.Hidden += _idleMonitor.Stop;
-        _overdue.Shown += () => { if (!_isClosed && !_navigating) _idleMonitor.Start(); };
+        _overdue = OverdueWatch.Start();
+        _overdue.Monitor(user.Id);
+        _overdue.Present(this, LaboratorySection,
+            () => { SelectSection("Laboratory"); return Task.CompletedTask; },
+            () => { if (!_isClosed && !_navigating) _idleMonitor.Start(); });
         AppWindow.Closing += (_, args) =>
         {
             args.Cancel = (_busy || LaboratorySection.HasOpenReport) && !_navigating;
             if (args.Cancel || _navigating) { if (!args.Cancel) _idleMonitor.Stop(); return; }
             // Closing the window keeps overdue monitoring alive; the tray menu is the way out.
-            args.Cancel = _overdue.HideToTray();
-            if (!args.Cancel) _idleMonitor.Stop();
+            args.Cancel = _overdue.HideToTray(this);
+            _idleMonitor.Stop();
         };
         _idleMonitor.Start();
         PasswordRequestsList.SelectionChanged += (_, _) => IdentityVerifiedCheck.IsChecked = false;
         Closed += (_, _) =>
         {
             _isClosed = true;
-            _overdue.Dispose();
+            _overdue.Retire(this);
             _idleMonitor.Stop();
-            if (!_navigating) new MainWindow().Activate();
+            if (!_navigating) MainWindow.ShowLogin();
         };
         SelectSection("Status");
         ((FrameworkElement)Content).Loaded += async (_, _) => await RunAsync(async () =>

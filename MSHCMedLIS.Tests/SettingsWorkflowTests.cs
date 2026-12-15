@@ -755,17 +755,19 @@ public static class SettingsWorkflowTests
             await LabAdminService.UpdateReleasedAsync(staff, entry.EntryId, null, reference, aged.ResultsRevision);
             Equal(false, OverdueAlerts.IsOverdue(await LabAdminService.GetEntryAsync(staff, entry.EntryId), reference));
         });
-        await runner.RunAsync("Overdue alerts: one toast carries the patient ID, patient name and elapsed time", async () =>
+        await runner.RunAsync("Overdue alerts: one toast carries the patient name, ID, elapsed time and overdue remark", async () =>
         {
             var entry = await UnreleasedAsync();
             var reference = DateTime.Now;
             entry.RefreshMonitoring(reference);
             var alert = OverdueAlerts.ToAlert(entry);
             Equal(entry.EntryId, alert.EntryId);
-            Equal("Overdue laboratory request", alert.Title);
-            Equal($"{entry.PatientId} • Settings Fixture • elapsed {entry.ElapsedText}", alert.Body);
+            Equal("Settings Fixture", alert.Title);
+            Equal($"Patient ID: {entry.PatientId} • Elapsed: {entry.ElapsedText}\r\nRemarks: OVERDUE – if Exceeded 1 hour without release", alert.Body);
             Equal("Cruz, Ana B", OverdueAlerts.PatientDisplayName(new LabEntryRecord { FirstName = "Ana", MiddleName = "B", LastName = "Cruz" }));
             Equal("Cruz", OverdueAlerts.PatientDisplayName(new LabEntryRecord { LastName = "Cruz", FirstName = "   " }));
+            var longName = new LabEntryRecord { FirstName = new string('A', 80), LastName = "B" };
+            Check(OverdueAlerts.Title(longName).Length == 63, "A long patient name is truncated to the balloon-title limit");
             var tracked = OverdueAlerts.TrackedIds(Enumerable.Range(1, OverdueAlerts.MaxTrackedEntries + 25)
                 .Select(id => new LabEntryRecord { EntryId = id }));
             Equal(OverdueAlerts.MaxTrackedEntries, tracked.Count);

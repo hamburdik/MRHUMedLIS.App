@@ -5,7 +5,7 @@ param(
 # starts. The fixture password and the alerted-entry ledger are restored, never printed.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 $bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll |
     Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
 if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
@@ -150,6 +150,47 @@ RETURNING EntryId;
     $script:entries += [int]$id
     [int]$id
 }
+# Windows 11 renders overdue alerts through the shell notification host rather than the app window.
+function Find-OverdueToast([string]$patientId) {
+    $idPattern = [regex]::Escape("Patient ID: $patientId")
+    $namePattern = [regex]::Escape('Tray Smoke Fixture')
+    foreach ($root in [Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [Windows.Automation.TreeScope]::Children, [Windows.Automation.PropertyCondition]::TrueCondition)) {
+        if ($process -and $root.Current.ProcessId -eq $process.Id) { continue }
+        $className = "$($root.Current.ClassName)"
+        if ($className -notmatch 'Toast|Notification|XamlExplorerHostIslandWindow|Windows\.UI\.Core\.CoreWindow') { continue }
+        $names = @("$($root.Current.Name)" -replace '\s+', ' ')
+        foreach ($element in $root.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::TrueCondition)) {
+            $name = "$($element.Current.Name)" -replace '\s+', ' '
+            if ($name) { $names += $name }
+        }
+        if (($names -match $idPattern).Count -gt 0 -and ($names -match 'Remarks: OVERDUE').Count -gt 0 -and
+            ($names -match $namePattern).Count -gt 0) { return $root }
+    }
+    $null
+}
+function Toast-Text($toast) {
+    $names = @("$($toast.Current.Name)" -replace '\s+', ' ')
+    foreach ($element in $toast.FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::TrueCondition)) {
+        $name = "$($element.Current.Name)" -replace '\s+', ' '
+        if ($name) { $names += $name }
+    }
+    $names
+}
+function Overdue-Phrase([int]$count) { "$count overdue laboratory request$(if ($count -eq 1) { '' } else { 's' })" }
+function Capture-NotificationArea([string]$path) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $width = [Math]::Min(760, $bounds.Width)
+    $height = [Math]::Min(430, $bounds.Height)
+    $bitmap = New-Object System.Drawing.Bitmap $width, $height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($bounds.Right - $width, $bounds.Bottom - $height, 0, 0, $bitmap.Size)
+    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $graphics.Dispose()
+    $bitmap.Dispose()
+}
 
 try {
     $ledgerBefore = Invoke-SqliteScalar "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='LaboratoryOverdueAlertedEntries';"
@@ -159,6 +200,16 @@ SELECT @name,'Tray','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE Role
 '@ @{name=$fixture+'_super'; email=$fixture+'@example.invalid'; hash=$hash}
     if (!$id) { throw 'Superuser role is not installed.' }
     $users.super = @{Id=[int]$id; Name=$fixture+'_super'}
+    $baseline = [int](Invoke-SqliteScalar "SELECT COUNT(*) FROM laboratoryrequest WHERE DateTimeReleased IS NULL AND DateTimeReceived < datetime('now','localtime','-60 minutes');")
+    # Pre-existing overdue rows would raise their own banners and make the click target ambiguous, so mark
+    # them as already alerted for this run only; the original ledger is restored in the finally block.
+    [void](Invoke-SqliteScalar @'
+INSERT INTO ApplicationSettings (SettingKey, SettingValue)
+VALUES ('LaboratoryOverdueAlertedEntries',
+    (SELECT IFNULL(GROUP_CONCAT(EntryId), '') FROM laboratoryrequest
+     WHERE DateTimeReleased IS NULL AND DateTimeReceived < datetime('now','localtime','-60 minutes')))
+ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+'@)
     $first = Add-OverdueEntry 'a'
 
     $process = Start-Process -FilePath $AppPath -PassThru
@@ -175,11 +226,39 @@ SELECT @name,'Tray','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE Role
     [void](Wait-For { $s = Find-Id 'AdminStatusText'; $s -and $s.Current.Name -eq 'Ready' } 'administrator ready')
     $mainHandle = $script:windowHandle
 
+    # The shell does not expose toast text to UI Automation here, so the balloon is verified from captures.
+    for ($capture = 1; $capture -le 4; $capture++) {
+        Start-Sleep -Milliseconds 400
+        Capture-NotificationArea "C:\Users\micha\AppData\Local\Temp\mshc-smoke-toast-$capture.png"
+    }
+    Write-Output "TOASTCAPTURES saved notification-area screenshots for $first"
+
+    # Click while the first fixture's banner is the only one on screen; a later click could land on either of
+    # two stacked banners. The banner sits in a fixed bottom-right slot.
+    Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-click-before.png'
+    $clickBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    [void][TrayNative]::SetCursorPos($clickBounds.Right - 200, $clickBounds.Bottom - 135)
+    Start-Sleep -Milliseconds 300
+    [TrayNative]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+    [TrayNative]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+    Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-click-after.png'
+    [void][TrayNative]::SetCursorPos([int]($clickBounds.Width / 2), [int]($clickBounds.Height / 2))
+    $openedFirst = Try-Wait {
+        $details = Find-Id 'LabDetailsText'
+        [TrayNative]::IsWindowVisible($mainHandle) -and $details -and
+            (($details.Current.Name -replace '\s+', ' ') -like "*$fixture" + 'a*')
+    } 30
+    if (!$openedFirst) {
+        $details = Find-Id 'LabDetailsText'
+        Write-Output "CLICKDIAG details=$(if ($details) { $details.Current.Name -replace '\s+', ' ' } else { 'none' })"
+    }
+    Check $openedFirst "clicking the overdue toast opens the matching laboratory request ($first)"
+
     $icon = Wait-TrayIcon 90
     Check ($null -ne $icon) 'signed-in window adds a notification-area icon'
     if (!$icon) { Tray-Dump }
     $tip = if ($icon) { $icon.Current.Name } else { 'none' }
-    Check ($tip -like '*1 overdue laboratory request*') "tray tooltip reports the overdue request ($tip)"
+    Check ($tip -like "*$(Overdue-Phrase ($baseline + 1))*") "tray tooltip reports the overdue request ($tip)"
 
     [void][TrayNative]::SendMessage($mainHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
     [void]$process.WaitForInputIdle(5000)
@@ -198,9 +277,10 @@ SELECT @name,'Tray','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE Role
         if ($ledger -and ($ledger.Split(',') -contains "$first") -and ($ledger.Split(',') -contains "$second")) { return $ledger }
     } 150
     Check ($null -ne $tracked) 'background monitoring keeps alerting while the window is closed'
+
     $counted = Try-Wait {
         $current = Wait-TrayIcon 20
-        if ($current -and $current.Current.Name -like '*2 overdue laboratory requests*') { return $current }
+        if ($current -and $current.Current.Name -like "*$(Overdue-Phrase ($baseline + 2))*") { return $current }
     } 120
     Check ($null -ne $counted) 'the tray tooltip follows the live overdue count'
     if (!$counted) { Tray-Dump }
@@ -211,25 +291,37 @@ SELECT @name,'Tray','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE Role
     $restored = Try-Wait { [TrayNative]::IsWindowVisible($mainHandle) } 20
     Check ($restored -and $null -ne (Find-Id 'AdminStatusText')) 'tray click opens the laboratory window again'
 
-    # Restoring the window takes the foreground and dismisses the flyout, so reopen it before the right click.
-    [void](Open-Overflow)
-    $icon = Wait-TrayIcon 20
-    if ($icon) {
-        $rect = $icon.Current.BoundingRectangle
-        Write-Output "ICONRECT $([int]$rect.X),$([int]$rect.Y) $([int]$rect.Width)x$([int]$rect.Height) name=$($icon.Current.Name -replace '\s+', ' ')"
-        [void][TrayNative]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+    # A banner parked over the notification area swallows the right click and outlasts the accessibility
+    # display duration, so dismiss it through its close button (a body click would activate it) and retry.
+    $exit = $null
+    for ($attempt = 1; $attempt -le 4 -and !$exit; $attempt++) {
+        [void][TrayNative]::SetCursorPos($clickBounds.Right - 43, $clickBounds.Bottom - 184)
         Start-Sleep -Milliseconds 300
-        [TrayNative]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
-        [TrayNative]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+        [TrayNative]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+        [TrayNative]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Seconds 2
+        [void][TrayNative]::SetCursorPos([int]($clickBounds.Width / 2), [int]($clickBounds.Height / 2))
+        # Restoring the window takes the foreground and dismisses the flyout, so reopen it before the right click.
+        [void](Open-Overflow)
+        $icon = Wait-TrayIcon 20
+        if ($icon) {
+            $rect = $icon.Current.BoundingRectangle
+            Write-Output "ICONRECT attempt $attempt $([int]$rect.X),$([int]$rect.Y) $([int]$rect.Width)x$([int]$rect.Height) name=$($icon.Current.Name -replace '\s+', ' ')"
+            [void][TrayNative]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2))
+            Start-Sleep -Milliseconds 300
+            [TrayNative]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero)
+            [TrayNative]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+        } else { Write-Output 'MENUDIAG no tray icon found for the right click' }
+        $exit = Try-Wait {
+            foreach ($menu in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
+                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Menu))) {
+                $item = $menu.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Exit MSHCMedLIS'))
+                if ($item) { return $item }
+            }
+        } 6
     }
-    $exit = Try-Wait {
-        foreach ($menu in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
-                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Menu))) {
-            $item = $menu.FindFirst([Windows.Automation.TreeScope]::Descendants,
-                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Exit MSHCMedLIS'))
-            if ($item) { return $item }
-        }
-    } 15
+    Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-menu-after.png'
     Check ($null -ne $exit) 'the tray context menu offers Exit'
     if ($exit) { [void](Try-Invoke $exit) }
     [void]$process.WaitForExit(20000)

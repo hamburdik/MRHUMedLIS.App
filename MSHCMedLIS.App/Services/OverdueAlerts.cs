@@ -7,9 +7,10 @@ public sealed record OverdueAlert(int EntryId, string Title, string Body);
 // The alert decision is kept free of Win32 and database calls so the desktop harness can assert on it directly.
 public static class OverdueAlerts
 {
-    public const string Title = "Overdue laboratory request";
+    public const string OverdueRemark = "OVERDUE – if Exceeded 1 hour without release";
     public const int MaxAlertsPerCycle = 8;
     public const int MaxTrackedEntries = 500;
+    private const int MaxTitleLength = 63;
 
     public static string PatientDisplayName(LabEntryRecord entry)
     {
@@ -18,10 +19,16 @@ public static class OverdueAlerts
         return string.Join(", ", new[] { entry.LastName, given }.Where(part => !string.IsNullOrWhiteSpace(part)));
     }
 
-    public static string Body(LabEntryRecord entry) =>
-        $"{entry.PatientId} • {PatientDisplayName(entry)} • elapsed {entry.ElapsedText}";
+    public static string Title(LabEntryRecord entry)
+    {
+        var name = PatientDisplayName(entry);
+        return name.Length <= MaxTitleLength ? name : name[..MaxTitleLength];
+    }
 
-    public static OverdueAlert ToAlert(LabEntryRecord entry) => new(entry.EntryId, Title, Body(entry));
+    public static string Body(LabEntryRecord entry) =>
+        $"Patient ID: {entry.PatientId} • Elapsed: {entry.ElapsedText}\r\nRemarks: {OverdueRemark}";
+
+    public static OverdueAlert ToAlert(LabEntryRecord entry) => new(entry.EntryId, Title(entry), Body(entry));
 
     public static bool IsOverdue(LabEntryRecord entry, DateTime now)
     {

@@ -16,7 +16,6 @@ public sealed class OverdueTray : IDisposable
 
     public event Action? OpenRequested;
     public event Action? ExitRequested;
-    public event Action<int>? EntryRequested;
 
     private const int NifMessage = 0x1, NifIcon = 0x2, NifTip = 0x4, NifInfo = 0x10, NifShowTip = 0x80;
     private const int NimAdd = 0x0, NimModify = 0x1, NimDelete = 0x2, NimSetVersion = 0x4;
@@ -35,8 +34,6 @@ public sealed class OverdueTray : IDisposable
     private readonly Native.WndProc _procedure;
     private Native.NotifyIconData _icon;
     private readonly IntPtr _handle;
-    private readonly Queue<OverdueAlert> _queued = new();
-    private OverdueAlert? _showing;
     private int _overdueCount;
     private string? _status;
     private bool _disposed;
@@ -78,12 +75,6 @@ public sealed class OverdueTray : IDisposable
         Refresh();
     }
 
-    public void Notify(IReadOnlyList<OverdueAlert> alerts)
-    {
-        foreach (var alert in alerts) _queued.Enqueue(alert);
-        if (_showing is null) ShowNext();
-    }
-
     private string Tip()
     {
         var parts = new List<string>();
@@ -102,44 +93,13 @@ public sealed class OverdueTray : IDisposable
         Native.Modify(NimModify, ref data);
     }
 
-    // One toast at a time: the click callback carries no identifier, so the visible alert is the one opened.
-    private void ShowNext()
-    {
-        if (_disposed || _queued.Count == 0) { _showing = null; return; }
-        _showing = _queued.Dequeue();
-        var data = _icon;
-        // The live tip rides along: an update that omits it makes the shell relabel the icon with its identity.
-        data.Flags = NifInfo | NifTip | NifShowTip;
-        data.Tip = Tip();
-        data.InfoTitle = _showing.Title;
-        data.Info = _showing.Body;
-        data.InfoFlags = NiifWarning;
-        data.TimeoutOrVersion = 20000;
-        if (Native.Modify(NimModify, ref data) == 0) { _queued.Clear(); _showing = null; return; }
-    }
-
     private IntPtr OnMessage(IntPtr window, int message, IntPtr word, IntPtr long_)
     {
         if (message == WmDestroy) return IntPtr.Zero;
         if (message != WmUser + 1) return Native.DefWindowProc(window, message, word, long_);
         var low = (int)(long_.ToInt64() & 0xFFFF);
         var high = (int)((long_.ToInt64() >> 16) & 0xFFFF);
-        var iconEvent = high is >= NinBalloonShow and <= NinBalloonUserClick ? high : low;
         var mouse = low is WmLButtonUp or WmRButtonUp ? low : high is WmLButtonUp or WmRButtonUp ? high : 0;
-        switch (iconEvent)
-        {
-            case NinBalloonUserClick:
-                var opened = _showing;
-                _showing = null;
-                if (opened is not null) EntryRequested?.Invoke(opened.EntryId);
-                ShowNext();
-                return IntPtr.Zero;
-            case NinBalloonTimeout:
-            case NinBalloonHide:
-                _showing = null;
-                ShowNext();
-                return IntPtr.Zero;
-        }
         if (mouse == WmRButtonUp) { ShowMenu(); return IntPtr.Zero; }
         if (mouse == WmLButtonUp) { OpenRequested?.Invoke(); return IntPtr.Zero; }
         return IntPtr.Zero;
@@ -171,8 +131,6 @@ public sealed class OverdueTray : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _queued.Clear();
-        _showing = null;
         Native.Modify(NimDelete, ref _icon);
         if (_iconHandle != IntPtr.Zero) Native.DestroyIcon(_iconHandle);
         Native.DestroyWindow(_handle);

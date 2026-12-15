@@ -13,8 +13,10 @@ namespace MSHCMedLIS.App;
 
 public sealed partial class MainWindow : Window
 {
+    private static MainWindow? _login;
     private string _captchaCode = string.Empty;
     private bool _licenseNoticeShown;
+    private bool _navigating;
 
     private static readonly Color[] CaptchaColors =
     [
@@ -34,6 +36,27 @@ public sealed partial class MainWindow : Window
         CenterOnScreen();
         RegenerateCaptcha();
         VersionText.Text = "v" + GetType().Assembly.GetName().Version?.ToString(3);
+        _login = this;
+        Closed += (_, _) => { if (ReferenceEquals(_login, this)) _login = null; };
+        AppWindow.Closing += (_, args) =>
+        {
+            if (_navigating) return;
+            // Closing the login page hides it so overdue monitoring keeps running; the tray menu is the way out.
+            args.Cancel = OverdueWatch.Start().HideToTray(this);
+            if (args.Cancel) RegenerateCaptcha();
+        };
+    }
+
+    /// <summary>Brings the login page forward, opening one when every window has been closed.</summary>
+    public static void ShowLogin()
+    {
+        if (_login is { } login)
+        {
+            login.AppWindow.Show();
+            login.Activate();
+            return;
+        }
+        new MainWindow().Activate();
     }
 
     // The demo notice needs a realized XamlRoot, which the window does not have while it is still activating.
@@ -210,6 +233,7 @@ public sealed partial class MainWindow : Window
             });
             Window landing = user.RoleName == AccountRoles.Mls ? new LabEntryWindow(user) : new AdministratorWindow(user);
             landing.Activate();
+            _navigating = true;
             Close();
         }
         catch (Exception ex)
@@ -234,6 +258,7 @@ public sealed partial class MainWindow : Window
     {
         var registerWindow = new RegisterWindow();
         registerWindow.Activate();
+        _navigating = true;
         Close();
     }
 

@@ -39,6 +39,8 @@ public partial class App : Application
             Environment.Exit(Task.Run(() => Services.PasswordCommand.Run(command)).GetAwaiter().GetResult());
         }
 
+        // The tray and the overdue monitor belong to the process, not to a signed-in window.
+        OverdueWatch.Start();
         _window = new MainWindow();
         _window.Activate();
     }

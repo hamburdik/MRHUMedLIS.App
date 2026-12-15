@@ -1,72 +1,111 @@
 using Microsoft.Data.Sqlite;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using MSHCMedLIS.App.Services;
 
 namespace MSHCMedLIS.App;
 
 /// <summary>
-/// Connects the overdue monitor to the tray icon and to the signed-in window. Alerts arrive as balloons
-/// beside the clock, closing the window hides it so monitoring continues in the background, and the tray
-/// menu ends the session and stops the process. One watch exists per signed-in window.
+/// Process-wide overdue watcher: it owns the tray icon, the toast channel and the background monitor, so
+/// alerting survives minimizing, closing a window, signing out and closing the login page. The account that
+/// signed in first supplies the reader identity, and the tray menu is the only way to stop the monitor.
 /// </summary>
 /// <remarks>Build on the UI thread: the tray's hidden window and its callbacks share that message pump.</remarks>
 public sealed class OverdueWatch : IDisposable
 {
-    private readonly Window _window;
-    private readonly LaboratoryEntriesView _entries;
-    private readonly Func<Task> _revealEntries;
+    public static OverdueWatch? Current { get; private set; }
+
+    private readonly DispatcherQueue _queue;
     private readonly OverdueTray? _tray;
-    private readonly int _actorId;
     private readonly Action<IReadOnlyList<OverdueAlert>>? _onAlerts;
     private readonly Action<int>? _onCount;
     private readonly Action<string>? _onFailure;
+    private readonly Action<int>? _onEntry;
+    private Window? _presenter;
+    private LaboratoryEntriesView? _entries;
+    private Func<Task>? _revealEntries;
+    private Action? _restored;
+    private int _actorId;
+    private int _pendingEntryId;
     private bool _hidden;
     private bool _disposed;
 
-    public event Action? Hidden;
-    public event Action? Shown;
+    public static OverdueWatch Start() => Current ??= new OverdueWatch();
 
-    public OverdueWatch(Window window, LaboratoryEntriesView entries, int actorId, Func<Task>? revealEntries = null)
+    private OverdueWatch()
     {
-        _window = window;
-        _entries = entries;
-        _actorId = actorId;
-        _revealEntries = revealEntries ?? (() => Task.CompletedTask);
+        _queue = DispatcherQueue.GetForCurrentThread();
         OverdueTray? tray = null;
         try { tray = new OverdueTray(); }
         catch (Exception ex) { System.Diagnostics.Trace.TraceError("Overdue tray unavailable: {0}", ex); }
         _tray = tray;
         if (tray is null) return;
-        IsActive = true;
+        // The monitor runs on a thread-pool timer while the tray window belongs to this UI thread, so every
+        // callback is posted to the dispatcher before it touches the tray or a window.
+        try { OverdueToasts.EnsureRegistered(); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError("Overdue toasts unavailable: {0}", ex); }
         tray.OpenRequested += Show;
         tray.ExitRequested += ExitAsync;
-        tray.EntryRequested += entryId => _ = OpenEntryAsync(entryId);
-        // The monitor runs on a thread-pool timer while the tray window belongs to the UI thread, so every
-        // callback is posted to this window's dispatcher before it touches the tray.
-        var queue = window.DispatcherQueue;
-        _onAlerts = alerts => queue.TryEnqueue(() => tray.Notify(alerts));
-        _onCount = count => queue.TryEnqueue(() =>
+        _onEntry = entryId => _queue.TryEnqueue(() => _ = OpenEntryAsync(entryId));
+        OverdueToasts.EntryRequested += _onEntry;
+        _onAlerts = alerts => _queue.TryEnqueue(() =>
+        {
+            try { OverdueToasts.Show(alerts); }
+            catch (Exception ex) { tray.SetStatus(ex.Message); }
+        });
+        _onCount = count => _queue.TryEnqueue(() =>
         {
             tray.SetOverdueCount(count);
             if (!_hidden) tray.SetStatus(null);
         });
-        _onFailure = error => queue.TryEnqueue(() => tray.SetStatus(error));
+        _onFailure = error => _queue.TryEnqueue(() => tray.SetStatus(error));
         OverdueMonitor.AlertsReady += _onAlerts;
         OverdueMonitor.OverdueCountChanged += _onCount;
         OverdueMonitor.CycleFailed += _onFailure;
+        Current = this;
+    }
+
+    public bool IsActive => _tray is not null && !_disposed;
+
+    /// <summary>Begins, or keeps, background monitoring under the identity of a signed-in account.</summary>
+    public void Monitor(int actorId)
+    {
+        if (_tray is null || _disposed || actorId <= 0 || _actorId == actorId) return;
+        _actorId = actorId;
         OverdueMonitor.Start(this, actorId);
     }
 
-    public bool IsActive { get; }
+    /// <summary>Names the window that overdue alerts and tray clicks should bring forward.</summary>
+    public void Present(Window window, LaboratoryEntriesView entries, Func<Task>? revealEntries = null, Action? restored = null)
+    {
+        _presenter = window;
+        _entries = entries;
+        _revealEntries = revealEntries ?? (() => Task.CompletedTask);
+        _restored = restored;
+        _hidden = false;
+        if (_pendingEntryId <= 0) return;
+        var pending = _pendingEntryId;
+        _pendingEntryId = 0;
+        _ = OpenEntryAsync(pending);
+    }
+
+    /// <summary>Forgets a window that is gone for real, leaving the monitor and the tray running.</summary>
+    public void Retire(Window window)
+    {
+        if (!ReferenceEquals(_presenter, window)) return;
+        _presenter = null;
+        _entries = null;
+        _revealEntries = null;
+        _restored = null;
+    }
 
     /// <summary>True when a window close became a hide, meaning the process and its monitoring stay alive.</summary>
-    public bool HideToTray()
+    public bool HideToTray(Window window)
     {
         if (_tray is null || _disposed) return false;
         _hidden = true;
-        _window.AppWindow.Hide();
+        window.AppWindow.Hide();
         _tray.SetStatus("monitoring in the background");
-        Hidden?.Invoke();
         return true;
     }
 
@@ -74,22 +113,30 @@ public sealed class OverdueWatch : IDisposable
     {
         if (_disposed) return;
         _hidden = false;
-        _window.AppWindow.Show();
-        _window.Activate();
+        if (_presenter is { } window) { window.AppWindow.Show(); window.Activate(); }
+        else MainWindow.ShowLogin();
         _tray?.SetStatus(null);
-        Shown?.Invoke();
+        _restored?.Invoke();
     }
 
+    // After sign-out no list exists to select, so the request is remembered and opened by the next sign-in.
     private async Task OpenEntryAsync(int entryId)
     {
+        if (_disposed) return;
+        if (_presenter is null || _entries is null)
+        {
+            _pendingEntryId = entryId;
+            Show();
+            _tray?.SetStatus($"Sign in to open request {entryId}.");
+            return;
+        }
         Show();
-        if (_tray is null) return;
         try
         {
-            await _revealEntries();
-            if (!await _entries.OpenEntryAsync(entryId)) _tray.SetStatus($"Request {entryId} is no longer listed.");
+            await _revealEntries!();
+            if (!await _entries.OpenEntryAsync(entryId)) _tray?.SetStatus($"Request {entryId} is no longer listed.");
         }
-        catch (Exception ex) { _tray.SetStatus(ex.Message); }
+        catch (Exception ex) { _tray?.SetStatus(ex.Message); }
     }
 
     private async void ExitAsync()
@@ -99,6 +146,7 @@ public sealed class OverdueWatch : IDisposable
         var actorId = _actorId;
         try
         {
+            if (actorId <= 0) throw new InvalidOperationException("No signed-in account to record.");
             using var connection = new SqliteConnection(AppConfig.ConnectionString);
             await connection.OpenAsync();
             await AuditService.RecordAsync(connection, null, actorId, "Logout",
@@ -119,6 +167,9 @@ public sealed class OverdueWatch : IDisposable
         OverdueMonitor.AlertsReady -= _onAlerts;
         OverdueMonitor.OverdueCountChanged -= _onCount;
         OverdueMonitor.CycleFailed -= _onFailure;
+        if (_onEntry is not null) OverdueToasts.EntryRequested -= _onEntry;
+        OverdueToasts.Unregister();
         _tray?.Dispose();
+        if (ReferenceEquals(Current, this)) Current = null;
     }
 }
