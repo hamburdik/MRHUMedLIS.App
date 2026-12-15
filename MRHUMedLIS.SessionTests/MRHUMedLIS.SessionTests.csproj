@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
+    <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" />
+    <Compile Include="../MRHUMedLIS.App/Models/*.cs" Link="Models/%(Filename)%(Extension)" />
+    <Compile Include="../MRHUMedLIS.App/Services/AppConfig.cs" Link="Services/AppConfig.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/SqliteDatabase.cs" Link="Services/SqliteDatabase.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/AuditService.cs" Link="Services/AuditService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/DatabaseService.cs" Link="Services/DatabaseService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/LabRequestService.cs" Link="Services/LabRequestService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/EntryDraftService.cs" Link="Services/EntryDraftService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/AccountSession.cs" Link="Services/AccountSession.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/AccountAdminService.cs" Link="Services/AccountAdminService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/IdleSignOutMonitor.cs" Link="Services/IdleSignOutMonitor.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/LabReportFiles.cs" Link="Services/LabReportFiles.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/LabReportHtml.cs" Link="Services/LabReportHtml.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/TimestampFormat.cs" Link="Services/TimestampFormat.cs" />
+    <Compile Include="../MRHUMedLIS.Tests/PdfExportTests.cs" Link="PdfExportTests.cs" />
+    <Compile Include="../MRHUMedLIS.Tests/WorkbookPreviewSmoke.cs" Link="WorkbookPreviewSmoke.cs" />
+    <Compile Include="../MRHUMedLIS.Tests/SqliteSmokeCommands.cs" Link="SqliteSmokeCommands.cs" />
+    <None Include="../MRHUMedLIS.App/appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../MRHUMedLIS.App/Database/*.sql" Link="Database/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../MRHUMedLIS.App/Assets/*.xlsx" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../MRHUMedLIS.App/Assets/*.png" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

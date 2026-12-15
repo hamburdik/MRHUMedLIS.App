@@ -1,0 +1,57 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>MRHUMedLIS.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\MALUNGON.ico</ApplicationIcon>
+    <Platforms>x64;x86</Platforms>
+    <RuntimeIdentifier Condition="'$(Platform)' != 'x86'">win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'x86'">win-x86</RuntimeIdentifier>
+    <!-- Restore both RIDs at once; otherwise the last-restored platform overwrites project.assets.json and the other fails with NETSDK1047. -->
+    <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Run unpackaged (no MSIX install needed) -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Version>2.2.0</Version>
+    <AssemblyVersion>2.2.0.1</AssemblyVersion>
+    <FileVersion>2.2.0.1</FileVersion>
+    <!-- Explorer's file properties show this, so keep it to the release number without the source revision. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <NoWarn>$(NoWarn);MSB4276</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Database\UserDatabase.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Database\LaboratoryEntryDatabase.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Database\LaboratoryCategoriesV3.sql" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Database\SetupDatabase.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Run MRHUMedLIS.cmd" CopyToOutputDirectory="PreserveNewest" />
+    <!-- One-click password change; deployed so a new desktop does not need the source tree. -->
+    <Content Include="..\Set MRHUMedLIS Password.cmd" Link="Set MRHUMedLIS Password.cmd" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\*.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Assets\*.xlsx" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX" Version="1.7.261201100">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <!-- 11.0.0 needs SQLitePCLRaw 3.x, which has no SQLCipher equivalent; stay on the 10.0 line so the encrypted database keeps working. -->
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.15" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlcipher" Version="2.1.11" />
+    <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15" />
+  </ItemGroup>
+</Project>

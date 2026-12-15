@@ -1,29 +1,29 @@
-# MSHCMedLIS
+# MRHUMedLIS
 
 ## Changing an account password
 
 Three methods work on a deployed desktop, and none of them needs a development tool.
 
-### One click: `Set MSHCMedLIS Password.cmd`
+### One click: `Set MRHUMedLIS Password.cmd`
 
-Double-click the file to give `mshc.superuser` a new password on that computer. It is at the
+Double-click the file to give `mrhu.superuser` a new password on that computer. It is at the
 repository root and is copied into the application folder by every build, so on a new desktop
-double-click the copy next to `MSHCMedLIS.App.exe`.
+double-click the copy next to `MRHUMedLIS.App.exe`.
 
 What it does, in order:
 
-1. Finds `MSHCMedLIS.App.exe` — in its own folder, then in the `bin` build and publish folders.
-2. Refuses to continue if MSHCMedLIS is still running, because the database must not be open.
+1. Finds `MRHUMedLIS.App.exe` — in its own folder, then in the `bin` build and publish folders.
+2. Refuses to continue if MRHUMedLIS is still running, because the database must not be open.
 3. On a computer with no encryption key yet, runs `Database\SetupDatabase.ps1` so you enter the
    database encryption password once, then continues.
-4. Runs `MSHCMedLIS.App.exe --set-password <account>`, which asks for the new password twice with
+4. Runs `MRHUMedLIS.App.exe --set-password <account>`, which asks for the new password twice with
    masked input, then explains the result.
 
 A first run on a brand-new machine also creates and seeds the encrypted database, so this one file
 covers the whole sequence. Pass a different account name on the command line when needed:
 
 ```powershell
-& 'C:\Path\To\MSHCMedLIS\Set MSHCMedLIS Password.cmd' lab.tech01
+& 'C:\Path\To\MRHUMedLIS\Set MRHUMedLIS Password.cmd' lab.tech01
 ```
 
 ### `--set-password` — the same command by hand
@@ -31,11 +31,11 @@ covers the whole sequence. Pass a different account name on the command line whe
 Run the installed app executable with the command and the account name from a terminal:
 
 ```powershell
-& 'C:\Users\micha\source\repos\MSHCMedLIS\MSHCMedLIS.App\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64\MSHCMedLIS.App.exe' --set-password mshc.superuser
+& 'C:\Users\micha\source\repos\MRHUMedLIS\MRHUMedLIS.App\bin\x64\Release\net10.0-windows10.0.19041.0\win-x64\MRHUMedLIS.App.exe' --set-password mrhu.superuser
 ```
 
 Use the folder you actually deployed to — for a published build this is the release directory, not
-the path above. The program name is `MSHCMedLIS.App.exe`; the option must come first.
+the path above. The program name is `MRHUMedLIS.App.exe`; the option must come first.
 
 The app does not open a window. It prompts twice with masked input, updates the password, prints
 one confirmation line and exits. Exit code `0` means the password was changed; `1` means nothing
@@ -47,10 +47,10 @@ Notes:
 - **Run it from a terminal** (PowerShell or cmd). Launching it by double-click gives no console, so
   it shows an error dialog instead.
 - **Close the application first** — a running app can hold the database lock.
-- It writes to the database of the **current Windows account** (`%LOCALAPPDATA%\MSHCMedLIS`), using
+- It writes to the database of the **current Windows account** (`%LOCALAPPDATA%\MRHUMedLIS`), using
   that account's `database-key.bin`. `SetupDatabase.ps1` must already have been run, and it must be
   run as the same Windows user that owns the data, because the key is DPAPI-protected.
-- Override the data location with `$env:MSHCMEDLIS_DATA_DIRECTORY` if this installation uses one.
+- Override the data location with `$env:MRHUMEDLIS_DATA_DIRECTORY` if this installation uses one.
 
 ### The in-app dialog
 
@@ -59,14 +59,14 @@ already signed in interactively; it enforces the same rules and writes the same 
 
 ### `Set-UserPassword.ps1` — repository only, PowerShell 7
 
-The script `MSHCMedLIS.App/Database/Set-UserPassword.ps1` is not deployed with the app: the project
+The script `MRHUMedLIS.App/Database/Set-UserPassword.ps1` is not deployed with the app: the project
 copies only `SetupDatabase.ps1` to the output folder. It also needs the source tree, because it
 reads `../appsettings.json` and loads the SQLite and BCrypt assemblies from `../bin`. Prefer the
 one-click file or `--set-password`. If you do use it, invoke it by full path — it resolves its own
 location, so no `cd` is needed:
 
 ```powershell
-& 'C:\Users\micha\source\repos\MSHCMedLIS\MSHCMedLIS.App\Database\Set-UserPassword.ps1' -Username 'mshc.superuser'
+& 'C:\Users\micha\source\repos\MRHUMedLIS\MRHUMedLIS.App\Database\Set-UserPassword.ps1' -Username 'mrhu.superuser'
 ```
 
 **It cannot run on Windows PowerShell 5.1.** It loads .NET 10 assemblies, version 5.1 runs on
@@ -87,10 +87,10 @@ password into shell history and the process list.
 
 ### First-time setup on a new desktop
 
-Copy the release folder to the computer, then double-click `Set MSHCMedLIS Password.cmd` and answer
+Copy the release folder to the computer, then double-click `Set MRHUMedLIS Password.cmd` and answer
 the two prompts: the database encryption password once, then the new superuser password twice. That
 creates the protected key, creates and seeds the encrypted database, and retires the seeded default
-password in one pass. Start `Run MSHCMedLIS.cmd` afterwards and sign in.
+password in one pass. Start `Run MRHUMedLIS.cmd` afterwards and sign in.
 
 Use a **different password per machine**. The seeded default is identical everywhere, and a single
 shared password turns one leaked credential into access to every clinic's patient results.

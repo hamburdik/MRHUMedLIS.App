@@ -1,0 +1,75 @@
+<UserControl
+    x:Class="MRHUMedLIS.App.LaboratoryEntriesView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MRHUMedLIS.App"
+    UseLayoutRounding="True">
+    <UserControl.Resources>
+        <local:ReleaseForegroundConverter x:Key="ReleaseForeground"/>
+        <local:MonitoringStatusForegroundConverter x:Key="MonitoringStatusForeground"/>
+        <local:OverdueForegroundConverter x:Key="OverdueForeground"/>
+        <local:BoolToVisibilityConverter x:Key="BoolVisibility"/>
+        <local:MonitoringColumnsState x:Key="MonitoringColumns"/>
+    </UserControl.Resources>
+    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBox x:Name="LabSearchInput" PlaceholderText="Search Patient ID, patient name or laboratory code" HorizontalAlignment="Stretch" AutomationProperties.Name="Search Patient Laboratory Entries" AutomationProperties.AutomationId="LabSearchInput" MaxLength="100"/>
+            <Button Grid.Column="1" x:Name="RefreshEntriesButton" Content="Search / refresh" Click="RefreshEntriesButton_Click" AutomationProperties.AutomationId="RefreshEntriesButton"/>
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+            <TextBlock x:Name="LabFilterText" Text="Latest 200 matches • Select an Entry for full details, Released Date/Time Editing and PDF Preview/Print" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.AutomationId="LabFilterText"/>
+            <CheckBox Grid.Column="1" x:Name="MonitoringColumnsToggle" Content="Monitoring columns" IsChecked="True" VerticalAlignment="Center" Checked="MonitoringColumnsToggle_Changed" Unchecked="MonitoringColumnsToggle_Changed" AutomationProperties.Name="Show Elapsed Time and Remarks columns" AutomationProperties.AutomationId="MonitoringColumnsToggle"/>
+            <Button Grid.Column="2" x:Name="ClearLabFilterButton" Content="Clear Filter" Click="ClearLabFilterButton_Click" Visibility="Collapsed" AutomationProperties.AutomationId="ClearLabFilterButton"/>
+        </Grid>
+        <ListView Grid.Row="2" x:Name="LaboratoryEntriesList" SelectionChanged="LaboratoryEntriesList_SelectionChanged" ContainerContentChanging="EntriesList_ContainerContentChanging" Background="White" ScrollViewer.VerticalScrollBarVisibility="Visible" AutomationProperties.Name="Saved Patient Laboratory Entries" AutomationProperties.AutomationId="LaboratoryEntriesList">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <!-- Negative margins cancel the item container's 16,0,12,0 padding so the hover outline hugs the row edges. -->
+                    <Border x:Name="RowHoverBorder" BorderThickness="2" BorderBrush="Transparent" CornerRadius="{ThemeResource ListViewItemCornerRadius}" Margin="-16,0,-12,0">
+                        <!-- The extra right padding keeps the monitoring column clear of the always-visible vertical scrollbar. -->
+                        <Grid ColumnDefinitions="2*,2*,2*,2*,Auto" ColumnSpacing="18" Padding="10,10,30,10">
+                        <StackPanel Spacing="4"><TextBlock Text="{Binding PatientId}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}" FontWeight="SemiBold"/><TextBlock Text="{Binding LaboratoryName}" TextWrapping="Wrap" FontSize="13"/></StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <TextBlock Text="{Binding PatientName}" FontWeight="Bold" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Sex}" FontWeight="Bold" FontSize="13"/></StackPanel>
+                        <StackPanel Grid.Column="2" Spacing="4">
+                            <TextBlock Text="Medical Technologist" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding EnteredByName}" TextWrapping="Wrap"/>
+                            <TextBlock Text="Specimen Type" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding Specimen}" TextWrapping="Wrap" MaxLines="2"/></StackPanel>
+                        <StackPanel Grid.Column="3" Spacing="4">
+                            <TextBlock Text="Received" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding ReceivedText}"/>
+                            <TextBlock Text="Released" FontWeight="Bold" FontSize="13"/><TextBlock Text="{Binding ReleasedText}" Foreground="{Binding DateTimeReleased, Converter={StaticResource ReleaseForeground}}"/></StackPanel>
+                        <!-- An overdue request is only highlighted inside its own row, and the whole column is a saved display preference. -->
+                        <StackPanel Grid.Column="4" Spacing="4" Visibility="{Binding MonitoringVisible, Source={StaticResource MonitoringColumns}, Converter={StaticResource BoolVisibility}}">
+                            <TextBlock Text="Elapsed Time" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding ElapsedText}" Foreground="{Binding IsOverdue, Converter={StaticResource OverdueForeground}}"/>
+                            <TextBlock Text="Remarks" FontWeight="Bold" FontSize="13"/>
+                            <TextBlock Text="{Binding MonitoringStatus}" FontWeight="Bold" Foreground="{Binding MonitoringStatus, Converter={StaticResource MonitoringStatusForeground}}"/></StackPanel>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <Border Grid.Row="3" Background="White" Padding="12" CornerRadius="6">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="16" VerticalAlignment="Top">
+                    <TextBlock x:Name="LabDetailsText" Text="Select a laboratory entry." TextWrapping="Wrap" LineHeight="20" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="LabDetailsText"/>
+                    <TextBlock Grid.Column="1" x:Name="PatientDetailsText" TextWrapping="Wrap" LineHeight="20" IsTextSelectionEnabled="True" Visibility="Collapsed" AutomationProperties.AutomationId="PatientDetailsText"/>
+                </Grid>
+                <StackPanel Grid.Column="1" Spacing="6" MinWidth="420">
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <CalendarDatePicker x:Name="ReleaseDateInput" Header="Release Date" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.AutomationId="ReleaseDateInput"/>
+                        <TimePicker Grid.Column="1" x:Name="ReleaseTimeInput" Header="Release Time" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch" MinWidth="0" AutomationProperties.AutomationId="ReleaseTimeInput"/>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="SaveReleasedButton" Content="Save Edit Released Date/Time" Click="SaveReleasedButton_Click" IsEnabled="False" AutomationProperties.AutomationId="SaveReleasedButton"/>
+                        <Button x:Name="ReprintPdfButton" Content="Preview / Print PDF" Click="ReprintPdfButton_Click" IsEnabled="False" AutomationProperties.AutomationId="ReprintPdfButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ReleaseHintText" FontSize="13" TextWrapping="Wrap" MaxWidth="400" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="ReleaseHintText"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
+
