@@ -12,7 +12,7 @@ public static class OverdueMonitor
     public static readonly TimeSpan DefaultInterval = TimeSpan.FromMinutes(1);
 
     private static readonly object Gate = new();
-    private static readonly List<object> Owners = [];
+    private static readonly HashSet<object> Owners = [];
     private static Timer? _timer;
     private static int _actorId;
     private static int _cycleRunning;
@@ -57,7 +57,16 @@ public static class OverdueMonitor
     {
         if (Interlocked.CompareExchange(ref _cycleRunning, 1, 0) != 0) return;
         int actorId;
-        lock (Gate) { if (_timer is null) return; actorId = _actorId; }
+        lock (Gate)
+        {
+            if (_timer is null)
+            {
+                // A stop that lands here must not latch the guard, or the next start would never run a cycle.
+                Interlocked.Exchange(ref _cycleRunning, 0);
+                return;
+            }
+            actorId = _actorId;
+        }
         try
         {
             var now = DateTime.Now;

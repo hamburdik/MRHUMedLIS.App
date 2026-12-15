@@ -43,7 +43,12 @@ public sealed partial class MainWindow : Window
             if (_navigating) return;
             // Closing the login page hides it so overdue monitoring keeps running; the tray menu is the way out.
             args.Cancel = OverdueWatch.Start().HideToTray(this);
-            if (args.Cancel) RegenerateCaptcha();
+            // A hidden login page stays in memory on a shared workstation, so typed secrets must not stay with it.
+            if (args.Cancel)
+            {
+                RegenerateCaptcha();
+                PasswordInput.Password = PasswordRevealInput.Text = string.Empty;
+            }
         };
     }
 

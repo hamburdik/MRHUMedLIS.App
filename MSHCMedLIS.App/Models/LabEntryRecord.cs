@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 
 namespace MSHCMedLIS.App.Models;
 
@@ -43,13 +44,18 @@ public sealed class LabEntryRecord : INotifyPropertyChanged
     public string LaboratoryName => LaboratoryCategory.All.FirstOrDefault(category => category.Code == LaboratoryCode)?.Name
         ?? "Legacy Laboratory Request";
 
-    // Monitoring reads as hours and minutes because the turnaround target is an hour.
+    // Display-only monitoring reads tick with the wall clock, and the saved-entry revision digest serializes
+    // this record: left in the digest they would change on every later read and make a legitimate release or
+    // result save fail the concurrent-edit check a minute after the entry was loaded.
+    [JsonIgnore]
     public string ElapsedText => $"{(int)MonitoringElapsed.TotalHours}:{MonitoringElapsed.Minutes:00}";
 
+    [JsonIgnore]
     public string MonitoringStatus => DateTimeReleased is { } released
         ? Turnaround(released) <= MonitoringTarget ? "ON TIME" : "RELEASED"
         : MonitoringElapsed <= MonitoringTarget ? "PENDING" : "OVERDUE";
 
+    [JsonIgnore]
     public bool IsOverdue => MonitoringStatus == "OVERDUE";
 
     public event PropertyChangedEventHandler? PropertyChanged;

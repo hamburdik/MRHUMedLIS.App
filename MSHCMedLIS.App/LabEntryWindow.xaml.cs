@@ -791,6 +791,15 @@ public sealed partial class LabEntryWindow : Window
         return Task.Run(() => EntryDraftService.SaveOnSignOutAsync(session, payload == _emptyDraftPayload ? null : payload));
     }
 
+    /// <summary>Keeps the unsubmitted entry resumable when the tray exits the process instead of signing out.</summary>
+    public async Task SaveDraftForExitAsync()
+    {
+        if (_isClosed || AccountSession.Current is null) return;
+        // A locked database must not strand the operator on a tray Exit that never finishes.
+        try { await SaveDraftAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError("Exit draft save failed: {0}", ex); }
+    }
+
     private Task DiscardDraftAsync() => Task.Run(() => EntryDraftService.DeleteAsync(_userId));
 
     private async Task OfferDraftRestoreAsync()

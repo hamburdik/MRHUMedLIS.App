@@ -185,8 +185,8 @@ public sealed class OverdueTray : IDisposable
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int Shell_NotifyIcon(int message, ref NotifyIconData data);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadImage(IntPtr instance, string name, int type, int width, int height, int flags);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern ushort RegisterClass(ref WindowClass windowClass);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateWindowEx(int extraStyle, string className, string title, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr arguments);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern ushort RegisterClass(ref WindowClass windowClass);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateWindowEx(int extraStyle, string className, string title, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr arguments);
         [DllImport("user32.dll")] public static extern IntPtr DefWindowProc(IntPtr window, int message, IntPtr word, IntPtr long_);
         [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr window);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);

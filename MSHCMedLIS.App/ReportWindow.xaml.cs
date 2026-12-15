@@ -82,6 +82,8 @@ public sealed partial class ReportWindow : Window
                     _sharedEnvironment = null;
                     await ReportBrowser.EnsureCoreWebView2Async();
                 }
+                // The window can close while the browser starts; its CoreWebView2 is already gone by then.
+                if (_closed) return;
                 ReportBrowser.CoreWebView2.Settings.IsScriptEnabled = false;
                 ReportBrowser.CoreWebView2.Settings.AreDevToolsEnabled = false;
                 ReportBrowser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -642,7 +644,7 @@ public sealed partial class ReportWindow : Window
         _busy = true;
         SetControlsEnabled(false);
         try { await action(); }
-        catch (Exception ex) { ReportStatusText.Text = ex.Message; }
+        catch (Exception ex) { if (!_closed) ReportStatusText.Text = ex.Message; }
         finally
         {
             _busy = false;

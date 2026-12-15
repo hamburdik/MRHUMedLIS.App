@@ -781,6 +781,38 @@ public static class SettingsWorkflowTests
             Equal(1, tracked[0]);
             Equal(OverdueAlerts.MaxTrackedEntries, tracked[^1]);
         });
+        await runner.RunAsync("Overdue alerts: clock-driven display members stay out of the saved-entry revision digest", async () =>
+        {
+            var entry = await UnreleasedAsync();
+            // ReadSavedEntryAsync hashes this record as JSON, so a member that ticks with the clock would make
+            // every later read disagree and reject a legitimate release or result save a minute after loading.
+            var json = System.Text.Json.JsonSerializer.Serialize(entry);
+            foreach (var member in new[] { "ElapsedText", "MonitoringStatus", "IsOverdue", "MonitoringElapsed" })
+                Check(!json.Contains($"\"{member}\"", StringComparison.Ordinal), $"{member} must not feed the revision digest");
+            await LabAdminService.UpdateReleasedAsync(staff, entry.EntryId, null, DateTime.Now, entry.ResultsRevision);
+        });
+        await runner.RunAsync("Overdue alerts: a stop that races a cycle cannot latch the monitor off", async () =>
+        {
+            var owner = new object();
+            var ran = false;
+            Action<int> onCount = _ => ran = true;
+            OverdueMonitor.OverdueCountChanged += onCount;
+            try
+            {
+                await OverdueMonitor.RunCycleAsync();
+                OverdueMonitor.Start(owner, staff);
+                for (var attempt = 0; attempt < 100 && !ran; attempt++) await Task.Delay(50);
+                Check(ran, "The first cycle still runs after a cycle was attempted while stopped");
+                OverdueMonitor.Start(owner, staff);
+                OverdueMonitor.Stop(owner);
+                Check(!OverdueMonitor.IsRunning, "One stop ends monitoring for a repeatedly started owner");
+            }
+            finally
+            {
+                OverdueMonitor.OverdueCountChanged -= onCount;
+                OverdueMonitor.Stop(owner);
+            }
+        });
         await runner.RunAsync("Overdue alerts: alerted requests never repeat and the ledger survives a restart", async () =>
         {
             var older = await UnreleasedAsync();

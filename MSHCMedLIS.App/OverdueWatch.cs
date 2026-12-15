@@ -39,6 +39,9 @@ public sealed class OverdueWatch : IDisposable
     private OverdueWatch()
     {
         _queue = DispatcherQueue.GetForCurrentThread();
+        _tipTimer = _queue.CreateTimer();
+        _tipTimer.Interval = TimeSpan.FromSeconds(1);
+        _tipTimer.Tick += (_, _) => RefreshTip();
         OverdueTray? tray = null;
         try { tray = new OverdueTray(); }
         catch (Exception ex) { System.Diagnostics.Trace.TraceError("Overdue tray unavailable: {0}", ex); }
@@ -63,9 +66,6 @@ public sealed class OverdueWatch : IDisposable
             if (!_hidden) tray.SetStatus(null);
         });
         _onFailure = error => _queue.TryEnqueue(() => tray.SetStatus(error));
-        _tipTimer = _queue.CreateTimer();
-        _tipTimer.Interval = TimeSpan.FromSeconds(1);
-        _tipTimer.Tick += (_, _) => RefreshTip();
         _onEntries = entries => _queue.TryEnqueue(() =>
         {
             _tracked = entries;
@@ -177,7 +177,11 @@ public sealed class OverdueWatch : IDisposable
                 details: "Exited from the notification-area icon.");
         }
         catch (Exception ex) { System.Diagnostics.Trace.TraceError("Tray sign-out audit failed: {0}", ex); }
-        Dispose();
+        // The tray can exit while an entry is still being typed, and only sign-out saved that draft until now.
+        if (_presenter is LabEntryWindow entryWindow) await entryWindow.SaveDraftForExitAsync();
+        // Exit is async void, so a teardown throw here would fail-fast the process instead of closing it.
+        try { Dispose(); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError("Overdue watch teardown failed: {0}", ex); }
         // Every window can be hidden at this point, and a close handler that returns the operator to the
         // login page would keep the app alive under an orderly shutdown.
         Environment.Exit(0);
