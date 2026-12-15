@@ -99,7 +99,9 @@ public sealed class OverdueTray : IDisposable
         var data = _icon;
         // Omitting NIF_SHOWTIP on an update makes the shell drop the tip and relabel the icon with its identity.
         data.Flags = NifTip | NifShowTip;
-        data.Tip = Tip();
+        var tip = Tip();
+        // The shell's fixed 128-character buffer must hold the overdue lines and any status together.
+        data.Tip = tip.Length <= 127 ? tip : tip[..127];
         Native.Modify(NimModify, ref data);
     }
 

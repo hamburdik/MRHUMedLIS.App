@@ -27,6 +27,9 @@ public static class TrayNative {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int nCmdShow);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr FindWindow(string className, string title);
+    public struct POINT { public int X; public int Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
 }
@@ -181,10 +184,17 @@ function Toast-Text($toast) {
     }
     $names
 }
-# The hover tip repeats the balloon for the request that has waited longest, with "(+N)" for the rest.
+# One overdue request keeps the labelled balloon line; several are listed one name-and-clock line each with a
+# single remarks line, and "(+N more)" counts whatever the 127-character shell tip cannot hold.
 function Overdue-Tip([int]$total) {
-    if ($total -gt 1) { return "*Patient Name:* Elapsed:* Remarks: OVERDUE (+$($total - 1))*" }
+    if ($total -gt 1) { return "*Remarks: OVERDUE*" }
     "*Patient Name:* Elapsed:* Remarks: OVERDUE*"
+}
+function Tip-RequestCount([string]$tip) {
+    $listed = [regex]::Matches($tip, '\d{2,}:\d{2}:\d{2}').Count
+    $more = [regex]::Match($tip, '\(\+(\d+) more\)')
+    if ($more.Success) { return $listed + [int]$more.Groups[1].Value }
+    $listed
 }
 function Capture-NotificationArea([string]$path) {
     $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -232,28 +242,28 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     [void](Wait-For { $s = Find-Id 'AdminStatusText'; $s -and $s.Current.Name -eq 'Ready' } 'administrator ready')
     $mainHandle = $script:windowHandle
 
-    # The shell does not expose toast text to UI Automation here, so the balloon is verified from captures.
-    for ($capture = 1; $capture -le 4; $capture++) {
-        Start-Sleep -Milliseconds 400
-        Capture-NotificationArea "C:\Users\micha\AppData\Local\Temp\mshc-smoke-toast-$capture.png"
-    }
-    Write-Output "TOASTCAPTURES saved notification-area screenshots for $first"
-
-    # Click while the first fixture's banner is the only one on screen; a later click could land on either of
-    # two stacked banners. The banner sits in a fixed bottom-right slot.
-    Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-click-before.png'
+    # The shell does not expose toast text to UI Automation here, so the banner cannot be located by automation:
+    # click its fixed bottom-right slot promptly, before the accessibility display duration dismisses it.
+    Start-Sleep -Milliseconds 1200
+    Capture-NotificationArea "C:\Users\micha\AppData\Local\Temp\mshc-smoke-toast-1.png"
+    Write-Output "TOASTCAPTURES saved notification-area screenshot for $first"
     $clickBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    [void][TrayNative]::SetCursorPos($clickBounds.Right - 200, $clickBounds.Bottom - 135)
-    Start-Sleep -Milliseconds 300
-    [TrayNative]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
-    [TrayNative]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
-    Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-click-after.png'
-    [void][TrayNative]::SetCursorPos([int]($clickBounds.Width / 2), [int]($clickBounds.Height / 2))
-    $openedFirst = Try-Wait {
-        $details = Find-Id 'LabDetailsText'
-        [TrayNative]::IsWindowVisible($mainHandle) -and $details -and
-            (($details.Current.Name -replace '\s+', ' ') -like "*$fixture" + 'a*')
-    } 30
+    $openedFirst = $false
+    for ($attempt = 1; $attempt -le 2 -and !$openedFirst; $attempt++) {
+        $x = $clickBounds.Right - 200; $y = $clickBounds.Bottom - 135
+        Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-click-before.png'
+        [void][TrayNative]::SetCursorPos($x, $y)
+        Start-Sleep -Milliseconds 250
+        [TrayNative]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+        [TrayNative]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+        Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-click-after.png'
+        [void][TrayNative]::SetCursorPos([int]($clickBounds.Width / 2), [int]($clickBounds.Height / 2))
+        $openedFirst = Try-Wait {
+            $details = Find-Id 'LabDetailsText'
+            [TrayNative]::IsWindowVisible($mainHandle) -and $details -and
+                (($details.Current.Name -replace '\s+', ' ') -like "*$fixture" + 'a*')
+        } 20
+    }
     if (!$openedFirst) {
         $details = Find-Id 'LabDetailsText'
         Write-Output "CLICKDIAG details=$(if ($details) { $details.Current.Name -replace '\s+', ' ' } else { 'none' })"
@@ -264,16 +274,34 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     Check ($null -ne $icon) 'signed-in window adds a notification-area icon'
     if (!$icon) { Tray-Dump }
     $tip = if ($icon) { $icon.Current.Name } else { 'none' }
-    Check ($tip -like (Overdue-Tip ($baseline + 1))) "tray hover reports the overdue request ($tip)"
-    # Hover the icon so the shell renders the tip into a capture, which is the only way to see it.
+    Check ($tip -like (Overdue-Tip ($baseline + 1)) -and (Tip-RequestCount $tip) -eq ($baseline + 1)) "tray hover reports the overdue request ($tip)"
+    Check ($tip -notlike '*monitoring in the background*') 'the hover tip drops the background-monitoring phrase'
+    # Hover the icon so the shell renders the tip into a capture, which is the only way to see it. The pointer
+    # has to arrive from elsewhere, and the once-a-second tip refresh can restart the shell's hover timer, so
+    # keep several frames: one holds the rendered tip even when another catches the gap between refreshes.
     [void](Open-Overflow)
     $hover = Wait-TrayIcon 20
     if ($hover) {
         $hoverRect = $hover.Current.BoundingRectangle
-        [void][TrayNative]::SetCursorPos([int]($hoverRect.X + $hoverRect.Width / 2), [int]($hoverRect.Y + $hoverRect.Height / 2))
-        Start-Sleep -Milliseconds 1800
-        Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mshc-hover.png'
-        Write-Output "HOVERCAPTURE saved with tip: $($hover.Current.Name -replace '\s+', ' ')"
+        $x = [int]($hoverRect.X + $hoverRect.Width / 2); $y = [int]($hoverRect.Y + $hoverRect.Height / 2)
+        [void][TrayNative]::SetCursorPos(30, 30)
+        Start-Sleep -Milliseconds 500
+        [void][TrayNative]::SetCursorPos($x, $y)
+        # SetCursorPos alone does not make Explorer's flyout treat the pointer as hovering; nudge it with real
+        # move events so the shell starts its hover timer and shows the tip.
+        foreach ($nudge in 0, 2, 0) {
+            [void][TrayNative]::SetCursorPos($x + $nudge, $y)
+            [TrayNative]::mouse_event(0x1, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 120
+        }
+        $point = New-Object TrayNative+POINT
+        [void][TrayNative]::GetCursorPos([ref]$point)
+        Write-Output "HOVERDIAG icon=$x,$y cursor=$($point.X),$($point.Y) rect=$($hoverRect.X),$($hoverRect.Y) $($hoverRect.Width)x$($hoverRect.Height)"
+        for ($frame = 1; $frame -le 6; $frame++) {
+            Start-Sleep -Milliseconds 700
+            Capture-NotificationArea "C:\Users\micha\AppData\Local\Temp\mshc-hover-$frame.png"
+        }
+        Write-Output "HOVERCAPTURE saved 6 frames with tip: $($hover.Current.Name -replace '\s+', ' ')"
     }
 
     [void][TrayNative]::SendMessage($mainHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
@@ -296,7 +324,8 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
 
     $counted = Try-Wait {
         $current = Wait-TrayIcon 20
-        if ($current -and $current.Current.Name -like (Overdue-Tip ($baseline + 2))) { return $current }
+        if ($current -and $current.Current.Name -like (Overdue-Tip ($baseline + 2)) -and
+            (Tip-RequestCount $current.Current.Name) -eq ($baseline + 2)) { return $current }
     } 120
     Check ($null -ne $counted) 'the tray hover follows the live overdue count'
     if (!$counted) { Tray-Dump }
@@ -334,7 +363,8 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     Check ($null -ne $stillWatching) 'monitoring keeps alerting after sign-out with every window closed'
     $thirdCounted = Try-Wait {
         $current = Wait-TrayIcon 20
-        if ($current -and $current.Current.Name -like (Overdue-Tip ($baseline + 3))) { return $current }
+        if ($current -and $current.Current.Name -like (Overdue-Tip ($baseline + 3)) -and
+            (Tip-RequestCount $current.Current.Name) -eq ($baseline + 3)) { return $current }
     } 120
     Check ($null -ne $thirdCounted) 'the tray hover keeps counting the overdue requests while signed out'
 

@@ -35,7 +35,7 @@ public sealed partial class MainWindow : Window
         SetWindowSize(460, 750);
         CenterOnScreen();
         RegenerateCaptcha();
-        VersionText.Text = "v" + GetType().Assembly.GetName().Version?.ToString(3);
+        VersionText.Text = "v" + GetType().Assembly.GetName().Version?.ToString(4);
         _login = this;
         Closed += (_, _) => { if (ReferenceEquals(_login, this)) _login = null; };
         AppWindow.Closing += (_, args) =>

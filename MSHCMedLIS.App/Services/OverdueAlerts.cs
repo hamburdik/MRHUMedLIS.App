@@ -13,6 +13,7 @@ public static class OverdueAlerts
     private const int MaxTitleLength = 63;
     // Shell_NotifyIcon truncates the hover tip at 127 characters, so the patient name gives way first.
     private const int MaxTipLength = 127;
+    private const int MaxListedNameLength = 28;
 
     public static string PatientDisplayName(LabEntryRecord entry)
     {
@@ -48,6 +49,31 @@ public static class OverdueAlerts
         var room = Math.Max(8, MaxTipLength - prefix.Length - tail.Length);
         var name = PatientDisplayName(entry);
         return $"{prefix}{(name.Length <= room ? name : name[..room])}{tail}";
+    }
+
+    // The shell tip still caps at 127 characters for the whole list, so with several overdue requests each one
+    // gets a short name-and-clock phrase, one remarks phrase covers them all, and "(+N more)" counts the rest.
+    // The notification-area tip wraps the text itself, so the phrases are separated rather than line-broken.
+    public static string Tooltip(IReadOnlyList<LabEntryRecord> entries, DateTime now)
+    {
+        if (entries.Count == 0) return string.Empty;
+        if (entries.Count == 1) return TooltipLine(entries[0], now);
+        var best = string.Empty;
+        for (var take = 1; take <= entries.Count; take++)
+        {
+            var listed = string.Join(" • ", entries.Take(take).Select(entry => $"{ListedName(entry)} • {ElapsedClock(entry, now)}"));
+            var more = take < entries.Count ? $" (+{entries.Count - take} more)" : "";
+            var candidate = $"{listed}{more} • Remarks: {OverdueRemark}";
+            if (candidate.Length > MaxTipLength) break;
+            best = candidate;
+        }
+        return best.Length > 0 ? best : TooltipLine(entries[0], now);
+    }
+
+    private static string ListedName(LabEntryRecord entry)
+    {
+        var name = PatientDisplayName(entry);
+        return name.Length <= MaxListedNameLength ? name : name[..MaxListedNameLength];
     }
 
     public static OverdueAlert ToAlert(LabEntryRecord entry) => new(entry.EntryId, Title(entry), Body(entry));

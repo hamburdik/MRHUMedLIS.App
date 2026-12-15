@@ -84,9 +84,7 @@ public sealed class OverdueWatch : IDisposable
     private void RefreshTip()
     {
         if (_tray is null || _disposed || _tracked.Count == 0) return;
-        var line = OverdueAlerts.TooltipLine(_tracked[0], DateTime.Now);
-        if (_tracked.Count > 1) line = $"{line} (+{_tracked.Count - 1})";
-        _tray.SetTip(line.Length <= 127 ? line : line[..127]);
+        _tray.SetTip(OverdueAlerts.Tooltip(_tracked, DateTime.Now));
     }
 
     public bool IsActive => _tray is not null && !_disposed;
@@ -129,7 +127,6 @@ public sealed class OverdueWatch : IDisposable
         if (_tray is null || _disposed) return false;
         _hidden = true;
         window.AppWindow.Hide();
-        _tray.SetStatus("monitoring in the background");
         return true;
     }
 

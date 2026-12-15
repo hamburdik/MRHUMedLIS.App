@@ -803,7 +803,7 @@ public static class WorkbookReportTests
         });
         await runner.RunAsync("Version: every laboratory stamps the build in the top-right letterhead corner", () =>
         {
-            var expected = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(3);
+            var expected = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(4);
             foreach (var layout in Layouts)
             {
                 var entry = Entry(layout.Code);
@@ -811,9 +811,9 @@ public static class WorkbookReportTests
                 var markup = Html(entry);
                 var stamp = Dom(markup).Descendants("div").Single(node => Classes(node).Contains("version"));
                 var value = stamp.Value.Trim();
-                Check(Regex.IsMatch(value, @"^v\d+\.\d+\.\d+$"), $"{layout.Code} stamps v<major>.<minor>.<patch>: " + value);
-                Check(Version.Parse(value.TrimStart('v')) >= new Version(2, 1, 7),
-                    $"{layout.Code} must not stamp a build older than the released 2.1.7: " + value);
+                Check(Regex.IsMatch(value, @"^v\d+\.\d+\.\d+\.\d+$"), $"{layout.Code} stamps v<major>.<minor>.<patch>.<build>: " + value);
+                Check(Version.Parse(value.TrimStart('v')) >= new Version(2, 2, 0, 1),
+                    $"{layout.Code} must not stamp a build older than the released 2.2.0.1: " + value);
                 Equal(expected, value, $"{layout.Code} stamps the running application version");
                 Check(markup.Contains(".version { position: absolute; top: 0; right: 0;", StringComparison.Ordinal)
                     && markup.Contains("margin: 0 4mm 1mm; position: relative; }", StringComparison.Ordinal),

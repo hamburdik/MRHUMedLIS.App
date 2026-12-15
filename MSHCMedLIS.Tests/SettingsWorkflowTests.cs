@@ -781,6 +781,27 @@ public static class SettingsWorkflowTests
             Equal(1, tracked[0]);
             Equal(OverdueAlerts.MaxTrackedEntries, tracked[^1]);
         });
+        await runner.RunAsync("Overdue alerts: the tray hover lists every overdue request that fits the shell tip", () =>
+        {
+            var reference = DateTime.Now;
+            LabEntryRecord Entry(string name, double hours) => new() { PatientName = name, DateTimeReceived = reference - TimeSpan.FromHours(hours) };
+            var single = Entry("Jennifer Obrero Dalguntas", 3.5);
+            Equal(OverdueAlerts.TooltipLine(single, reference), OverdueAlerts.Tooltip([single], reference));
+            var tip = OverdueAlerts.Tooltip([single, Entry("Tray Smoke Fixture", 2)], reference);
+            Check(tip.Contains("Jennifer Obrero Dalguntas") && tip.Contains("Tray Smoke Fixture"),
+                "Both overdue requests are named in the hover tip");
+            Check(tip.Split(" • ").Length == 5 && tip.EndsWith("Remarks: OVERDUE"),
+                "Each request gets a name-and-clock phrase and one remarks phrase closes the list");
+            Check(!tip.Contains('\n'), "The list is one wrapping tip rather than hard line breaks");
+            Check(tip.Length <= 127, "The list stays inside the shell tip limit");
+            Check(!tip.Contains("background"), "The hover carries no background-monitoring phrase");
+            var crowded = OverdueAlerts.Tooltip(Enumerable.Range(1, 12)
+                .Select(i => Entry($"Patient With A Rather Long Name {i}", i + 1)).ToList(), reference);
+            Check(crowded.Length <= 127, "A long list is still capped to the shell tip");
+            Check(crowded.Contains("(+", StringComparison.Ordinal) && crowded.EndsWith("Remarks: OVERDUE"),
+                "An overflow line counts the requests that no longer fit");
+            return Task.CompletedTask;
+        });
         await runner.RunAsync("Overdue alerts: clock-driven display members stay out of the saved-entry revision digest", async () =>
         {
             var entry = await UnreleasedAsync();

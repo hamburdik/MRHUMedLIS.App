@@ -9,7 +9,7 @@ namespace MSHCMedLIS.App.Services;
 public static class LabReportHtml
 {
     // Every saved slip carries the application version so a printed report stays traceable to its build.
-    private static readonly string AppVersion = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(3);
+    private static readonly string AppVersion = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(4);
     private static readonly ConcurrentDictionary<string, string> LogoTags = new();
 
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
