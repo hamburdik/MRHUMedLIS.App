@@ -257,8 +257,12 @@ public static class DeletionWorkflowTests
                 Equal(archivedRole, signatory.UserRoleName, "Historical signatory role comes only from the archive");
                 Equal("Historical Creator", signatory.Name, "Historical signatory name remains undecorated");
                 Equal("0098765", signatory.PrcLicenseNumber, "Historical signatory license survives");
-                Check(signatory.IsUserDeleted && Signature.SequenceEqual(signatory.Signature!), "Historical signature and deletion status survive.");
+                Check(signatory.IsUserDeleted, "Historical signatory stays marked as a deleted account.");
             }
+            Check(Signature.SequenceEqual(examiner.Signature!), "The saved entry carries the historical signature.");
+            Check(choice.Signature is null, "Name suggestions stay light so a preview never reads the whole signature archive.");
+            var attached = await LabAdminService.GetSignatorySignatureAsync(super.Id, choice.Role, choice.Name, choice.UserId);
+            Check(Signature.SequenceEqual(attached!), "The historical signature is still attached when that name is chosen.");
             Check((await LabAdminService.GetMlsStaffAsync(super.Id)).All(item => item.Id != creator.Id), "Historical accounts are not active MLS choices.");
             var html = LabReportHtml.Build(saved);
             Check(html.Contains("Historical Creator", StringComparison.Ordinal) && html.Contains("0098765", StringComparison.Ordinal), "Reports retain known attribution.");

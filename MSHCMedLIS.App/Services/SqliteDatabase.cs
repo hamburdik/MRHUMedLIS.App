@@ -5,6 +5,23 @@ namespace MSHCMedLIS.App.Services;
 
 public static class SqliteDatabase
 {
+    /// <summary>The schema layout this build expects; larger versions belong to newer builds.</summary>
+    private const int SchemaVersion = 9;
+
+    /// <summary>
+    /// A version 9 database is current only once it carries the signatory suggestions index. Without that index
+    /// SQLite copies whole signatory records, signature images included, into every sorter and ephemeral table,
+    /// which made the report preview decrypt hundreds of megabytes before it could list the names.
+    /// </summary>
+    private static bool IsUpToDate(SqliteCommand command)
+    {
+        command.CommandText = "PRAGMA user_version;";
+        var version = Convert.ToInt32(command.ExecuteScalar());
+        if (version != SchemaVersion) return version > SchemaVersion;
+        command.CommandText = "SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'IX_LaboratoryRequestSignatoryChoices';";
+        return command.ExecuteScalar() is not null;
+    }
+
     public static void Initialize(string connectionString)
     {
         var settings = new SqliteConnectionStringBuilder(connectionString);
@@ -16,8 +33,7 @@ public static class SqliteDatabase
         command.CommandText = "PRAGMA cipher_version;";
         if (command.ExecuteScalar() is not string { Length: > 0 })
             throw new InvalidOperationException("The database provider must support SQLCipher encryption.");
-        command.CommandText = "PRAGMA user_version;";
-        if (Convert.ToInt32(command.ExecuteScalar()) >= 9) return;
+        if (IsUpToDate(command)) return;
         command.CommandText = "PRAGMA foreign_keys;";
         var foreignKeys = Convert.ToInt32(command.ExecuteScalar());
         // Disable foreign keys before the transaction so rebuilding the parent cannot cascade into saved children.
@@ -28,9 +44,9 @@ public static class SqliteDatabase
             using var transaction = connection.BeginTransaction(deferred: false);
             command.Transaction = transaction;
             // Another initializer may have upgraded the database while we waited for the writer lock.
+            if (IsUpToDate(command)) return;
             command.CommandText = "PRAGMA user_version;";
             var version = Convert.ToInt32(command.ExecuteScalar());
-            if (version >= 9) return;
             if (version == 0)
             {
                 foreach (var file in new[] { "UserDatabase.sql", "LaboratoryEntryDatabase.sql" })
@@ -82,7 +98,11 @@ public static class SqliteDatabase
                 command.ExecuteNonQuery();
             }
             NormalizePatientText(command);
-            command.CommandText = "CREATE INDEX IF NOT EXISTS IX_ActivityLog_EntryId_Action ON ActivityLog (EntryId, Action);";
+            command.CommandText = """
+                CREATE INDEX IF NOT EXISTS IX_ActivityLog_EntryId_Action ON ActivityLog (EntryId, Action);
+                CREATE INDEX IF NOT EXISTS IX_LaboratoryRequestSignatoryChoices
+                    ON LaboratoryRequestSignatory (Role, UserId, trim(Name), UpdatedAt, EntryId);
+                """;
             command.ExecuteNonQuery();
             command.CommandText = "PRAGMA foreign_key_check;";
             using (var violations = command.ExecuteReader())

@@ -71,6 +71,12 @@ public static class AuditService
     public static Task<List<ActivityLogEntry>> GetEntriesAsync(int actorId, string search = "") =>
         GetEntriesAsync(actorId, search, null);
 
+    /// <summary>
+    /// How many activity rows the users tab reads at once. The log grows with every saved entry and release, and
+    /// reading it whole blocked the tab for as long as the clinic's history; older events are reached by search.
+    /// </summary>
+    public const int ActivityWindow = 1000;
+
     public static async Task<List<ActivityLogEntry>> GetEntriesAsync(int actorId, string search, ActivityUserFilter? filter)
     {
         DatabaseService.ValidateText(search, 256, nameof(search), optional: true);
@@ -88,11 +94,13 @@ public static class AuditService
                 OR instr(lower(Details), lower(@search)) > 0
                 OR CAST(TargetUserId AS TEXT) = @search OR CAST(EntryId AS TEXT) = @search)
                 AND (@hasFilter = 0 OR ActorUserId IS @userId)
-            ORDER BY CreatedAt DESC, Id DESC;
+            ORDER BY CreatedAt DESC, Id DESC
+            LIMIT @limit;
             """, connection, transaction);
         command.Parameters.Add("@search", SqliteType.Text, 256).Value = search ?? string.Empty;
         command.Parameters.Add("@hasFilter", SqliteType.Integer).Value = filter is not null;
         command.Parameters.Add("@userId", SqliteType.Integer).Value = (object?)filter?.UserId ?? DBNull.Value;
+        command.Parameters.Add("@limit", SqliteType.Integer).Value = ActivityWindow;
         using (var reader = await command.ExecuteReaderAsync())
             while (await reader.ReadAsync())
                 entries.Add(new ActivityLogEntry

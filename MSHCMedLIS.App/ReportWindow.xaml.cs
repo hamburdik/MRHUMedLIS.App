@@ -13,6 +13,7 @@ namespace MSHCMedLIS.App;
 
 public sealed partial class ReportWindow : Window
 {
+    private static Task<CoreWebView2Environment>? _sharedEnvironment;
     private readonly int _actorId;
     private readonly int _entryId;
     private readonly List<SignatoryEditor> _editors = new();
@@ -28,6 +29,7 @@ public sealed partial class ReportWindow : Window
     private bool _ready;
     private bool _signatoriesLoaded;
     private string? _reportUri;
+    private LabEntryRecord? _loadedEntry;
     private string _resultsRevision = string.Empty;
     private readonly PdfPreviewCloseCoordinator _closeCoordinator = new();
     private bool _closeApproved;
@@ -35,6 +37,7 @@ public sealed partial class ReportWindow : Window
     private bool _closeRequested;
     private string _previewIdentity = string.Empty;
     private string _pdfBaseName = string.Empty;
+    private bool _pdfSavedHere;
 
     private sealed class SignatoryEditor
     {
@@ -72,7 +75,13 @@ public sealed partial class ReportWindow : Window
             if (_closed) return;
             await RunAsync(async () =>
             {
-                await ReportBrowser.EnsureCoreWebView2Async();
+                try { await ReportBrowser.EnsureCoreWebView2Async(await SharedEnvironmentAsync()); }
+                catch
+                {
+                    // A browser that failed to start once may still start on the control's own defaults.
+                    _sharedEnvironment = null;
+                    await ReportBrowser.EnsureCoreWebView2Async();
+                }
                 ReportBrowser.CoreWebView2.Settings.IsScriptEnabled = false;
                 ReportBrowser.CoreWebView2.Settings.AreDevToolsEnabled = false;
                 ReportBrowser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
@@ -91,6 +100,32 @@ public sealed partial class ReportWindow : Window
             if (_ready && _includeVerifier && !_closed) AskForVerifier();
         };
     }
+
+    /// <summary>
+    /// Starts the browser used by report previews while the operator is still choosing an entry, so the first
+    /// preview of a session does not pay for it. AppConfig pins WebView2's user data folder under the clinic
+    /// data directory, so every window shares this one environment and its browser process.
+    /// </summary>
+    public static void WarmUpBrowser()
+    {
+        _ = SharedEnvironmentAsync().ContinueWith(
+            static task => _ = task.Exception, TaskScheduler.Default);
+    }
+
+    private static Task<CoreWebView2Environment> SharedEnvironmentAsync()
+    {
+        // Only the UI thread calls this, so the cached task needs no locking; a failed start is retried next time.
+        if (_sharedEnvironment is { IsFaulted: false } cached) return cached;
+        var creating = CreateEnvironmentAsync();
+        _sharedEnvironment = creating;
+        _ = creating.ContinueWith(task =>
+        {
+            if (task.IsFaulted && ReferenceEquals(_sharedEnvironment, creating)) _sharedEnvironment = null;
+        }, TaskScheduler.Default);
+        return creating;
+    }
+
+    private static async Task<CoreWebView2Environment> CreateEnvironmentAsync() => await CoreWebView2Environment.CreateAsync();
 
     public void ExpireSession()
     {
@@ -120,8 +155,8 @@ public sealed partial class ReportWindow : Window
         _closePending = true;
         try
         {
-            var alreadySaved = false;
-            if (_pdfBaseName.Length > 0)
+            var alreadySaved = _pdfSavedHere;
+            if (!alreadySaved && _pdfBaseName.Length > 0)
                 await RunAsync(async () => alreadySaved = await HasExistingPdfAsync());
             if (alreadySaved)
             {
@@ -345,6 +380,7 @@ public sealed partial class ReportWindow : Window
         var entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
         if (entry.DateTimeReleased is null)
             throw new InvalidOperationException("This Entry is not released. Close the report, review the corrected results and release it again.");
+        _loadedEntry = entry;
         _resultsRevision = entry.ResultsRevision;
         _saved = entry.Signatories;
         _creatorId = entry.CreatedByUserId;
@@ -384,9 +420,23 @@ public sealed partial class ReportWindow : Window
             }
             RefreshChoices(editor);
             ShowName(editor);
-            await SetSignatureAsync(editor, saved?.Signature, fromChoice: false);
+            await SetSignatureAsync(editor, await SignatureOfAsync(saved), fromChoice: false);
         }
         _signatoriesLoaded = true;
+    }
+
+    /// <summary>
+    /// The signature image for a signatory, falling back to the most recent one ever saved for that name and role.
+    /// Name suggestions arrive without images, so only the name actually used pays for the read.
+    /// </summary>
+    private async Task<byte[]?> SignatureOfAsync(LabSignatory? signatory)
+    {
+        if (signatory is null) return null;
+        if (signatory.Signature is not null) return signatory.Signature;
+        var actorId = _actorId;
+        var (role, name, userId) = (signatory.Role, signatory.Name, signatory.UserId);
+        var bytes = await Task.Run(() => LabAdminService.GetSignatorySignatureAsync(actorId, role, name, userId));
+        return bytes;
     }
 
     private void RefreshChoices(SignatoryEditor editor)
@@ -421,7 +471,9 @@ public sealed partial class ReportWindow : Window
         editor.PrcLicenseNumber = account?.PrcLicenseNumber ?? string.Empty;
         var choice = archived ?? _choices.FirstOrDefault(c => !c.IsUserDeleted && c.Role == editor.Role &&
             (account is not null ? c.UserId == account.Id : c.Name == name && c.UserId is null));
-        await SetSignatureAsync(editor, choice?.Signature, fromChoice: true);
+        // Name suggestions carry no image, so only the name actually chosen pays for the signature read.
+        var signature = archived?.Signature ?? await SignatureOfAsync(choice);
+        await SetSignatureAsync(editor, signature, fromChoice: true);
         SetControlsEnabled(!_busy);
     }
 
@@ -524,6 +576,7 @@ public sealed partial class ReportWindow : Window
         var entryId = _entryId;
         var expectedRevision = _resultsRevision;
         _resultsRevision = await Task.Run(() => LabAdminService.UpdateSignatoriesAsync(actorId, entryId, signatories, expectedRevision));
+        _loadedEntry = null;
         _saved = signatories;
         _choices = await Task.Run(() => LabAdminService.GetSignatoryChoicesAsync(actorId));
         foreach (var editor in _editors)
@@ -549,7 +602,10 @@ public sealed partial class ReportWindow : Window
     {
         var actorId = _actorId;
         var entryId = _entryId;
-        var entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
+        // Loading the signatories already read this exact revision, so the first render reuses that copy.
+        var entry = _loadedEntry;
+        if (entry is null) entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
+        else _loadedEntry = null;
         if (entry.ResultsRevision != _resultsRevision)
             throw new InvalidOperationException("This Laboratory Entry Changed. Close the Report and Reopen it to Review the Latest Results and Signatories.");
         // The preview shows the signatories as currently edited; Save PDF and Print save them first.
@@ -563,9 +619,15 @@ public sealed partial class ReportWindow : Window
         ReportBrowser.CoreWebView2.NavigationCompleted += Loaded;
         try
         {
-            _reportUri = "data:text/html;charset=utf-8;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(LabReportHtml.Build(entry, _includeVerifier)));
+            // Building the page reads the letterhead images, so keep it off the window's thread.
+            var html = await Task.Run(() => LabReportHtml.Build(entry, _includeVerifier));
+            _reportUri = "data:text/html;charset=utf-8;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(html));
             ReportBrowser.CoreWebView2.Navigate(_reportUri);
-            await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            try { await completion.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
+            catch (TimeoutException)
+            {
+                throw new InvalidOperationException("The report preview did not appear within 30 seconds. Close this window and open the preview again.");
+            }
         }
         finally { ReportBrowser.CoreWebView2.NavigationCompleted -= Loaded; }
         _previewIdentity = $"Patient: {entry.PatientName} ({entry.PatientId})\n" +
@@ -658,6 +720,7 @@ public sealed partial class ReportWindow : Window
             throw new InvalidOperationException($"PDF saved: {path}. The activity log could not be updated: {ex.Message}", ex);
         }
         if (_sessionExpired) return false;
+        _pdfSavedHere = true;
         ReportStatusText.Text = $"PDF saved: {path}";
         return true;
     }

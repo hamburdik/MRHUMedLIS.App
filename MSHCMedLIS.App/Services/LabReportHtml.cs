@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -9,6 +10,7 @@ public static class LabReportHtml
 {
     // Every saved slip carries the application version so a printed report stays traceable to its build.
     private static readonly string AppVersion = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(3);
+    private static readonly ConcurrentDictionary<string, string> LogoTags = new();
 
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
 
@@ -545,19 +547,25 @@ public static class LabReportHtml
     private static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
     private static string Timestamp(DateTime timestamp) => timestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
-    private static void AppendLogo(StringBuilder html, string fileName, string alt)
+    private static void AppendLogo(StringBuilder html, string fileName, string alt) =>
+        html.Append(LogoTags.GetOrAdd(fileName, _ => LogoImage(fileName, alt)));
+
+    /// <summary>
+    /// Only these fixed bundled PNG assets are read, and a report is rebuilt on every signatory change, print and
+    /// save, so each letterhead image is read and encoded once per run instead of once per report.
+    /// </summary>
+    private static string LogoImage(string fileName, string alt)
     {
-        // Only these fixed bundled PNG assets are read; report data never supplies a path or URL.
         var path = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
         try
         {
-            if (!File.Exists(path)) return;
+            if (!File.Exists(path)) return string.Empty;
             var bytes = File.ReadAllBytes(path);
-            html.Append("<img class=\"logo").Append(fileName == "MSHC_Logo.png" ? " logo-mshc" : string.Empty)
-                .Append("\" alt=\"").Append(Encode(alt)).Append("\" src=\"data:image/png;base64,")
-                .Append(Convert.ToBase64String(bytes)).Append("\">");
+            return "<img class=\"logo" + (fileName == "MSHC_Logo.png" ? " logo-mshc" : string.Empty)
+                + "\" alt=\"" + Encode(alt) + "\" src=\"data:image/png;base64," + Convert.ToBase64String(bytes) + "\">";
         }
         catch (IOException) { /* An unavailable optional logo must not prevent a saved-data report. */ }
         catch (UnauthorizedAccessException) { /* Bundled assets are optional at this resource boundary. */ }
+        return string.Empty;
     }
 }

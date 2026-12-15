@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 using MSHCMedLIS.App.Models;
 
@@ -8,6 +9,23 @@ namespace MSHCMedLIS.App.Services;
 
 public static class LabAdminService
 {
+    /// <summary>
+    /// Signature images arrive with the entry in the same reader, so the revision digest records their length
+    /// instead of their bytes: hashing up to 600 KB per row, three times per preview, dominated the wait before a
+    /// report appeared. Re-signing still changes the digest because the signatory update timestamp moves.
+    /// </summary>
+    private static readonly JsonSerializerOptions RevisionOptions =
+        new() { Converters = { new SignatureLengthJsonConverter() } };
+
+    private sealed class SignatureLengthJsonConverter : JsonConverter<byte[]>
+    {
+        public override byte[]? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new NotSupportedException("Signature images are never restored from a revision digest.");
+
+        public override void Write(Utf8JsonWriter writer, byte[] value, JsonSerializerOptions options) =>
+            writer.WriteNumberValue(value.Length);
+    }
+
     private const string CreatorName = """
         CASE WHEN creator.Id IS NULL THEN COALESCE(deletedCreator.FullName, '') ELSE
             trim(COALESCE(NULLIF(trim(creator.FirstName), '') || ' ', '') ||
@@ -229,7 +247,7 @@ public static class LabAdminService
             Entry = entry,
             RowNumbers = rowNumbers,
             SignatoryUpdates = signatoryUpdates.Select(update => new { update.UpdatedAt, update.UpdatedBy })
-        })));
+        }, RevisionOptions)));
         return (entry, rowNumbers);
     }
 
@@ -330,7 +348,13 @@ public static class LabAdminService
         return true;
     }
 
-    /// <summary>Names previously used for each role, with the most recent signature attached to that name.</summary>
+    /// <summary>
+    /// Names previously used for each role, without their signature images. A clinic accumulates hundreds of
+    /// signatures of up to 200 KB each, so the report window loads the image only for the name actually chosen
+    /// through <see cref="GetSignatorySignatureAsync"/>. The grouping columns are covered by
+    /// IX_LaboratoryRequestSignatoryChoices, and no term may reference Signature: that would pull every stored
+    /// image through the sorter and stall the preview for seconds.
+    /// </summary>
     public static async Task<List<LabSignatory>> GetSignatoryChoicesAsync(int actorId)
     {
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
@@ -338,12 +362,12 @@ public static class LabAdminService
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
-            SELECT latest.Role, latest.Name, latest.Signature, latest.UserId, COALESCE(u.PrcLicenseNumber, d.PrcLicenseNumber, ''),
+            SELECT latest.Role, latest.Name, CAST(NULL AS BLOB) AS Signature, latest.UserId, COALESCE(u.PrcLicenseNumber, d.PrcLicenseNumber, ''),
                 u.Id IS NULL AND d.UserId IS NOT NULL, COALESCE(userRole.RoleName, d.RoleName, '') FROM
             (
-                SELECT Role, trim(Name) AS Name, Signature, UserId,
+                SELECT Role, trim(Name) AS Name, UserId,
                     ROW_NUMBER() OVER (PARTITION BY Role, UserId, trim(Name)
-                        ORDER BY CASE WHEN Signature IS NULL THEN 1 ELSE 0 END, UpdatedAt DESC, EntryId DESC) AS Position
+                        ORDER BY UpdatedAt DESC, EntryId DESC) AS Position
                 FROM LaboratoryRequestSignatory
             ) AS latest
             LEFT JOIN Users AS u ON u.Id = latest.UserId
@@ -358,6 +382,28 @@ public static class LabAdminService
             while (await reader.ReadAsync()) choices.Add(ReadSignatory(reader));
         await transaction.CommitAsync();
         return choices;
+    }
+
+    /// <summary>Most recently saved signature image for one name and role, or null when that name was never signed.</summary>
+    public static async Task<byte[]?> GetSignatorySignatureAsync(int actorId, string role, string name, int? userId)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        using var command = new SqliteCommand("""
+            SELECT Signature FROM LaboratoryRequestSignatory
+            WHERE Role = @role AND trim(Name) = @name AND UserId IS @userId AND Signature IS NOT NULL
+            ORDER BY UpdatedAt DESC, EntryId DESC
+            LIMIT 1;
+            """, connection, transaction);
+        command.Parameters.Add("@role", SqliteType.Text).Value = role;
+        command.Parameters.Add("@name", SqliteType.Text).Value = name.Trim();
+        command.Parameters.Add("@userId", SqliteType.Integer).Value = (object?)userId ?? DBNull.Value;
+        var signature = await command.ExecuteScalarAsync();
+        await transaction.CommitAsync();
+        return signature is byte[] bytes ? bytes : null;
     }
 
     /// <summary>Active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) accounts with their complete names.</summary>

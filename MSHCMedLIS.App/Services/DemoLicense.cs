@@ -11,7 +11,7 @@ public static class DemoLicense
     public const string ContactEmail = "business.michaelehidio@gmail.com";
 
     private static readonly DateTime IssueDate = new(2026, 12, 11);
-    private const int TermDays = 180;
+    private const int TermDays = 365;
     private const int NoticeDays = 30;
 
     public static DateTime ExpiryDate => IssueDate.Date.AddDays(TermDays);

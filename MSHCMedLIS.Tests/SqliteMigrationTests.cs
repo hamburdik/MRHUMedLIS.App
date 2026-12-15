@@ -72,6 +72,8 @@ internal static class SqliteMigrationTests
                 UpgradeVersion4Async(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "version4.db") }.ConnectionString));
             await runner.RunAsync("Migration: patient text and version 7 suffixes normalize once with uppercase III", () =>
                 PatientTextNormalizationAsync(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "proper-case.db") }.ConnectionString));
+            await runner.RunAsync("Migration: version 9 without the signatory suggestions index is repaired once", () =>
+                SignatoryChoicesIndexRepairAsync(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "signatory-index.db") }.ConnectionString));
             foreach (var invalidForeignKey in new[] { false, true })
                 await runner.RunAsync($"Migration: version 4 {(invalidForeignKey ? "foreign-key validation" : "second ALTER")} failure rolls back both new columns", () =>
                     FailedVersion4UpgradeAsync(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, $"failed-v4-{invalidForeignKey}.db") }.ConnectionString, invalidForeignKey));
@@ -490,8 +492,12 @@ internal static class SqliteMigrationTests
         using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync();
         var data = Snapshot(connection, includeRetentionTables: true);
-        // Include schema rowids and root pages: only the two ADD COLUMN statements and the new draft table may change the schema.
-        const string unchangedSchema = "SELECT rowid, type, name, tbl_name, rootpage, CASE WHEN name IN ('laboratoryrequest','DeletedUserAttribution') THEN NULL ELSE sql END FROM sqlite_schema WHERE name NOT IN ('AccountEntryDraft', 'IX_ActivityLog_EntryId_Action') ORDER BY name;";
+        // Include schema rowids and root pages: only the two ADD COLUMN statements, the new draft table and the
+        // app-owned indexes may change the schema.
+        const string unchangedSchema = """
+            SELECT rowid, type, name, tbl_name, rootpage, CASE WHEN name IN ('laboratoryrequest','DeletedUserAttribution') THEN NULL ELSE sql END FROM sqlite_schema
+            WHERE name NOT IN ('AccountEntryDraft', 'IX_ActivityLog_EntryId_Action', 'IX_LaboratoryRequestSignatoryChoices') ORDER BY name;
+            """;
         var schema = QuerySnapshot(connection, unchangedSchema);
         var schemaVersion = SchemaVersion(connection);
         var requestDefinition = TableDefinition(connection, "laboratoryrequest");
@@ -507,7 +513,8 @@ internal static class SqliteMigrationTests
         AssertVersion5Schema(connection);
         AssertSnapshot(data, Snapshot(connection, excludeVersion5Columns: true, includeRetentionTables: true));
         AssertSnapshot(schema, QuerySnapshot(connection, unchangedSchema));
-        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 4);
+        // Two ADD COLUMN statements, both app-owned indexes and the version write; AccountEntryDraft already exists.
+        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 5);
         AssertOnlyVersion5ColumnAdded(connection, "laboratoryrequest", requestDefinition);
         AssertOnlyVersion5ColumnAdded(connection, "DeletedUserAttribution", archiveDefinition);
         AssertSnapshot(requestColumns, LegacyColumnSnapshot(connection, "laboratoryrequest", "PregnancyStatus"));
@@ -545,7 +552,8 @@ internal static class SqliteMigrationTests
         SqliteDatabase.Initialize(connectionString);
         SqliteDatabase.Initialize(connectionString);
         AssertScalar(connection, "PRAGMA user_version;", 9);
-        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 4);
+        // The same value as after the migration: a current database with the index writes no schema at all.
+        AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 5);
         AssertSnapshot(currentData, Snapshot(connection, includeRetentionTables: true));
         AssertSnapshot(currentSchema, QuerySnapshot(connection, "SELECT rowid, * FROM sqlite_schema ORDER BY name;"));
     }
@@ -589,6 +597,31 @@ internal static class SqliteMigrationTests
             SqliteDatabase.Initialize(connectionString);
             AssertSnapshot(migrated, Snapshot(connection, includeRetentionTables: true));
         }
+    }
+
+    // Only a version 9 database that carries the signatory suggestions index counts as current: without it SQLite
+    // copies signature images into the suggestions sorter, so the upgrade must be able to add the index alone.
+    private static async Task SignatoryChoicesIndexRepairAsync(string connectionString)
+    {
+        SqliteDatabase.Initialize(connectionString);
+        using var connection = new SqliteConnection(connectionString);
+        await connection.OpenAsync();
+        AssertScalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name='IX_LaboratoryRequestSignatoryChoices';", 1);
+        Execute(connection, """
+            INSERT INTO laboratoryrequest (PatientId, PatientName, PatientAddress, DateOfBirth, Sex, CivilStatus,
+                PhysicianId, DateTimeReceived, Specimen, CreatedByUserId, FirstName, LastName, LaboratoryCode, SerialNumber)
+            VALUES ('index-fixture', 'UPPER CASE', '', '2000-01-01', 'Female', 'Single', '',
+                '2001-01-01 00:00:00', '', 1, 'UPPER', 'CASE', 'LABCLCH', 1);
+            """);
+        SqliteDatabase.Initialize(connectionString);
+        AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE PatientId='index-fixture';", "UPPER CASE");
+        Execute(connection, "DROP INDEX IX_LaboratoryRequestSignatoryChoices;");
+        SqliteDatabase.Initialize(connectionString);
+        AssertScalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name='IX_LaboratoryRequestSignatoryChoices';", 1);
+        AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE PatientId='index-fixture';", "Upper Case");
+        AssertScalar(connection, "PRAGMA user_version;", 9);
+        using var integrity = new SqliteCommand("PRAGMA integrity_check;", connection);
+        if (!Equals(integrity.ExecuteScalar(), "ok")) throw new TestFailure("Signatory index repair left a damaged database.");
     }
 
     private static async Task FailedVersion4UpgradeAsync(string connectionString, bool invalidForeignKey)
@@ -829,8 +862,14 @@ internal static class SqliteMigrationTests
     }
 
     private static string SchemaObjects(SqliteConnection connection) =>
-        // The activity-log lookup index is an expected app-owned addition, not a preserved fixture object.
-        QuerySnapshot(connection, "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE type IN ('index', 'trigger', 'view') AND sql IS NOT NULL AND name <> 'IX_ActivityLog_EntryId_Action' ORDER BY name;");
+        // The activity-log lookup and signatory-suggestion indexes are expected app-owned additions,
+        // not preserved fixture objects.
+        QuerySnapshot(connection, """
+            SELECT type, name, tbl_name, sql FROM sqlite_schema
+            WHERE type IN ('index', 'trigger', 'view') AND sql IS NOT NULL
+                AND name NOT IN ('IX_ActivityLog_EntryId_Action', 'IX_LaboratoryRequestSignatoryChoices')
+            ORDER BY name;
+            """);
 
     private static long SchemaVersion(SqliteConnection connection)
     {

@@ -137,21 +137,30 @@ public sealed partial class LaboratoryEntriesView : UserControl
 
     private void Row_PointerExited(object sender, PointerRoutedEventArgs e) => SetRowBorderBrush((ListViewItem)sender, RowIdleBrush);
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DependencyObject, Border> RowBorders = new();
+
     private static void SetRowBorderBrush(DependencyObject root, Brush brush)
     {
-        var pending = new Queue<DependencyObject>();
-        pending.Enqueue(root);
-        while (pending.Count > 0)
+        // The pointer events repeat for every row crossed, so a container searches for its border once only.
+        if (!RowBorders.TryGetValue(root, out var border))
         {
-            var node = pending.Dequeue();
-            if (node is Border { Name: "RowHoverBorder" } border)
+            var pending = new Queue<DependencyObject>();
+            pending.Enqueue(root);
+            while (pending.Count > 0)
             {
-                border.BorderBrush = brush;
-                return;
+                var node = pending.Dequeue();
+                if (node is Border { Name: "RowHoverBorder" } found)
+                {
+                    border = found;
+                    RowBorders.Add(root, found);
+                    break;
+                }
+                for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                    pending.Enqueue(VisualTreeHelper.GetChild(node, i));
             }
-            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-                pending.Enqueue(VisualTreeHelper.GetChild(node, i));
+            if (border is null) return;
         }
+        border.BorderBrush = brush;
     }
 
     private async void LaboratoryEntriesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -184,6 +193,7 @@ public sealed partial class LaboratoryEntriesView : UserControl
         if (!ReferenceEquals(LaboratoryEntriesList.SelectedItem, selected)) return;
         _selectedEntry = entry;
         SaveReleasedButton.IsEnabled = ReprintPdfButton.IsEnabled = true;
+        if (entry.DateTimeReleased is not null) ReportWindow.WarmUpBrowser();
         LabDetailsText.Text = string.Join("\n",
             $"Patient ID: {entry.PatientId}",
             $"Patient Laboratory Request Type: {entry.LaboratoryName}",

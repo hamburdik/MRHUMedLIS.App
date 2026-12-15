@@ -366,7 +366,9 @@ public sealed partial class AdministratorWindow : Window
         var filter = _activityFilter;
         var entries = await Task.Run(() => AuditService.GetEntriesAsync(actorId, search, filter));
         ActivityList.ItemsSource = entries;
-        ActivityFilterText.Text = $"Users Activity: {_activityFilterLabel} • {entries.Count:N0} matching events";
+        ActivityFilterText.Text = $"Users Activity: {_activityFilterLabel} • " + (entries.Count >= AuditService.ActivityWindow
+            ? $"newest {entries.Count:N0} matching events — search to reach older ones"
+            : $"{entries.Count:N0} matching events");
         ActivityFilterText.Visibility = ClearActivityFilterButton.Visibility = filter is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
