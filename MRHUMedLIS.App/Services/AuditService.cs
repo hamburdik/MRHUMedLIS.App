@@ -5,11 +5,25 @@ namespace MRHUMedLIS.App.Services;
 
 public static class AuditService
 {
+    /// <summary>The Settings page is open to any active Administrator or Superuser account.</summary>
     internal static async Task<bool> CanAccessSettingsAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        var role = await ActiveRoleAsync(connection, transaction, actorId);
+        return role is AccountRoles.Administrator or AccountRoles.Superuser;
+    }
+
+    public static async Task AuthorizeSettingsAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        if (!await CanAccessSettingsAsync(connection, transaction, actorId))
+            throw new InvalidOperationException("Settings are available only to an active Administrator or Superuser account.");
+    }
+
+    /// <summary>The seeded identities that may undo another seeded identity or revoke a workstation license.</summary>
+    internal static async Task<bool> IsPermanentSuperuserAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
     {
         using var command = new SqliteCommand("""
             SELECT COUNT(*) FROM Users AS u JOIN Roles AS r ON r.RoleId = u.RoleId
-            WHERE u.Id = @actorId AND u.Username COLLATE BINARY = 'mrhu.superuser'
+            WHERE u.Id = @actorId AND u.Username COLLATE BINARY IN ('mrhu.superuser', 'super.admin')
                 AND u.AccountStatus = 'Active' AND r.RoleName = @role;
             """, connection, transaction);
         command.Parameters.AddWithValue("@actorId", actorId);
@@ -17,10 +31,31 @@ public static class AuditService
         return Convert.ToInt64(await command.ExecuteScalarAsync()) == 1;
     }
 
-    public static async Task AuthorizeSettingsAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    /// <summary>Refuses an actor other than a seeded account, naming the operation the refusal blocks.</summary>
+    public static async Task AuthorizePermanentSuperuserAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId,
+        string operation = "remove a workstation license")
     {
-        if (!await CanAccessSettingsAsync(connection, transaction, actorId))
-            throw new InvalidOperationException("Settings are available only to the active mrhu.superuser account.");
+        if (!await IsPermanentSuperuserAsync(connection, transaction, actorId))
+            throw new InvalidOperationException($"Only the active mrhu.superuser or super.admin account may {operation}.");
+    }
+
+    /// <summary>The vendor-only page belongs to the active super.admin account and to nothing else, not even the other seeded identity.</summary>
+    internal static async Task<bool> IsSuperAdminAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        using var command = new SqliteCommand("""
+            SELECT COUNT(*) FROM Users AS u JOIN Roles AS r ON r.RoleId = u.RoleId
+            WHERE u.Id = @actorId AND u.Username COLLATE BINARY = 'super.admin'
+                AND u.AccountStatus = 'Active' AND r.RoleName = @role;
+            """, connection, transaction);
+        command.Parameters.AddWithValue("@actorId", actorId);
+        command.Parameters.AddWithValue("@role", AccountRoles.Superuser);
+        return Convert.ToInt64(await command.ExecuteScalarAsync()) == 1;
+    }
+
+    public static async Task AuthorizeSuperAdminAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    {
+        if (!await IsSuperAdminAsync(connection, transaction, actorId))
+            throw new InvalidOperationException("Only the active super.admin account may open the super.admin page.");
     }
 
     public static async Task<string> AuthorizeAdministratorAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)

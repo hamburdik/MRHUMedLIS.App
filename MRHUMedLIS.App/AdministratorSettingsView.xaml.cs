@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MRHUMedLIS.App.Models;
 using MRHUMedLIS.App.Services;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MRHUMedLIS.App;
 
@@ -31,9 +30,14 @@ public sealed partial class AdministratorSettingsView : UserControl
         ClearResultEditor();
         var actorId = Actor.Id;
         PdfFolderText.Text = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorId));
-        await LoadLicenseInfoAsync();
-        await LoadDeletionUsersAsync();
-        await LoadDeletionEntriesAsync();
+        // Permanent deletion is unrecoverable, so the section is hidden rather than merely disabled for administrators.
+        if (await Task.Run(() => AdministratorSettingsService.IsPermanentSuperuserAsync(actorId)))
+        {
+            DeletionSection.Visibility = Visibility.Visible;
+            await LoadDeletionUsersAsync();
+            await LoadDeletionEntriesAsync();
+        }
+        else DeletionSection.Visibility = Visibility.Collapsed;
         await LoadEditEntriesAsync();
     }
 
@@ -280,105 +284,6 @@ public sealed partial class AdministratorSettingsView : UserControl
         SettingsResultText.Text = @"Future PDF saves will start in the Documents\MRHUMedLIS month/day folders.";
     });
 
-    private async Task LoadLicenseInfoAsync()
-    {
-        AboutVersionText.Text = GetType().Assembly.GetName().Version?.ToString(4) ?? "—";
-        AboutComputerNameText.Text = LicenseService.ComputerName;
-        AboutProductIdText.Text = LicenseService.ProductId;
-        AboutDeviceIdText.Text = LicenseService.DeviceId;
-        var license = await Task.Run(LicenseService.ReadAsync);
-        AboutLicenseStatusText.Text = license.Status switch
-        {
-            LicenseStatus.Active => "Active",
-            LicenseStatus.Trial => "Trial Period",
-            LicenseStatus.Expired => "Expired",
-            _ => "Invalid License",
-        };
-        AboutRemainingDaysText.Text = license.Status == LicenseStatus.Invalid
-            ? "—" : $"{license.RemainingDays} {(license.RemainingDays == 1 ? "day" : "days")}";
-        AboutLicenseTermText.Text = license.IssuedAt is { } issued && license.ExpiresAt is { } expires
-            ? $"{issued:yyyy-MM-dd} → {expires:yyyy-MM-dd}"
-            : $"Trial ends {DemoLicense.ExpiryDate:yyyy-MM-dd}";
-        if (string.IsNullOrWhiteSpace(LicenseDeviceIdInput.Text)) LicenseDeviceIdInput.Text = LicenseService.DeviceId;
-        if (string.IsNullOrWhiteSpace(LicenseProductIdInput.Text)) LicenseProductIdInput.Text = LicenseService.ProductId;
-    }
-
-    // Mirrors failures into this section as well as the window status bar, which sits far above a long page.
-    private Task PerformLicenseAsync(Func<Task> action) => PerformAsync(async () =>
-    {
-        LicenseResultText.Text = string.Empty;
-        try
-        {
-            await action();
-        }
-        catch (Exception ex)
-        {
-            LicenseResultText.Text = ex.Message;
-            throw;
-        }
-    });
-
-    private static void CopyToClipboard(string value)
-    {
-        var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-        package.SetText(value);
-        Clipboard.SetContent(package);
-    }
-
-    private async void GenerateLicenseKeyButton_Click(object sender, RoutedEventArgs e) => await PerformLicenseAsync(() =>
-    {
-        var deviceId = LicenseDeviceIdInput.Text.Trim().ToUpperInvariant();
-        var key = LicenseService.GenerateKey(LicenseDeviceIdInput.Text, LicenseProductIdInput.Text);
-        GeneratedLicenseKeyText.Text = key;
-        CopyLicenseKeyButton.IsEnabled = true;
-        LicenseResultText.Text = $"Key for {deviceId}: {key}. It activates that workstation only and is valid for {LicenseService.LicenseTermDays} days from activation.";
-        return Task.CompletedTask;
-    });
-
-    private async void UseThisWorkstationButton_Click(object sender, RoutedEventArgs e) => await PerformLicenseAsync(() =>
-    {
-        LicenseDeviceIdInput.Text = LicenseService.DeviceId;
-        LicenseProductIdInput.Text = LicenseService.ProductId;
-        GeneratedLicenseKeyText.Text = string.Empty;
-        CopyLicenseKeyButton.IsEnabled = false;
-        return Task.CompletedTask;
-    });
-
-    private async void CopyLicenseKeyButton_Click(object sender, RoutedEventArgs e) => await PerformLicenseAsync(() =>
-    {
-        var key = GeneratedLicenseKeyText.Text.Trim();
-        if (key.Length == 0) throw new InvalidOperationException("Generate a license key before copying it.");
-        CopyToClipboard(key);
-        LicenseResultText.Text = $"License key {key} copied.";
-        return Task.CompletedTask;
-    });
-
-    private async void CopyDeviceIdButton_Click(object sender, RoutedEventArgs e) => await PerformLicenseAsync(() =>
-    {
-        CopyToClipboard(LicenseService.DeviceId);
-        LicenseResultText.Text = $"Device ID {LicenseService.DeviceId} copied.";
-        return Task.CompletedTask;
-    });
-
-    private void OpenActivationButton_Click(object sender, RoutedEventArgs e) => LicenseActivationWindow.Show();
-
-    private async void RemoveLicenseButton_Click(object sender, RoutedEventArgs e) => await PerformLicenseAsync(async () =>
-    {
-        var deviceId = LicenseService.DeviceId;
-        var confirmed = await ConfirmDeletionAsync("Remove Workstation License?",
-            $"Remove the license seal stored for {deviceId}?\n\nThis workstation returns to the trial clock until a valid key is entered again. The key derived for this machine does not change.",
-            deviceId, primaryText: "Remove License");
-        if (!confirmed)
-        {
-            LicenseResultText.Text = "Removal Cancelled. The stored license is unchanged.";
-            return;
-        }
-        var actorId = Actor.Id;
-        await Task.Run(() => LicenseService.DeactivateAsync(actorId));
-        await LoadLicenseInfoAsync();
-        LicenseResultText.Text = "License removed. This workstation is back on the trial period.";
-    });
-
     private async void FindDeleteUserButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(LoadDeletionUsersAsync);
 
     private async void FindDeleteEntryButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(LoadDeletionEntriesAsync);
@@ -426,8 +331,7 @@ public sealed partial class AdministratorSettingsView : UserControl
         SettingsResultText.Text = $"Entry {entry.EntryId} Deleted. All activity logs and existing PDF files were retained.";
     });
 
-    private async Task<bool> ConfirmDeletionAsync(string title, string message, string confirmation,
-        string primaryText = "Delete Permanently")
+    private async Task<bool> ConfirmDeletionAsync(string title, string message, string confirmation)
     {
         var input = new TextBox { Header = $"Type {confirmation} to Confirm", MaxLength = 100 };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(input, "DeletionConfirmInput");
@@ -437,7 +341,7 @@ public sealed partial class AdministratorSettingsView : UserControl
         var dialog = new ContentDialog
         {
             XamlRoot = XamlRoot, Title = title, Content = content,
-            PrimaryButtonText = primaryText, CloseButtonText = "Cancel",
+            PrimaryButtonText = "Delete Permanently", CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close, IsPrimaryButtonEnabled = false
         };
         input.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = input.Text == confirmation;

@@ -48,6 +48,7 @@ public static class AppConfig
                 throw new InvalidOperationException("User and laboratory connections must use the same encrypted database file.");
             Directory.CreateDirectory(directory);
             SqliteDatabase.Initialize(ConnectionString);
+            DatabaseService.EnsurePermanentAccounts();
         }
         finally { CryptographicOperations.ZeroMemory(key); }
     }

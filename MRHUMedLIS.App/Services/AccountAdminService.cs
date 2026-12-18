@@ -115,6 +115,7 @@ public static class AccountAdminService
         {
             await WithAdministratorAsync(actorId, async (connection, transaction, actorRole) =>
             {
+                await AuditService.AuthorizePermanentSuperuserAsync(connection, transaction, actorId, "delete a user account");
                 var target = await ReadTargetAsync(connection, transaction, userId);
                 RequireManageable(actorRole, target);
                 if (actorId == userId) throw new InvalidOperationException("You cannot delete your own account.");

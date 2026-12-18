@@ -46,6 +46,14 @@ public sealed partial class AdministratorWindow : Window
             SettingsTab.Visibility = Visibility.Collapsed;
             SelectSection(_section == "Settings" ? "Status" : _section);
         };
+        SuperAdminSection.Actor = user;
+        SuperAdminSection.WindowId = AppWindow.Id;
+        SuperAdminSection.Run = RunAsync;
+        SuperAdminSection.AccessDenied += (_, _) =>
+        {
+            SuperAdminTab.Visibility = Visibility.Collapsed;
+            SelectSection(_section == "SuperAdmin" ? "Status" : _section);
+        };
         LaboratorySection.ReportStateChanged += (_, _) => AdminRoot.IsEnabled = !_busy && !LaboratorySection.HasOpenReport;
         UsersActivityChart.SliceInvoked += UsersActivityChart_SliceInvoked;
         LaboratoryEntriesChart.SliceInvoked += async (_, slice) => await OpenLaboratoryFilterAsync(_displayedGrouping, slice);
@@ -84,6 +92,9 @@ public sealed partial class AdministratorWindow : Window
             var canAccessSettings = await Task.Run(() => AdministratorSettingsService.CanAccessAsync(_actor.Id));
             SettingsTab.Visibility = canAccessSettings ? Visibility.Visible : Visibility.Collapsed;
             if (!canAccessSettings && _section == "Settings") SelectSection("Status");
+            var canOpenSuperAdmin = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(_actor.Id));
+            SuperAdminTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
+            if (!canOpenSuperAdmin && _section == "SuperAdmin") SelectSection("Status");
             var roles = await Task.Run(() => DatabaseService.GetRegistrationRolesAsync());
             AdminRoleInput.ItemsSource = roles.Where(role => _actor.RoleName == AccountRoles.Superuser || role.Name == AccountRoles.Mls).ToList();
             NewUser();
@@ -116,12 +127,20 @@ public sealed partial class AdministratorWindow : Window
     private async void Section_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         var section = (string)((ToggleButton)sender).Tag;
-        if (section == "Settings")
+        if (section is "Settings" or "SuperAdmin")
         {
             try
             {
-                await SettingsSection.LoadAsync();
-                SettingsTab.Visibility = Visibility.Visible;
+                if (section == "Settings")
+                {
+                    await SettingsSection.LoadAsync();
+                    SettingsTab.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    await SuperAdminSection.LoadAsync();
+                    SuperAdminTab.Visibility = Visibility.Visible;
+                }
                 SelectSection(section);
             }
             catch
@@ -151,7 +170,9 @@ public sealed partial class AdministratorWindow : Window
         LaboratoryEntriesTab.IsChecked = _section == "Laboratory";
         ActivityLogTab.IsChecked = _section == "Activity";
         SettingsTab.IsChecked = _section == "Settings";
+        SuperAdminTab.IsChecked = _section == "SuperAdmin";
         SettingsSection.Visibility = _section == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        SuperAdminSection.Visibility = _section == "SuperAdmin" ? Visibility.Visible : Visibility.Collapsed;
         LaboratoryStatusSection.Visibility = _section == "Status" ? Visibility.Visible : Visibility.Collapsed;
         UsersSection.Visibility = _section == "Users" ? Visibility.Visible : Visibility.Collapsed;
         PasswordsSection.Visibility = _section == "Passwords" ? Visibility.Visible : Visibility.Collapsed;

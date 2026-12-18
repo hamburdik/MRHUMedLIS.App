@@ -27,6 +27,7 @@ public static class DeletionWorkflowTests
             Equal(10L, Scalar(connection, "PRAGMA user_version;"), "Version 10 prerequisite");
             Equal(1L, Scalar(connection, "PRAGMA foreign_keys;"), "Foreign-key enforcement");
             await runner.RunAsync("Deletion: fresh actor authorization, protected accounts and exact target confirmations", () => PermissionsAsync(connection));
+            await runner.RunAsync("Deletion: super.admin shares the seeded superuser's authority and is itself protected", () => SuperAdminAsync(connection));
             await runner.RunAsync("Deletion: account removal preserves laboratory attribution, signatures, charts and every activity", () => RetentionAsync(connection));
             await runner.RunAsync("Deletion: actual administrator and unknown historical roles are never inferred as MLS", () => NonMlsAttributionAsync(connection));
             await runner.RunAsync("Deletion: pending/inactive accounts and privileged target restrictions", () => AccountStatusesAsync(connection));
@@ -48,6 +49,7 @@ public static class DeletionWorkflowTests
         var pendingSuper = User(connection, AccountRoles.Superuser, "Pending");
         var inactiveSuper = User(connection, AccountRoles.Superuser, "Inactive");
         var reserved = User(connection, AccountRoles.Mls, username: "MRHU.SUPERUSER");
+        var reservedSuperAdmin = User(connection, AccountRoles.Mls, username: "SUPER.ADMIN");
         var pendingAdmin = User(connection, AccountRoles.Administrator, "Pending");
         var inactiveAdmin = User(connection, AccountRoles.Administrator, "Inactive");
         var inactiveActorSuper = User(connection, AccountRoles.Superuser, "Inactive");
@@ -58,30 +60,66 @@ public static class DeletionWorkflowTests
             await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(actor, staff.Id, staff.Username));
             await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(actor, entry.EntryId, entry.PatientId));
         }
+        var permanent = PermanentActor(connection);
         foreach (var target in new[] { admin, otherAdmin, super, otherSuper })
             await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(admin.Id, target.Id, target.Username));
-        foreach (var target in new[] { super, otherSuper, pendingSuper, inactiveSuper, reserved })
-            await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(super.Id, target.Id, target.Username));
+        foreach (var target in new[] { super, otherSuper, pendingSuper, inactiveSuper, reserved, reservedSuperAdmin })
+            await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(permanent, target.Id, target.Username));
+        // Sharing Settings and the administrator role does not carry deletion: only the seeded accounts delete at all.
+        foreach (var actor in new[] { admin.Id, otherAdmin.Id, super.Id, otherSuper.Id })
+        {
+            await RejectPermanent<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(actor, staff.Id, staff.Username));
+            await RejectPermanent<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(actor, entry.EntryId, entry.PatientId));
+        }
         var permanentId = (int)Scalar(connection, "SELECT Id FROM Users WHERE Username='mrhu.superuser';");
-        await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(super.Id, permanentId, "mrhu.superuser"));
+        await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(permanent, permanentId, "mrhu.superuser"));
         foreach (var expected in new[] { "", null!, staff.Username.ToUpperInvariant(), " " + staff.Username, staff.Username + " ", otherAdmin.Username, "' OR 1=1;--" })
-            await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(admin.Id, staff.Id, expected));
+            await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(permanent, staff.Id, expected));
         foreach (var expected in new[] { "", null!, entry.PatientId.ToLowerInvariant(), " " + entry.PatientId, entry.PatientId + " ", "' OR 1=1;--" })
-            await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(admin.Id, entry.EntryId, expected));
-        await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(admin.Id, int.MaxValue, staff.Username));
-        await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(super.Id, int.MaxValue, entry.PatientId));
+            await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(permanent, entry.EntryId, expected));
+        await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(permanent, int.MaxValue, staff.Username));
+        await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(permanent, int.MaxValue, entry.PatientId));
         Equal(snapshot, Snapshot(connection), "Denied calls leave all tables and sequences unchanged");
         Execute(connection, "UPDATE Users SET Username=@name WHERE Id=@id;", ("@name", staff.Username + "x"), ("@id", staff.Id));
         Execute(connection, "UPDATE laboratoryrequest SET PatientId=@name WHERE EntryId=@id;", ("@name", "renamed-" + entry.EntryId), ("@id", entry.EntryId));
         snapshot = Snapshot(connection);
-        await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(admin.Id, staff.Id, staff.Username));
-        await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(admin.Id, entry.EntryId, entry.PatientId));
+        await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(permanent, staff.Id, staff.Username));
+        await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(permanent, entry.EntryId, entry.PatientId));
         Equal(snapshot, Snapshot(connection), "Stale selections cannot target renamed rows");
+    }
+
+    private static async Task SuperAdminAsync(SqliteConnection connection)
+    {
+        var superAdmin = SuperAdminActor(connection);
+        var permanent = PermanentActor(connection);
+        Check(superAdmin > 0 && superAdmin != permanent, "The vendor super.admin account must exist beside the seeded superuser.");
+        var target = User(connection, AccountRoles.Mls);
+        var other = User(connection, AccountRoles.Mls);
+        var entry = await LabRequestService.CreateAsync(Request(target.Id));
+        var otherEntry = await LabRequestService.CreateAsync(Request(other.Id));
+        // The vendor account holds exactly the seeded superuser's authority over saved records.
+        await AccountAdminService.DeleteUserAsync(superAdmin, target.Id, target.Username);
+        Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM DeletedUserAttribution WHERE UserId=@id;", ("@id", target.Id)), "super.admin deletion retains attribution");
+        await LabAdminService.DeleteEntryAsync(superAdmin, entry.EntryId, entry.PatientId);
+        Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id;", ("@id", entry.EntryId)), "super.admin entry deletion removes only its target");
+        // Neither seeded identity can be removed through account management, by the other or by itself.
+        foreach (var (actor, id, username) in new[]
+        {
+            (permanent, superAdmin, "super.admin"), (superAdmin, permanent, "mrhu.superuser"), (superAdmin, superAdmin, "super.admin")
+        })
+            await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(actor, id, username));
+        // A case variant is an ordinary account and carries none of that authority.
+        var variant = User(connection, AccountRoles.Superuser, username: "Super.Admin");
+        await RejectPermanent<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(variant.Id, other.Id, other.Username));
+        await RejectPermanent<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(variant.Id, otherEntry.EntryId, otherEntry.PatientId));
+        Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM Users WHERE Id=@id;", ("@id", other.Id)), "A denied deletion must leave its target in place");
+        Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id;", ("@id", otherEntry.EntryId)), "A denied deletion must leave its entry in place");
     }
 
     private static async Task RetentionAsync(SqliteConnection connection)
     {
         var admin = User(connection, AccountRoles.Administrator);
+        var permanent = PermanentActor(connection);
         var creator = User(connection, AccountRoles.Mls, first: "  Retained  ", middle: " Middle ", last: " Creator ", license: "0012345");
         var verifier = User(connection, AccountRoles.Mls, first: "Retained", middle: null, last: "Verifier", license: "0076543");
         var replacement = User(connection, AccountRoles.Mls);
@@ -115,8 +153,8 @@ public static class DeletionWorkflowTests
         {
             var logs = Logs(connection);
             var lastLog = Scalar(connection, "SELECT COALESCE(MAX(Id),0) FROM ActivityLog;");
-            await AccountAdminService.DeleteUserAsync(admin.Id, user.Id, user.Username);
-            AssertAuditAppended(connection, logs, lastLog, "AccountDeleted", admin.Id, user.Id, null, user.Username);
+            await AccountAdminService.DeleteUserAsync(permanent, user.Id, user.Username);
+            AssertAuditAppended(connection, logs, lastLog, "AccountDeleted", permanent, user.Id, null, user.Username);
             Equal(lab, LaboratorySnapshot(connection), "Account deletion leaves every laboratory column, child, serial and sequence untouched");
             Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM PasswordResetRequests WHERE UserId=@id;", ("@id", user.Id)), "Recovery credentials cascade");
             Check(await DatabaseService.GetUserByUsernameAsync(user.Username) is null, "Login lookup must no longer return the deleted credential hash.");
@@ -124,7 +162,7 @@ public static class DeletionWorkflowTests
             await Reject<InvalidOperationException>(() => LabAdminService.GetEntryAsync(user.Id, entry.EntryId));
             await Reject<InvalidOperationException>(() => LabRequestService.CreateAsync(Request(user.Id)));
             var after = Snapshot(connection);
-            await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(admin.Id, user.Id, user.Username));
+            await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(permanent, user.Id, user.Username));
             Equal(after, Snapshot(connection), "Repeated deletion cannot alter the archive or append another event");
         }
         Equal("Retained Middle Creator", Text(connection, "SELECT FullName FROM DeletedUserAttribution WHERE UserId=@id;", ("@id", creator.Id)), "Trimmed complete attribution name");
@@ -229,7 +267,7 @@ public static class DeletionWorkflowTests
                 Equal(archivedRole, live.EnteredByRoleName, "Live administrator creator role");
                 Equal(archivedRole, live.Signatories.Single().UserRoleName, "Live administrator signatory role");
                 Check(!LabReportHtml.Build(live).Contains("Historical Creator, RMT", StringComparison.Ordinal), "A live administrator is not labeled RMT.");
-                await AccountAdminService.DeleteUserAsync(super.Id, creator.Id, creator.Username);
+                await AccountAdminService.DeleteUserAsync(PermanentActor(connection), creator.Id, creator.Username);
             }
             else
             {
@@ -280,21 +318,21 @@ public static class DeletionWorkflowTests
     private static async Task AccountStatusesAsync(SqliteConnection connection)
     {
         var admin = User(connection, AccountRoles.Administrator);
-        var super = User(connection, AccountRoles.Superuser);
         foreach (var status in new[] { "Active", "Pending", "Inactive" })
         {
             var target = User(connection, AccountRoles.Mls, status);
-            await AccountAdminService.DeleteUserAsync(admin.Id, target.Id, target.Username);
+            await AccountAdminService.DeleteUserAsync(PermanentActor(connection), target.Id, target.Username);
             Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM DeletedUserAttribution WHERE UserId=@id;", ("@id", target.Id)), "Every deletable status retains attribution");
             var privileged = User(connection, AccountRoles.Administrator, status);
             await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(admin.Id, privileged.Id, privileged.Username));
-            await AccountAdminService.DeleteUserAsync(super.Id, privileged.Id, privileged.Username);
+            await AccountAdminService.DeleteUserAsync(PermanentActor(connection), privileged.Id, privileged.Username);
         }
     }
 
     private static async Task RollbackAsync(SqliteConnection connection)
     {
         var admin = User(connection, AccountRoles.Administrator);
+        var permanent = PermanentActor(connection);
         var target = User(connection, AccountRoles.Mls);
         var entry = await LabRequestService.CreateAsync(Request(target.Id));
         await SaveSignatoriesAsync(admin.Id, entry.EntryId,
@@ -311,7 +349,7 @@ public static class DeletionWorkflowTests
             try
             {
                 var before = Snapshot(connection);
-                await Reject<SqliteException>(() => AccountAdminService.DeleteUserAsync(admin.Id, target.Id, target.Username));
+                await Reject<SqliteException>(() => AccountAdminService.DeleteUserAsync(permanent, target.Id, target.Username));
                 Equal(before, Snapshot(connection), "Failed account deletion rolls back archive, login, reset requests, logs and sequences");
             }
             finally { Execute(connection, "DROP TRIGGER DeletionFailure;"); }
@@ -326,20 +364,20 @@ public static class DeletionWorkflowTests
             try
             {
                 var before = Snapshot(connection);
-                await Reject<SqliteException>(() => LabAdminService.DeleteEntryAsync(admin.Id, entry.EntryId, entry.PatientId));
+                await Reject<SqliteException>(() => LabAdminService.DeleteEntryAsync(permanent, entry.EntryId, entry.PatientId));
                 Equal(before, Snapshot(connection), "Failed entry deletion rolls back parent, cascading children, audit and counters");
             }
             finally { Execute(connection, "DROP TRIGGER DeletionFailure;"); }
         }
-        await AccountAdminService.DeleteUserAsync(admin.Id, target.Id, target.Username);
-        await LabAdminService.DeleteEntryAsync(admin.Id, entry.EntryId, entry.PatientId);
+        await AccountAdminService.DeleteUserAsync(permanent, target.Id, target.Username);
+        await LabAdminService.DeleteEntryAsync(permanent, entry.EntryId, entry.PatientId);
         Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM DeletedUserAttribution WHERE UserId=@id;", ("@id", target.Id)), "Archive remains after deletion retry and last laboratory removal");
     }
 
     private static async Task EntryDeletionAsync(SqliteConnection connection)
     {
         var admin = User(connection, AccountRoles.Administrator);
-        var super = User(connection, AccountRoles.Superuser);
+        var permanent = PermanentActor(connection);
         var creator = User(connection, AccountRoles.Mls);
         var another = User(connection, AccountRoles.Mls);
         var survivor = await LabRequestService.CreateAsync(Request(creator.Id));
@@ -348,15 +386,15 @@ public static class DeletionWorkflowTests
             [new() { Role = LabSignatory.Examiner, UserId = creator.Id, Name = "fixture", Signature = Signature.ToArray() }]);
         await LabAdminService.RecordPdfAsync(creator.Id, entry.EntryId);
         Execute(connection, "INSERT INTO LaboratoryRequestSerial VALUES ('LABCLCH',@id,1000);", ("@id", creator.Id));
-        await AccountAdminService.DeleteUserAsync(admin.Id, creator.Id, creator.Username);
+        await AccountAdminService.DeleteUserAsync(permanent, creator.Id, creator.Username);
         var archive = Rows(connection, "SELECT * FROM DeletedUserAttribution ORDER BY UserId;");
         var serials = Rows(connection, "SELECT * FROM LaboratoryRequestSerial ORDER BY LaboratoryCode, CreatedByUserId;");
         var sequence = Scalar(connection, "SELECT seq FROM sqlite_sequence WHERE name='laboratoryrequest';");
         var logs = Logs(connection);
         var lastLog = Scalar(connection, "SELECT MAX(Id) FROM ActivityLog;");
         var survivorBefore = JsonSerializer.Serialize(await LabAdminService.GetEntryAsync(admin.Id, survivor.EntryId));
-        await LabAdminService.DeleteEntryAsync(admin.Id, entry.EntryId, entry.PatientId);
-        AssertAuditAppended(connection, logs, lastLog, "LaboratoryEntryDeleted", admin.Id, null, entry.EntryId, entry.PatientId);
+        await LabAdminService.DeleteEntryAsync(permanent, entry.EntryId, entry.PatientId);
+        AssertAuditAppended(connection, logs, lastLog, "LaboratoryEntryDeleted", permanent, null, entry.EntryId, entry.PatientId);
         Check(Text(connection, "SELECT Details FROM ActivityLog WHERE Id>@id;", ("@id", lastLog)).Contains("Fixture Patient", StringComparison.Ordinal), "Entry deletion audit retains useful patient-name context.");
         foreach (var table in new[] { "laboratoryrequest", "LaboratoryRequestResult", "LaboratoryRequestSignatory" })
             Equal(0L, Scalar(connection, $"SELECT COUNT(*) FROM {table} WHERE EntryId=@id;", ("@id", entry.EntryId)), "Only selected parent and its children are deleted");
@@ -365,19 +403,36 @@ public static class DeletionWorkflowTests
         Equal(serials, Rows(connection, "SELECT * FROM LaboratoryRequestSerial ORDER BY LaboratoryCode, CreatedByUserId;"), "Serial table is untouched");
         Equal(sequence, Scalar(connection, "SELECT seq FROM sqlite_sequence WHERE name='laboratoryrequest';"), "Highest deleted EntryId remains reserved");
         var after = Snapshot(connection);
-        await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(admin.Id, entry.EntryId, entry.PatientId));
+        await Reject<InvalidOperationException>(() => LabAdminService.DeleteEntryAsync(permanent, entry.EntryId, entry.PatientId));
         Equal(after, Snapshot(connection), "Repeated entry deletion fails without appending an event");
         var next = await LabRequestService.CreateAsync(Request(another.Id));
         Equal(sequence + 1, (long)next.EntryId, "New entry does not reuse highest deleted identifier");
         Check(next.PatientId != entry.PatientId, "Patient identifier is not reused.");
-        await LabAdminService.DeleteEntryAsync(super.Id, survivor.EntryId, survivor.PatientId);
-        Equal(archive, Rows(connection, "SELECT * FROM DeletedUserAttribution ORDER BY UserId;"), "Superuser deletion of final historical entry retains attribution");
+        await LabAdminService.DeleteEntryAsync(permanent, survivor.EntryId, survivor.PatientId);
+        Equal(archive, Rows(connection, "SELECT * FROM DeletedUserAttribution ORDER BY UserId;"), "Seeded account deletion of final historical entry retains attribution");
         var latestUser = User(connection, AccountRoles.Mls);
         var userSequence = Scalar(connection, "SELECT seq FROM sqlite_sequence WHERE name='Users';");
-        await AccountAdminService.DeleteUserAsync(admin.Id, latestUser.Id, latestUser.Username);
+        await AccountAdminService.DeleteUserAsync(permanent, latestUser.Id, latestUser.Username);
         var recreated = User(connection, AccountRoles.Mls, username: latestUser.Username);
         Equal(userSequence + 1, (long)recreated.Id, "Recreated username receives a new ID, never archived identity");
         Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM DeletedUserAttribution WHERE UserId=@id;", ("@id", latestUser.Id)), "Old identity attribution survives username reuse");
+    }
+    // Only the seeded accounts may delete anything, so every successful deletion in these cases is attributed to one of them.
+    private static int PermanentActor(SqliteConnection connection) =>
+        (int)Scalar(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'mrhu.superuser' AND AccountStatus = 'Active';");
+
+    private static int SuperAdminActor(SqliteConnection connection) =>
+        (int)Scalar(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'super.admin' AND AccountStatus = 'Active';");
+
+    private static async Task RejectPermanent<T>(Func<Task> operation) where T : Exception
+    {
+        try { await operation(); }
+        catch (T error)
+        {
+            Check(error.Message.Contains("mrhu.superuser", StringComparison.Ordinal), "A refusal must name the seeded accounts that may delete: " + error.Message);
+            return;
+        }
+        throw new TestFailure("Expected " + typeof(T).Name + ".");
     }
 
     private static User User(SqliteConnection connection, string role, string status = "Active", string first = "Fixture", string? middle = "Middle", string last = "Staff", string license = "", string? username = null)

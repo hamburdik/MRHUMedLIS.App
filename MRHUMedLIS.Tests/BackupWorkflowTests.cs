@@ -72,7 +72,7 @@ public static class BackupWorkflowTests
                     await RejectAsync(() => BackupService.ExportLaboratoryAsync(actor, Path.Combine(root, "denied-lab.xlsx")), typeof(InvalidOperationException), "active administrator");
                     await RejectAsync(() => BackupService.ExportUsersAsync(actor, Path.Combine(root, "denied-users.xlsx")), typeof(InvalidOperationException), "active administrator");
                     await RejectAsync(() => BackupService.CopySetupFilesAsync(actor, root), typeof(InvalidOperationException), "active administrator");
-                    await RejectAsync(() => GeneratedReportService.ExportAsync(actor, 2026, Path.Combine(root, "denied-report.xlsx")), typeof(InvalidOperationException), "mrhu.superuser");
+                    await RejectAsync(() => GeneratedReportService.ExportAsync(actor, 2026, Path.Combine(root, "denied-report.xlsx")), typeof(InvalidOperationException), "Administrator or Superuser");
                 }
                 Equal(0, Directory.GetFileSystemEntries(root).Length, "Denied calls leave no temporary files or directories");
                 Equal(before, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "Denied audit count");

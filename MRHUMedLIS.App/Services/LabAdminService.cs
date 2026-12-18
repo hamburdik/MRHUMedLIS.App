@@ -584,7 +584,7 @@ public static class LabAdminService
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
         using var transaction = connection.BeginTransaction(deferred: false);
-        await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
+        await AuditService.AuthorizePermanentSuperuserAsync(connection, transaction, actorId, "delete a laboratory entry");
         string patientId;
         string patientName;
         using (var current = new SqliteCommand("SELECT PatientId, PatientName FROM laboratoryrequest WHERE EntryId = @entryId;", connection, transaction))
@@ -606,6 +606,8 @@ public static class LabAdminService
         }
         await AuditService.RecordAsync(connection, transaction, actorId, "LaboratoryEntryDeleted", entryId: entryId,
             details: $"Patient ID: {patientId}; Patient name: {patientName}");
+        // The stored report edits belong to the deleted request, so they go with it.
+        await ReportDocumentService.DeleteAsync(connection, transaction, entryId);
         await transaction.CommitAsync();
     }
 

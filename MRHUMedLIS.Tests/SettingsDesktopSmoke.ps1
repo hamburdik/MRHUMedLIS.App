@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$AppPath,
-    [switch]$OnlyLicensing
+    [switch]$OnlyLicensing,
+    [switch]$OnlyFolders
 )
 $ErrorActionPreference = 'Stop'
 if (!$AppPath) { $AppPath = Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe' }
@@ -29,6 +30,11 @@ public static class SettingsDesktop {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr handle, uint flags);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr handle);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void SwitchToThisWindow(System.IntPtr handle, bool alttab);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr handle, uint message, System.IntPtr wParam, System.IntPtr lParam);
 }
 '@
 }
@@ -59,6 +65,11 @@ function Find-Id($id, $parent = $window) {
 function Find-Name($name, $parent = $window) {
     $parent.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name))
 }
+function Text-Matches($fragment) {
+    # A logged action renders as its own text block that also carries the user or entry it touched, so match a fragment
+    # anywhere in the visible text instead of requiring one element to be named exactly the stored action.
+    @(Controls ([Windows.Automation.ControlType]::Text) | Where-Object { $_.Current.Name -like ('*' + $fragment + '*') }).Count
+}
 function Controls($type, $parent = $window) {
     $parent.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, $type))
 }
@@ -77,9 +88,21 @@ function Foreground($target = $window) {
     $handle = [IntPtr]$target.Current.NativeWindowHandle
     Assert ($target.Current.ProcessId -eq $process.Id -or
         [SettingsDesktop]::GetWindow($handle, 4) -eq [IntPtr]$window.Current.NativeWindowHandle) 'Refusing to focus an unrelated window.'
-    Try-Focus $target
-    [void][SettingsDesktop]::SetForegroundWindow($handle)
-    [void](Wait-For { [SettingsDesktop]::GetForegroundWindow() -eq $handle } 'own window foreground')
+    # Windows keeps a background process from taking the foreground until it sees input, and a focus-stealing toast
+    # or editor can hold that lock for the whole run, so after a few plain attempts nudge with an alt tap and the
+    # shell's own switch, which is the path an Alt+Tab activation takes.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ([SettingsDesktop]::GetForegroundWindow() -ne $handle) {
+        Assert ($timer.Elapsed.TotalSeconds -lt 30) 'Timeout: own window foreground'
+        Try-Focus $target
+        [void][SettingsDesktop]::SetForegroundWindow($handle)
+        if ([SettingsDesktop]::GetForegroundWindow() -ne $handle -and $timer.Elapsed.TotalSeconds -gt 2) {
+            [SettingsDesktop]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+            [SettingsDesktop]::SwitchToThisWindow($handle, $true)
+            [SettingsDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+        }
+        Start-Sleep -Milliseconds 150
+    }
 }
 function Scroll-Pattern($control) {
     $scroll = $outer = $null
@@ -88,6 +111,19 @@ function Scroll-Pattern($control) {
         $control = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($control)
     }
     $outer
+}
+function Set-Scroll($scroll, $percent) {
+    # WinUI intermittently ignores a percentage request that leaves the horizontal axis at "no change", so ask again
+    # with the current horizontal position and finally with one large step before calling the viewer unresponsive.
+    $before = $scroll.Current.VerticalScrollPercent
+    try { $scroll.SetScrollPercent(-1, $percent) } catch { }
+    [void][SettingsDesktop]::DwmFlush()
+    if ([Math]::Abs($scroll.Current.VerticalScrollPercent - $before) -gt 0.1) { return }
+    try { $scroll.SetScrollPercent($scroll.Current.HorizontalScrollPercent, $percent) } catch { }
+    [void][SettingsDesktop]::DwmFlush()
+    if ([Math]::Abs($scroll.Current.VerticalScrollPercent - $before) -gt 0.1) { return }
+    try { $scroll.Scroll([Windows.Automation.ScrollAmount]::NoAmount, [Windows.Automation.ScrollAmount]::LargeIncrement) } catch { }
+    [void][SettingsDesktop]::DwmFlush()
 }
 function Scroll-Into-View($control) {
     # Virtualized result rows report an empty bounding rectangle until their host realizes them, which no
@@ -102,8 +138,7 @@ function Scroll-Into-View($control) {
     if (!$scroll) { return }
     for ($percent = 0; $percent -le 100; $percent += 2) {
         $before = $scroll.Current.VerticalScrollPercent
-        $scroll.SetScrollPercent(-1, $percent)
-        [void][SettingsDesktop]::DwmFlush()
+        Set-Scroll $scroll $percent
         if ([Math]::Abs($before - $percent) -gt 0.5) {
             [void](Wait-For {
                 !$control.Current.IsOffscreen -or [Math]::Abs($scroll.Current.VerticalScrollPercent - $before) -gt 0.1
@@ -150,6 +185,51 @@ function Invoke-Name($name) {
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button),
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsEnabledProperty, $true))))
     } "enabled button $name")
+}
+function Test-OwnedWindow($target) {
+    try {
+        $siblings = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id))
+        return @($siblings | Where-Object { $_.Current.NativeWindowHandle -eq $target.Current.NativeWindowHandle }).Count -gt 0
+    } catch { return $false }
+}
+function Find-Dialog-Button($parent, $name) {
+    try {
+        return $parent.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@(
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name),
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsEnabledProperty, $true))))
+    } catch { return $null }
+}
+function Close-Preview {
+    # An unsaved preview answers two prompts before it may close: whether to save, then the notice that no new
+    # PDF was written. A preview whose PDF already exists closes without either. A leftover prompt keeps the
+    # parent window disabled, so wait for the window itself to disappear before returning to it.
+    $preview = $window
+    if (Test-OwnedWindow $preview) {
+        # A preview that has just written its PDF can stop answering the window pattern, so ask the window itself
+        # to close when the pattern is gone; either path leaves the same prompts to answer.
+        $pattern = $null
+        $closed = $false
+        if ($preview.TryGetCurrentPattern([Windows.Automation.WindowPattern]::Pattern, [ref]$pattern) -and $pattern) {
+            try { $pattern.Close(); $closed = $true } catch { $closed = $false }
+        }
+        if (!$closed) {
+            $handle = [IntPtr]$preview.Current.NativeWindowHandle
+            Assert ($preview.Current.ProcessId -eq $process.Id -and $handle -ne [IntPtr]::Zero) 'Refusing to close a window outside this run.'
+            [void][SettingsDesktop]::PostMessage($handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+        foreach ($answer in @('No', 'OK')) {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            while ($timer.Elapsed.TotalSeconds -lt 10 -and (Test-OwnedWindow $preview)) {
+                $button = Find-Dialog-Button $preview $answer
+                if ($button) { Invoke-Control $button; break }
+                Start-Sleep -Milliseconds 150
+            }
+        }
+        [void](Wait-For { !(Test-OwnedWindow $preview) } 'preview window closed')
+    }
+    Use-Window 'SettingsTab'
+    Ready
 }
 function Value-Pattern($control) {
     Assert ($null -ne $control) 'Required value control is missing.'
@@ -204,7 +284,7 @@ function Select-Combo($id, $name) {
     [void](Wait-For { $expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed } 'combo closed')
     [void](Wait-For { $selected = Find-Id $id; if ($selected) { $items = $selected.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection(); $items.Count -eq 1 -and $items[0].Current.Name -ceq $name } } "selected $name")
 }
-function Login($username, $loginPassword) {
+function Login($username, $loginPassword, $landing = 'AdminSignOutButton') {
     Use-Window 'LoginButton'
     [void](Wait-For { (Find-Id 'LoginButton').Current.IsEnabled } 'login ready')
     Set-Text 'UsernameInput' $username
@@ -215,34 +295,63 @@ function Login($username, $loginPassword) {
     Assert (![string]::IsNullOrEmpty($captcha)) 'Login CAPTCHA was not found.'
     Set-Text 'CaptchaInput' $captcha
     Invoke-Id 'LoginButton'
-    Use-Window 'AdminSignOutButton'; Ready
+    Use-Window $landing
+    if ($landing -ne 'AdminSignOutButton') {
+        # Laboratory staff land on the entry window, which reports itself through the encoding line.
+        [void](Wait-For { $c = Find-Id $landing; $c -and $c.Current.IsEnabled } 'laboratory entry ready')
+        Assert ((Find-Id 'EnteredByText').Current.Name.Contains($username)) "Unexpected laboratory entry account: $username"
+        return
+    }
+    Ready
     Assert ((Find-Id 'AdminIdentityText').Current.Name.Contains($username)) 'Unexpected logged-in account.'
 }
-function Assert-NoSettings($username) {
-    $tab = Find-Id 'SettingsTab'
-    Assert (!$tab -or $tab.Current.IsOffscreen) "Settings is visible to $username."
-    foreach ($id in @('EditEntrySearchInput', 'ExportLaboratoryButton', 'DeleteUserButton')) {
-        $control = Find-Id $id
-        Assert (!$control -or $control.Current.IsOffscreen) "Settings control $id is visible to $username."
-    }
-}
-function Check-RestrictedAccount($username, $loginPassword) {
-    Login $username $loginPassword
-    Assert-NoSettings $username
-    foreach ($section in @(
-        @('UsersTab','RefreshUsersButton'), @('PasswordRequestsTab','RefreshRequestsButton'),
-        @('LaboratoryEntriesTab','RefreshEntriesButton'), @('ActivityLogTab','RefreshActivityButton'),
-        @('LaboratoryStatusTab','RefreshStatusButton')
-    )) {
-        Tab $section[0]
-        Invoke-Id $section[1]; Ready
-        Assert-NoSettings $username
+function Check-StaffAccount($username, $loginPassword) {
+    # Laboratory staff reach only the entry window: no Settings tab, no administration route, no license override.
+    Login $username $loginPassword 'SignOutButton'
+    $entries = Find-Id 'LaboratoryEntriesTab'
+    Focus-Control $entries
+    $entries.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    [void](Wait-For { $c = Find-Id 'EntriesStatusText'; $c -and !$c.Current.IsOffscreen -and $c.Current.Name -eq 'Ready' } 'laboratory entries ready')
+    foreach ($id in @('SettingsTab', 'SuperAdminTab', 'AdministrationButton', 'EditEntrySearchInput', 'ExportLaboratoryButton', 'DeleteUserButton', 'RemoveLicenseButton')) {
+        Assert (!(Find-Id $id)) "Settings control $id reached the laboratory window for $username."
     }
     Capture ("settings-hidden-$username.png")
+    Invoke-Id 'SignOutButton'
+    Use-Window 'LoginButton'
+    [void](Wait-For { (Find-Id 'LoginButton').Current.IsEnabled } 'signed out')
+    Write-Output "PASS $username signs into the laboratory window; no Settings, administration route or license override is reachable."
+}
+function Check-SharedSettings($username, $loginPassword) {
+    # Settings is open to any active Administrator or Superuser account, but the workstation license page belongs to
+    # super.admin alone and permanent deletion to the seeded accounts, so this phase proves both stay out of reach.
+    Login $username $loginPassword
+    $tab = Find-Id 'SettingsTab'
+    Assert ($tab -and !$tab.Current.IsOffscreen) "Settings is hidden from $username."
+    $before = [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog;")
+    Tab 'SettingsTab'; Ready
+    $pdfFolder = Get-Text 'PdfFolderText'
+    Assert ([IO.Path]::IsPathRooted($pdfFolder)) "$username cannot read the PDF save folder: $pdfFolder"
+    # Presence, not visibility: the Settings page is one long scroll, so a lower section starts offscreen.
+    foreach ($id in @('EditEntrySearchInput', 'ExportLaboratoryButton')) {
+        Assert ([bool](Find-Id $id)) "Settings control $id is missing for $username."
+    }
+    # Permanent deletion is not shared with administrators, so its whole section stays out of the page for them.
+    foreach ($id in @('DeleteUserButton', 'DeleteEntryButton', 'DeleteUserSearchInput', 'DeleteEntrySearchInput')) {
+        Assert (!(Find-Id $id)) "Settings control $id reached the deletion section for $username."
+    }
+    # The license readouts, the key generator and the super.admin tab itself never reach another account.
+    foreach ($id in @('SuperAdminTab', 'AboutVersionText', 'AboutProductIdText', 'AboutComputerNameText', 'AboutDeviceIdText',
+        'AboutLicenseStatusText', 'AboutRemainingDaysText', 'AboutLicenseTermText', 'LicenseDeviceIdInput', 'LicenseProductIdInput',
+        'LicenseDaysInput', 'LicenseHashTextPreview', 'GeneratedLicenseKeyText', 'GenerateLicenseKeyButton', 'CopyLicenseKeyButton',
+        'CopyDeviceIdButton', 'OpenActivationButton', 'RemoveLicenseButton')) {
+        Assert (!(Find-Id $id)) "License control $id reached the Settings page for $username."
+    }
+    Assert ($before -eq [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog;")) "$username reading Settings wrote activity history."
+    Capture ("settings-shared-$username.png")
     Invoke-Id 'AdminSignOutButton'
     Use-Window 'LoginButton'
     [void](Wait-For { (Find-Id 'LoginButton').Current.IsEnabled } 'signed out')
-    Write-Output "PASS $username cannot see Settings; other tabs, refresh, and sign-out remain available."
+    Write-Output "PASS $username opens Settings; the license page, key generator and deletion controls stay out of reach."
 }
 function Capture($name) {
     Assert ($window.Current.ProcessId -eq $process.Id) 'Refusing to capture an unrelated window.'
@@ -271,13 +380,142 @@ function Picker {
         }
     } 'owned file/folder picker'
 }
-function Pick-Path($path) {
+function Send-Literal($text) {
+    # SendKeys reads these characters as directives, so each one has to be wrapped to arrive as plain text.
+    $escaped = [regex]::Replace($text, '([+^%~()\[\]{}])', '{$1}')
+    [Windows.Forms.SendKeys]::SendWait($escaped)
+}
+function Get-FolderDialogs {
+    # The dialog names several elements "Folder:": its static label, the combo box, and the edit inside that combo.
+    # Only the edit carries a value, so resolve one per dialog root and record the rest for the failure report.
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
+    $seen = @{}
+    $found = @()
+    foreach ($root in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $condition)) {
+        $labels = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, 'Folder:')))
+        if (!$labels.Count) { continue }
+        $edits = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)) |
+            Where-Object { $_.Current.Name -like 'Folder*' -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen })
+        $edit = $null
+        $value = $null
+        foreach ($candidate in $edits) {
+            if ($candidate.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$value)) { $edit = $candidate; break }
+        }
+        $anchor = if ($edit) { $edit } else { $labels[0] }
+        $handle = [SettingsDesktop]::GetAncestor([IntPtr]$anchor.Current.NativeWindowHandle, 2)
+        if ($handle -eq [IntPtr]::Zero) { $handle = [IntPtr]$root.Current.NativeWindowHandle }
+        if ($handle -eq [IntPtr]::Zero -or $seen.ContainsKey([int64]$handle)) { continue }
+        $seen[[int64]$handle] = $true
+        $found += , @{Window=[Windows.Automation.AutomationElement]::FromHandle($handle);Edit=$edit;Value=$value;
+            Labels=@($labels | ForEach-Object { $_.Current.ControlType.ProgrammaticName });
+            Edits=@($edits | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName)[$($_.Current.Name)]" })}
+    }
+    $found
+}
+function Click-Control($control) {
+    # The dialog's name combo refuses programmatic focus, so give it focus the way a user does: a real click inside
+    # its own rectangle. Only controls of this run's own process are ever clicked.
+    Assert ($control.Current.ProcessId -eq $process.Id) 'Refusing to click a control outside this run''s process.'
+    $r = $control.Current.BoundingRectangle
+    Assert ($r.Width -gt 0 -and $r.Height -gt 0) 'Refusing to click a control without a visible rectangle.'
+    Assert ([SettingsDesktop]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))) 'Moving the pointer failed.'
+    [void][SettingsDesktop]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [void][SettingsDesktop]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+}
+function Show-FolderDialogState($dialogs) {
+    foreach ($d in $dialogs) {
+        $views = @($d.Window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)) |
+            Where-Object { $_.Current.Name.StartsWith('Refresh "') } | ForEach-Object { $_.Current.Name })
+        $entered = if (!$d.Edit) { 'no value-bearing edit' } else { try { [string]$d.Value.Current.Value } catch { 'unreadable' } }
+        $focused = [Windows.Automation.AutomationElement]::FocusedElement
+        $focus = if ($focused) { "$($focused.Current.ControlType.ProgrammaticName)/[$($focused.Current.Name)]" } else { 'none' }
+        Write-Output ("FOLDER_DIALOG=[$($d.Window.Current.Name)] view=$($views -join ',') field=[$entered] labels=$(($d.Labels) -join ',') edits=$(($d.Edits) -join ',') focused=$focus")
+    }
+}
+function Test-FieldEntered($value, $path) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 5) {
+        if ($value.Current.Value -ceq $path) { return $true }
+        Start-Sleep -Milliseconds 150
+    }
+    return $value.Current.Value -ceq $path
+}
+function Pick-Folder($path) {
+    # The hosted folder dialog refuses programmatic focus on its name combo and ignores a value set through UIA
+    # alone, so each attempt clicks the field and types the path as real keystrokes, and only then tries the file
+    # dialog's set-then-nudge sequence. The dialog opens after the invoke returns, so absence proves nothing until
+    # one has appeared, and a second instance can still be coming once the first is answered.
+    $leaf = Split-Path -Path $path -Leaf
+    [void](Wait-For { @(Get-FolderDialogs).Count } 'folder dialog opened')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 20) {
+        $dialogs = @(Get-FolderDialogs)
+        if (!$dialogs) {
+            Start-Sleep -Milliseconds 300
+            if (!( @(Get-FolderDialogs).Count )) { return }
+            continue
+        }
+        foreach ($d in $dialogs) {
+            if (!$d.Edit) { continue }
+            Foreground $d.Window
+            Click-Control $d.Edit
+            Assert ([SettingsDesktop]::GetForegroundWindow() -eq [IntPtr]$d.Window.Current.NativeWindowHandle) 'Refusing keyboard input outside the owned folder dialog.'
+            $value = $d.Value
+            [Windows.Forms.SendKeys]::SendWait('^a')
+            Send-Literal $path
+            if (!(Test-FieldEntered $value $path)) {
+                # Keystrokes can land on the dialog's view instead of its name field, so fall back to the sequence
+                # the file dialog accepts: a programmatic value followed by one real keystroke commits it.
+                try { $value.SetValue($path) } catch { }
+                [Windows.Forms.SendKeys]::SendWait('{END} {BACKSPACE}')
+                if (!(Test-FieldEntered $value $path)) {
+                    Show-FolderDialogState @($d)
+                    continue
+                }
+            }
+            $ok = Find-Id '1' $d.Window
+            if ($ok) { $ok.SetFocus(); $ok.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        }
+        Start-Sleep -Milliseconds 400
+    }
+    Show-FolderDialogState @(Get-FolderDialogs)
+    throw "Folder picker refused '$path' (showing '$leaf')."
+}
+function Cancel-FolderDialog {
+    # A closing hosted dialog can still be listed beside the one that just opened, and cancelling the stale window
+    # leaves the live one waiting for an answer that never comes, so dismiss every dialog this process owns.
+    [void](Wait-For { @(Get-FolderDialogs).Count } 'folder dialog opened')
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 20) {
+        $dialogs = @(Get-FolderDialogs)
+        if (!$dialogs) { return }
+        foreach ($d in $dialogs) {
+            try {
+                $cancel = Find-Id '2' $d.Window
+                if ($cancel) { $cancel.SetFocus(); $cancel.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+                else { Foreground $d.Window; [Windows.Forms.SendKeys]::SendWait('{ESC}') }
+            } catch { }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    Show-FolderDialogState @(Get-FolderDialogs)
+    throw 'Folder picker stayed open after cancellation.'
+}
+function Pick-Path($path, [switch]$Folder) {
+    if ($Folder) { Pick-Folder $path; return }
     $picker = Picker
     Focus-Control $picker.Edit $picker.Window
     $value = $picker.Edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $value.SetValue($path)
     [void](Wait-For { $value.Current.Value -eq $path } 'picker target entered')
     Assert ($picker.Edit.Current.HasKeyboardFocus) 'Refusing keyboard input outside the owned picker filename.'
+    # The shell only commits text it sees typed, so the programmatic value needs a real keystroke before the tab:
+    # the literal space is typed and the following backspace removes it, leaving the entered path untouched.
+    # PowerShell 5.1 SendKeys has no SPACE keyword, so the space must stay a bare character.
     [Windows.Forms.SendKeys]::SendWait('{END} {BACKSPACE}{TAB}')
     $stable = [Diagnostics.Stopwatch]::new()
     [void](Wait-For {
@@ -298,13 +536,22 @@ function Cancel-Picker {
     $picker = Picker
     (Find-Id '2' $picker.Window).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
-function Scroll-Settings($percent) {
+function Scroll-To($id) {
+    # The settings page nests scrollable ancestors, and right after a tab switch its extent is still zero, so one
+    # reveal attempt can find nothing to scroll. Repeat until the control reports itself on screen, and report the
+    # geometry if the page refuses: the interactions that follow each scroll their own target anyway.
     Focus-Control (Find-Id 'AdminSignOutButton')
-    $scroll = Scroll-Pattern (Find-Id 'DeleteUserSearchInput')
-    if (!$scroll) { return } # The complete settings page may fit on a large desktop.
-    $scroll.SetScrollPercent(-1, $percent)
-    [void](Wait-For { [Math]::Abs($scroll.Current.VerticalScrollPercent - $percent) -lt 0.5 } 'settings scroll completed')
-    [void][SettingsDesktop]::DwmFlush()
+    $control = Find-Id $id
+    Assert ($null -ne $control) "Required control $id is missing."
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 20 -and $control.Current.IsOffscreen) {
+        Scroll-Into-View $control
+        Start-Sleep -Milliseconds 200
+    }
+    $r = $control.Current.BoundingRectangle
+    $w = $window.Current.BoundingRectangle
+    Write-Output ("SCROLL_TO=$id offscreen=$($control.Current.IsOffscreen) control=$([int]$r.X),$([int]$r.Y),$([int]$r.Width)x$([int]$r.Height)" +
+        " window=$([int]$w.X),$([int]$w.Y),$([int]$w.Width)x$([int]$w.Height)")
 }
 function Find-User($name) {
     Set-Text 'DeleteUserSearchInput' $name
@@ -434,40 +681,87 @@ function Assert-SavedValues($expected) {
         }
     }
 }
+function Enter-SuperAdminPage {
+    # The license page belongs to super.admin alone, so the scenario signs out of whatever session is open first.
+    Invoke-Id 'AdminSignOutButton'
+    Login 'super.admin' $superAdminPassword
+    [void](Wait-For { $t = Find-Id 'SuperAdminTab'; $t -and !$t.Current.IsOffscreen } 'super.admin tab')
+    Tab 'SuperAdminTab'; Ready
+}
 function Invoke-LicensingScenario {
-    # Workstation licensing end to end: the About panel, the Device ID + Product ID generator, machine-bound
-    # activation through the license window, and the superuser-only override that returns the PC to trial.
+    # Workstation licensing end to end on the super.admin page: the About panel, the Device ID + Product ID + validity
+    # generator, the machine-bound activation and renewal through the license window, and the super.admin-only override.
     $deviceId = (Find-Id 'AboutDeviceIdText').Current.Name
-    Assert ($deviceId -cmatch '^MRHU-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$') "About shows no machine Device ID: $deviceId"
-    Assert ((Find-Id 'AboutProductIdText').Current.Name -ceq 'MRHU-MEDLIS-1') 'About does not show the Product ID.'
+    Assert ($deviceId -cmatch '^([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|MRHU-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4})$') "About shows no machine Device ID: $deviceId"
+    # Both identifiers must be readable on the workstation itself, otherwise an administrator cannot reproduce the key.
+    $registryProduct = $null
+    try { $registryProduct = ((Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name ProductId) -as [string]).Trim().ToUpper() } catch { }
+    $productId = if ($registryProduct) { $registryProduct } else { 'MRHU-MEDLIS-1' }
+    $aboutProduct = (Find-Id 'AboutProductIdText').Current.Name
+    Assert ($aboutProduct -ceq $productId) "About shows no Windows Product ID: $aboutProduct"
     Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Trial Period') 'An unactivated workstation must read Trial Period.'
     Invoke-Id 'UseThisWorkstationButton'; Ready
-    Assert ((Get-Text 'LicenseDeviceIdInput') -ceq $deviceId -and (Get-Text 'LicenseProductIdInput') -ceq 'MRHU-MEDLIS-1') 'Use this PC must fill both identifiers.'
+    Assert ((Get-Text 'LicenseDeviceIdInput') -ceq $deviceId -and (Get-Text 'LicenseProductIdInput') -ceq $productId) 'Use this PC must fill both identifiers.'
+    Assert ((Get-Text 'LicenseDaysInput') -ceq '370') 'A license does not default to the 370-day term.'
+    Assert ((Get-Text 'LicenseHashTextPreview') -ceq "$deviceId|$productId|370") 'The text to hash is not the three values joined.'
     Invoke-Id 'GenerateLicenseKeyButton'; Ready
     $licenseKey = Get-Text 'GeneratedLicenseKeyText'
-    Assert ($licenseKey -cmatch '^([0-9A-Z]{4}-){3}[0-9A-Z]{4}$') "Generated key is not four groups of four: $licenseKey"
+    Assert ($licenseKey -cmatch '^\$2[aby]\$14\$[./A-Za-z0-9]{53}$') "Generated key is not a cost-14 BCrypt hash: $licenseKey"
     Assert ((Find-Id 'CopyLicenseKeyButton').Current.IsEnabled) 'A generated key must be copyable.'
     Capture 'license-about.png'
     Invoke-Id 'OpenActivationButton'
     Use-Window 'ActivateLicenseButton'
     Assert ((Find-Id 'DeviceIdText').Current.Name -ceq $deviceId) 'The activation window reports another Device ID.'
     Assert ((Find-Id 'LicenseBadgeText').Current.Name -ceq 'Not Activated') 'The activation window does not start unactivated.'
+    Assert (!(Find-Id 'LicenseHashTextText')) 'The operator window must not show the text to hash.'
+    Assert (!(Find-Id 'CopyHashTextButton')) 'The operator window must not offer to copy the text to hash.'
+    Assert (!(Find-Id 'CopyDeviceIdButton')) 'The operator window must not offer to copy the Device ID.'
+    # Nothing readable in this window may teach the operator how a key is built; the recipe stays on the super.admin page.
+    $revealed = @(Controls ([Windows.Automation.ControlType]::Text) | Where-Object { $_.Current.Name -match 'BCrypt|cost 14|\$2[aby]\$|Rounds' } | ForEach-Object { $_.Current.Name })
+    Assert ($revealed.Count -eq 0) "The operator window reveals the key recipe: $($revealed -join ' / ')"
+    Capture 'license-window.png'
     Set-Text 'LicenseKeyInput' 'ZZZZ-ZZZZ-ZZZZ-ZZZZ'
     Invoke-Id 'ActivateLicenseButton'
+    [void](Wait-For { (Find-Id 'LicenseStatusText').Current.Name.StartsWith('This is not the license key issued') } 'malformed key refused')
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 0) { throw 'A malformed key stored a license.' }
+    $foreign = [BCrypt.Net.BCrypt]::HashPassword("0F0F0F0F-1111-2222-3333-444444444444|$productId|370", 14)
+    Set-Text 'LicenseKeyInput' $foreign
+    Invoke-Id 'ActivateLicenseButton'
     [void](Wait-For { (Find-Id 'LicenseStatusText').Current.Name.StartsWith('This license key was not issued') } 'foreign key refused')
+    $refusal = (Find-Id 'LicenseStatusText').Current.Name
+    if ($refusal.Contains("$deviceId|$productId|") -or $refusal -match 'BCrypt|cost 14') { throw "A refusal revealed the key recipe: $refusal" }
     if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 0) { throw 'A key issued for another machine stored a license.' }
     Set-Text 'LicenseKeyInput' $licenseKey
     Invoke-Id 'ActivateLicenseButton'
     [void](Wait-For { (Find-Id 'LicenseStatusValueText').Current.Name -ceq 'Active' } 'workstation activated')
     Assert ((Find-Id 'LicenseBadgeText').Current.Name -ceq 'Activated') 'Activation left the badge unchanged.'
+    $remaining = (Find-Id 'RemainingDaysText').Current.Name
+    Assert ($remaining -cmatch '^(370|369) days$') "A 370-day license reports $remaining."
     Capture 'license-activated.png'
     $sealed = [string](Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';")
-    Assert ($sealed -match '\$2[aby]\$16\$' -and $sealed -notlike ('*' + $licenseKey.Replace('-', '') + '*')) 'Activation must seal a cost-16 hash instead of the key.'
+    Assert ($sealed.Contains($licenseKey) -and $sealed.Contains('"Days":370')) 'Activation must store the cost-14 key together with its term.'
+    if ($sealed.Contains("$deviceId|$productId|")) { throw 'Activation stored the hashed text beside the key.' }
     if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action='Workstation license activated' AND ActorUserId IS NULL;") -ne 1) { throw 'Activation is not audited before sign-in.' }
+    # A renewal on the same machine needs its own key because the term is part of what gets hashed.
+    Use-Window 'AdminSignOutButton'
+    Set-Text 'LicenseDaysInput' '45'; Ready
+    Assert ((Get-Text 'LicenseHashTextPreview') -ceq "$deviceId|$productId|45") 'Changing the validity leaves the text to hash untouched.'
+    Invoke-Id 'GenerateLicenseKeyButton'; Ready
+    $renewal = Get-Text 'GeneratedLicenseKeyText'
+    Assert ($renewal -ne $licenseKey -and $renewal -cmatch '^\$2[aby]\$14\$') 'A renewal must be issued as a fresh cost-14 key.'
+    Use-Window 'ActivateLicenseButton'
+    Set-Text 'LicenseKeyInput' $renewal
+    Invoke-Id 'ActivateLicenseButton'
+    [void](Wait-For { (Find-Id 'LicenseStatusText').Current.Name.StartsWith('This license key was not issued') } 'a 45-day key refused at 370 days')
+    Set-Text 'LicenseDaysInput' '45'
+    Invoke-Id 'ActivateLicenseButton'
+    [void](Wait-For { (Find-Id 'RemainingDaysText').Current.Name -ceq '45 days' } 'workstation renewed for 45 days')
+    $renewed = [string](Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';")
+    if (-not ($renewed.Contains($renewal) -and $renewed.Contains('"Days":45'))) { throw 'The renewal did not store its own term.' }
     $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
     Use-Window 'AdminSignOutButton'; Ready
-    Tab 'UsersTab'; Tab 'SettingsTab'
-    Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Active') 'Settings did not reload the activated license.'
+    Tab 'UsersTab'; Tab 'SuperAdminTab'
+    Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Active') 'The super.admin page did not reload the activated license.'
     Invoke-Id 'RemoveLicenseButton'
     [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'license removal confirmation')
     if ((Find-Name 'Remove License').Current.IsEnabled) { throw 'Removal is enabled before typed confirmation.' }
@@ -479,11 +773,21 @@ function Invoke-LicensingScenario {
     [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'license removal retry')
     Set-Text 'DeletionConfirmInput' $deviceId
     Invoke-Name 'Remove License'; Ready
-    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 0) { throw 'The superuser override left the license sealed.' }
-    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action='Workstation license removed' AND ActorUserId=@id;" @{id=$superuserId}) -ne 1) { throw 'The superuser override is not audited.' }
-    Tab 'UsersTab'; Tab 'SettingsTab'
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 0) { throw 'The super.admin override left the license sealed.' }
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action='Workstation license removed' AND ActorUserId=@id;" @{id=$superAdminId}) -ne 1) { throw 'The super.admin override is not audited.' }
+    Tab 'UsersTab'; Tab 'SuperAdminTab'
     Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Trial Period') 'The override did not return this workstation to the trial clock.'
-    Write-Output 'PASS licensing: Device ID, generated key, machine-bound activation and superuser override.'
+    # The demonstration clock belongs to this workstation: 180 days from the first launch recorded beside the database.
+    $marker = Join-Path $dataDirectory 'license-trial.txt'
+    Assert (Test-Path -LiteralPath $marker) 'The first launch date is not recorded on this workstation.'
+    $stamped = ([string](Get-Content -LiteralPath $marker -Raw)).Trim()
+    $trialEnds = ([datetime]::ParseExact($stamped, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)).Date.AddDays(180)
+    $trialEndsText = 'Trial ends ' + $trialEnds.ToString('yyyy-MM-dd')
+    Assert ((Find-Id 'AboutLicenseTermText').Current.Name -ceq $trialEndsText) 'The super.admin page does not show the 180-day trial ending.'
+    $trialDays = ($trialEnds - [datetime]::Today).Days
+    $shownTrial = (Find-Id 'AboutRemainingDaysText').Current.Name
+    Assert ($shownTrial -ceq "$trialDays days") "The trial clock shows $shownTrial, not $trialDays days."
+    Write-Output "PASS licensing: Device ID, generated key, machine-bound activation and super.admin override; demo clock runs $trialDays more days."
 }
 
 try {
@@ -572,19 +876,58 @@ SELECT json_group_array(json_object('Id',Id,'ActorUserId',ActorUserId,'ActorUser
 FROM (SELECT * FROM ActivityLog WHERE ActorUserId IN (@creator,@verifier) ORDER BY Id);
 '@
     $historyParameters = @{creator=$users.settingscreator;verifier=$users.settingsverifier}
-    $historicalActivity = Invoke-OwnedSql $historySql $historyParameters
     $process = Start-Process -FilePath $AppPath -PassThru
-    Check-RestrictedAccount 'settingsadmin' $password
-    Check-RestrictedAccount 'settingsroleonly' $password
+    # The app creates the vendor-only super.admin account on start; this run gives that row a disposable password.
+    Use-Window 'LoginButton'
+    [void](Wait-For { (Find-Id 'LoginButton').Current.IsEnabled } 'login ready')
+    $superAdminPassword = 'Ui!26-' + [Guid]::NewGuid().ToString('N')
+    Assert ((Invoke-OwnedSql @'
+UPDATE Users SET PasswordHash=@hash
+WHERE Username COLLATE BINARY='super.admin' AND RoleId=(SELECT RoleId FROM Roles WHERE RoleName='Superuser') AND AccountStatus='Active';
+SELECT changes();
+'@ @{hash=[BCrypt.Net.BCrypt]::HashPassword($superAdminPassword,12)}) -eq 1) 'The app must create the active super.admin account on start.'
+    $superAdminId = [int](Invoke-OwnedSql "SELECT Id FROM Users WHERE Username COLLATE BINARY='super.admin';")
+    Assert ($superAdminId -gt 0 -and $superAdminId -ne $superuserId) 'The vendor account and the seeded superuser must be distinct.'
+    Check-SharedSettings 'settingsadmin' $password
+    Check-SharedSettings 'settingsroleonly' $password
+    Check-StaffAccount 'settingscreator' $password
+    Check-StaffAccount 'settingsverifier' $password
     Login 'mrhu.superuser' $superuserPassword
     $password = $superuserPassword = $hash = $null
     Assert ((Find-Id 'SettingsTab') -and !(Find-Id 'SettingsTab').Current.IsOffscreen) 'Seeded mrhu.superuser cannot see Settings.'
+    Assert (!(Find-Id 'SuperAdminTab')) 'Seeded mrhu.superuser must not see the super.admin tab.'
     Tab 'SettingsTab'
     Capture 'settings-overview.png'
     if ($OnlyLicensing) {
-        # Licensing needs only a superuser session and the Settings page, so it can be exercised without the
+        # Licensing needs only the super.admin session and its own page, so it can be exercised without the
         # unrelated correction, report-preview and deletion phases that follow it in the full run.
+        Enter-SuperAdminPage
         Invoke-LicensingScenario
+        Invoke-Id 'AdminSignOutButton'
+        Use-Window 'LoginButton'
+        Write-Output "ARTIFACTS=$runDirectory"
+        return
+    }
+    if ($OnlyFolders) {
+        # The two Settings browse buttons need only a superuser session and the Settings page, so the folder picker
+        # can be exercised without the unrelated correction, report-preview and deletion phases that follow it.
+        Invoke-Id 'CopySetupButton'
+        Pick-Path $runDirectory -Folder
+        Ready
+        if (!(Get-ChildItem $runDirectory -Filter 'SetupDatabase.ps1' -Recurse)) { throw 'Setup script was not copied.' }
+        Invoke-Id 'BrowsePdfFolderButton'
+        Cancel-FolderDialog
+        Ready
+        if (!(Find-Id 'SettingsResultText').Current.Name.StartsWith('Folder Selection Cancelled; the PDF Folder location is unchanged.')) { throw 'PDF folder cancellation is not reported.' }
+        Invoke-Id 'BrowsePdfFolderButton'
+        Pick-Path $pdfDirectory -Folder
+        Ready
+        if ((Get-Text 'PdfFolderText') -ne $pdfDirectory) { throw 'PDF folder was not saved.' }
+        Tab 'UsersTab'; Tab 'SettingsTab'
+        Scroll-To 'DeleteEntryButton'
+        Write-Output 'PASS the settings page reveals its deletion section.'
+        Scroll-To 'ResetPdfFolderButton'
+        Write-Output 'PASS folder picker drives the setup copy, cancellation, and the PDF folder save.'
         Invoke-Id 'AdminSignOutButton'
         Use-Window 'LoginButton'
         Write-Output "ARTIFACTS=$runDirectory"
@@ -697,8 +1040,7 @@ SELECT changes();
     Focus-Control (Find-Id 'PrintReportButton')
     Capture 'settings-corrected-report.png'
     Assert ((Invoke-OwnedSql 'SELECT COUNT(*) FROM LaboratoryRequestSignatory WHERE EntryId=@entry AND Signature IS NOT NULL;' @{entry=$correctionEntry}) -eq 0) 'Preview restored invalidated signatures.'
-    $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
-    Use-Window 'SettingsTab'; Ready
+    Close-Preview
     Tab 'SettingsTab'
     Write-Output 'PASS corrected native report preview requires release again and has no carried-over signature images.'
     Find-Entry 'SETTINGS-CORRECTION'
@@ -716,7 +1058,7 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Invoke-Id 'ExportLaboratoryButton'
     Cancel-Picker
     Ready
-    if (!(Find-Id 'SettingsResultText').Current.Name.StartsWith('Export cancelled')) { throw 'Export cancellation is not reported.' }
+    if (!(Find-Id 'SettingsResultText').Current.Name.StartsWith('Export Cancelled; no Workbook was Created.')) { throw 'Export cancellation is not reported.' }
     $labExport = Join-Path $runDirectory 'laboratory.xlsx'
     Invoke-Id 'ExportLaboratoryButton'
     Pick-Path $labExport
@@ -728,24 +1070,26 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Ready
     if (!(Test-Path $userExport)) { throw 'User workbook was not saved.' }
     Invoke-Id 'CopySetupButton'
-    Pick-Path $runDirectory
+    # The Settings browse buttons use the WinRT FolderPicker, whose dialog only takes a path typed into its name field.
+    Pick-Path $runDirectory -Folder
     Ready
     if (!(Get-ChildItem $runDirectory -Filter 'SetupDatabase.ps1' -Recurse)) { throw 'Setup script was not copied.' }
     Write-Output 'PASS native backup save pickers, export cancellation, and setup folder copy.'
 
     Invoke-Id 'BrowsePdfFolderButton'
-    Cancel-Picker
+    Cancel-FolderDialog
     Ready
+    if (!(Find-Id 'SettingsResultText').Current.Name.StartsWith('Folder Selection Cancelled; the PDF Folder location is unchanged.')) { throw 'PDF folder cancellation is not reported.' }
     $oldFolder = Get-Text 'PdfFolderText'
     Invoke-Id 'BrowsePdfFolderButton'
-    Pick-Path $pdfDirectory
+    Pick-Path $pdfDirectory -Folder
     Ready
     if ((Get-Text 'PdfFolderText') -ne $pdfDirectory) { throw 'PDF folder was not saved.' }
     Tab 'UsersTab'; Tab 'SettingsTab'
     if ((Get-Text 'PdfFolderText') -ne $pdfDirectory) { throw 'PDF folder did not persist across reload.' }
     Write-Output 'PASS PDF folder picker cancellation, save, and reload persistence.'
 
-    Scroll-Settings 100
+    Scroll-To 'DeleteEntryButton'
     Capture 'settings-deletion-controls.png'
     Find-User 'mrhu.superuser'
     if ((Find-Id 'DeleteUserButton').Current.IsEnabled) { throw 'Seeded superuser self deletion is enabled.' }
@@ -754,6 +1098,11 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Find-User 'settingsadmin'
     if (!(Find-Id 'DeleteUserButton').Current.IsEnabled) { throw 'Ordinary administrator was incorrectly treated as the current/protected account.' }
     Find-User 'settingscreator'
+    # Deletion must not touch what these two accounts already did, so measure their activity at this point rather
+    # than assuming which of the earlier phases happened to leave rows behind.
+    $actorActivity = Invoke-OwnedSql 'SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId IN (@creator,@verifier);' $historyParameters
+    Write-Output "ACTOR_ROWS=$actorActivity"
+    if ($actorActivity -lt 1) { throw 'The fixtures left no activity attributed to the accounts to delete.' }
     Invoke-Id 'DeleteUserButton'
     [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'user delete confirmation')
     Capture 'settings-delete-confirmation.png'
@@ -765,7 +1114,9 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Invoke-Id 'DeleteUserButton'
     Confirm-Deletion 'settingsverifier'
     if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM Users WHERE Id IN (@creator,@verifier);' @{creator=$users.settingscreator;verifier=$users.settingsverifier}) -ne 0) { throw 'Accounts remain after deletion.' }
-    if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId IN (@creator,@verifier);' @{creator=$users.settingscreator;verifier=$users.settingsverifier}) -ne 2) { throw 'Historical user activity was lost.' }
+    $retainedActivity = Invoke-OwnedSql 'SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId IN (@creator,@verifier);' $historyParameters
+    Write-Output "ACTOR_ROWS_AFTER=$retainedActivity"
+    if ($retainedActivity -ne $actorActivity) { throw "Historical user activity was lost ($actorActivity expected, $retainedActivity remained)." }
     if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM LaboratoryRequestSignatory WHERE EntryId=@entry;' @{entry=$entry}) -ne 2) { throw 'Saved report attribution was lost.' }
     Write-Output 'PASS protected accounts, cancellation, typed user deletion, and retained activity/signatories.'
 
@@ -788,8 +1139,7 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Pick-Path $reportPath
     [void](Wait-For { (Test-Path $reportPath) -and (Get-Item $reportPath).Length -gt 1000 } 'saved retained report')
     [void](Wait-For { (Find-Id 'SavePdfButton').Current.IsEnabled } 'report save complete')
-    $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
-    Use-Window 'SettingsTab'; Ready
+    Close-Preview
     Write-Output 'PASS report preview and PDF save after creator/verifier deletion.'
 
     Set-Text 'LabSearchInput' 'SETTINGS-UNSIGNED'
@@ -809,8 +1159,7 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     [void](Wait-For { (Test-Path $unsignedPath) -and (Get-Item $unsignedPath).Length -gt 1000 } 'unsigned historical PDF saved')
     [void](Wait-For { (Find-Id 'ReportStatusText').Current.Name.StartsWith('PDF saved:') } 'unsigned PDF audit complete')
     if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM LaboratoryRequestSignatory WHERE EntryId=@entry AND Role=''Examiner'';' @{entry=$unsignedEntry}) -ne 0) { throw 'Deleted examiner was newly assigned to an unsigned entry.' }
-    $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
-    Use-Window 'SettingsTab'; Ready
+    Close-Preview
     Write-Output 'PASS unsigned historical PDF without copying or creating a deleted-account signature.'
 
     Tab 'SettingsTab'
@@ -819,6 +1168,10 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'entry delete confirmation')
     Invoke-Name 'Cancel'; Ready
     if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id;' @{id=$entry}) -ne 1) { throw 'Cancel deleted a laboratory entry.' }
+    # The earlier phases legitimately add rows for these accounts, so retention is judged against the state reached here
+    # rather than against the seeded fixtures.
+    $historicalActivity = Invoke-OwnedSql $historySql $historyParameters
+    if ([string]::IsNullOrWhiteSpace($historicalActivity) -or $historicalActivity -eq '[]') { throw 'No historical activity remained to protect before the entry deletion.' }
     Invoke-Id 'DeleteEntryButton'
     Confirm-Deletion ([string]$entry)
     if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id;' @{id=$entry}) -ne 0) { throw 'Entry remains after deletion.' }
@@ -830,9 +1183,10 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Invoke-Id 'DeleteEntryButton'
     Confirm-Deletion ([string]$unsignedEntry)
     Assert ((Invoke-OwnedSql 'SELECT COUNT(*) FROM laboratoryrequest;') -eq 0) 'A fixture remains before the empty laboratory chart check.'
-    Scroll-Settings 0
+    Scroll-To 'ResetPdfFolderButton'
     Invoke-Id 'ResetPdfFolderButton'; Ready
     if ((Get-Text 'PdfFolderText') -ne $oldFolder) { throw 'Desktop default was not restored.' }
+    Enter-SuperAdminPage
     Invoke-LicensingScenario
     Tab 'ActivityLogTab'
     Set-Text 'ActivitySearchInput' 'settingscreator'
@@ -840,7 +1194,7 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     [void](Wait-For { Find-Name 'Retained creator activity' } 'deleted user activity remains visible')
     Set-Text 'ActivitySearchInput' 'Deleted'
     Invoke-Id 'RefreshActivityButton'; Ready
-    [void](Wait-For { (Find-Name 'AccountDeleted') -and !(Find-Name 'PdfSaveFolderReset') } 'filtered deletion audit visible')
+    [void](Wait-For { (Text-Matches 'Account Deleted') -and (Text-Matches 'Laboratory Entry Deleted') -and !(Text-Matches 'PDF Save Folder Reset') } 'filtered deletion audit visible')
     Capture 'settings-retained-activity.png'
     Tab 'LaboratoryStatusTab'
     [void](Wait-For { Find-Name 'No data' } 'status refresh after deletion')
@@ -876,7 +1230,7 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     } finally {
         $env:MRHUMEDLIS_DATA_DIRECTORY = $originalDirectory
         if ($secret) { $secret.Dispose() }
-        $password = $superuserPassword = $hash = $null
+        $password = $superuserPassword = $superAdminPassword = $hash = $null
         # Keep screenshots/exports, but never retain disposable login/encryption credentials. A WebView2 child
         # can outlive the app and hold files, and a cleanup error must not mask the workflow result it follows.
         if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) {

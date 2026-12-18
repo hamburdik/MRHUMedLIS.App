@@ -8,8 +8,6 @@ namespace MRHUMedLIS.App.Services;
 
 public static class LabReportHtml
 {
-    // Every saved slip carries the application version so a printed report stays traceable to its build.
-    private static readonly string AppVersion = "v" + typeof(LabReportHtml).Assembly.GetName().Version!.ToString(4);
     private static readonly ConcurrentDictionary<string, string> LogoTags = new();
 
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
@@ -17,36 +15,94 @@ public static class LabReportHtml
     public static string Build(LabEntryRecord entry, bool includeVerifier)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        var saved = entry.Results ?? throw new ArgumentException("Saved result rows are required.", nameof(entry));
-        var rows = saved.Where(HasEntry).ToList();
+        if (entry.Results is null) throw new ArgumentException("Saved result rows are required.", nameof(entry));
+        var document = ReportFieldCatalog.CreateBase(entry);
+        document.Signatories.IncludeValidator = includeVerifier;
+        return Build(document, entry, editable: false);
+    }
+
+    /// <summary>
+    /// Renders one report document. The preview, the saved PDF and the printed sheet all come from this one
+    /// document, so the exported sheet always shows exactly what the preview showed. In edit mode every value
+    /// carries its field key and can be changed in place; the export renders the same document without that chrome.
+    /// </summary>
+    public static string Build(ReportDocument document, LabEntryRecord entry, bool editable) =>
+        Build(document, entry, editable, out _);
+
+    /// <summary>
+    /// Renders one report document and reports the value of every editable field it wrote, so the caller can
+    /// tell a value the operator typed in the preview from one that is still on screen from an earlier render.
+    /// </summary>
+    public static string Build(ReportDocument document, LabEntryRecord entry, bool editable,
+        out Dictionary<string, string> renderedValues)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(entry);
+        var context = new RenderContext(document, entry, editable);
         var html = new StringBuilder(Styles);
         if (LayoutFor(entry.LaboratoryCode).Columns > 1) html.Append(TwoColumnStyles);
-        html.Append("</head><body><header><div class=\"version\">").Append(AppVersion).Append("</div>");
+        html.Append("</head><body").Append(editable ? " class=\"editing\"" : "").Append("><header><div class=\"version\">")
+            .Append(Encode(context.Value(ReportFieldCatalog.VersionKey))).Append("</div>");
         AppendLogo(html, "MALUNGON.png", "Municipality of Malungon");
-        html.Append("""
-            <div class="letterhead"><p>Municipality of Malungon</p><p>Municipal Health Office</p>
-            <h1>MALUNGON RHU CLINICAL LABORATORY</h1><p>Imelda St., Poblacion, Malungon, Sarangani Province</p>
-            <p>malungon.mho@gmail.com</p><p class="accredited">DOH Accredited (License No. 12-0016-22-PCF-1)</p></div>
-            """);
-        AppendLogo(html, "MRHU_Logo.png", "Malungon RHU Clinical Laboratory");
-        html.Append("</header><div class=\"title\"><h2>Laboratory Test Report</h2>");
-        html.Append("<h3>").Append(Encode(entry.LaboratoryName)).Append("</h3>");
-        html.Append("</div><table class=\"patient\" aria-label=\"Saved patient details\"><tbody>");
-        AppendFields(html, ("Patient ID", entry.PatientId), ("Age/Sex", AgeAndSex(entry)));
-        AppendFields(html, ("Name", entry.PatientName), ("Civil status", entry.CivilStatus));
-        AppendFields(html, ("Birthdate", entry.DateOfBirth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-            ("Date & Time Collected", Timestamp(entry.DateTimeReceived)));
-        AppendFields(html, ("Address", entry.PatientAddress),
-            ("Date & Time Released", entry.DateTimeReleased is { } released ? Timestamp(released) : "Not yet released"));
-        AppendFields(html, ("Requesting Physician", entry.PhysicianId, 6, false),
-            ("Specimen", entry.Specimen, 6, true));
-        html.Append("</tbody></table><div class=\"result-divider\" role=\"separator\"></div><div class=\"results\">");
-        if (rows.Count == 0) html.Append("<p class=\"empty-results\">No test results entered.</p>");
-        else AppendFindings(html, rows, entry);
+        html.Append("<div class=\"letterhead\">");
+        AppendText(html, context, "header.municipality", "p");
+        AppendText(html, context, "header.office", "p");
+        AppendText(html, context, "header.clinic", "h1");
+        AppendText(html, context, "header.address", "p");
+        AppendText(html, context, "header.email", "p");
+        AppendText(html, context, "header.accreditation", "p", "accredited");
         html.Append("</div>");
-        AppendSignatories(html, entry.Signatories ?? [], includeVerifier);
+        AppendLogo(html, "MRHU_Logo.png", "Malungon RHU Clinical Laboratory");
+        html.Append("</header>");
+        AppendCustomBlock(html, context, CustomFieldSections.Header);
+        html.Append("<div class=\"title\"><h2>");
+        AppendEditable(html, context, ReportFieldCatalog.MainTitleKey, context.Value(ReportFieldCatalog.MainTitleKey));
+        html.Append("</h2><h3>");
+        AppendEditable(html, context, ReportFieldCatalog.SubtitleKey, context.Value(ReportFieldCatalog.SubtitleKey));
+        html.Append("</h3></div>");
+        AppendPatientTable(html, context);
+        html.Append("<div class=\"result-divider\" role=\"separator\"></div><div class=\"results\">");
+        var rows = context.Document.TableRows.Where(row => row.HasEntry).ToList();
+        if (rows.Count == 0) html.Append("<p class=\"empty-results\">No test results entered.</p>");
+        else AppendFindings(html, context, rows);
+        AppendCustomBlock(html, context, CustomFieldSections.ResultsTable);
+        html.Append("</div>");
+        AppendSignatories(html, context);
         html.Append("</body></html>");
+        renderedValues = context.RenderedValues;
         return html.ToString();
+    }
+
+    /// <summary>Everything one rendered page needs: the document, the saved request and the editing mode.</summary>
+    private sealed class RenderContext
+    {
+        public RenderContext(ReportDocument document, LabEntryRecord entry, bool editable)
+        {
+            Document = document;
+            Entry = entry;
+            Editable = editable;
+        }
+
+        public ReportDocument Document { get; }
+        public LabEntryRecord Entry { get; }
+        public bool Editable { get; }
+
+        /// <summary>The value of every editable field on the rendered page.</summary>
+        public Dictionary<string, string> RenderedValues { get; } = new(StringComparer.Ordinal);
+
+        public bool IncludeVerifier => Document.Signatories.IncludeValidator;
+
+        public string Value(string key) => Document.Value(key);
+
+        /// <summary>The visible custom fields of one section, in the order they print.</summary>
+        public IReadOnlyList<CustomFieldDef> CustomFields(string section) => Document.CustomFieldDefs
+            .Where(definition => definition.Visible && definition.Section == section)
+            .OrderBy(definition => definition.Order)
+            .ThenBy(definition => definition.Id, StringComparer.Ordinal)
+            .ToList();
+
+        /// <summary>The index of a row inside the document, so an inline edit knows which row it changes.</summary>
+        public int RowIndex(ReportTableRow row) => Document.TableRows.IndexOf(row);
     }
 
     private const string Styles = """
@@ -128,6 +184,17 @@ public static class LabReportHtml
         .signatory .name { position: relative; z-index: 1; border-top: 1px solid #111; padding-top: 0.3mm; min-height: 3.5mm; font-weight: bold; overflow-wrap: anywhere; text-shadow: 0 0 1.5px #fff, 0 0 1.5px #fff; }
         .signatory .role { font-size: 8pt; font-weight: bold; }
         .signatory .license { font-size: 8pt; margin-top: 0.3mm; }
+        /* A custom field prints in its own table so a long value wraps inside the page instead of stretching it. */
+        .custom-block { margin: 1mm 4mm 0; }
+        .custom-fields { border-collapse: collapse; table-layout: fixed; width: 100%; }
+        .custom-fields td { border: none; padding: 0.3mm 1.5mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
+        .custom-fields .value { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .findings .custom-cell { font-size: 8pt; overflow-wrap: anywhere; }
+        /* The edit chrome belongs to the preview only: the exported sheet never shows a frame around a field. */
+        .editable { outline: 1px dashed #493D85; outline-offset: 1px; border-radius: 2px; cursor: text; }
+        .editable:hover { background: #F1EEFA; }
+        .editable:focus { outline: 2px solid #493D85; background: #FFFFFF; }
+        .editable.edited { border-bottom: 2px solid #D11A1A; }
         @media screen {
             body { width: 8.5in; min-height: 6.5in; padding: 0.2mm 8mm 6mm; margin: auto; font-size: 10.5pt; }
             .letterhead p, .label, .band td, .note, .note-label, .findings .unit, .findings .reference, .findings .flag,
@@ -160,6 +227,7 @@ public static class LabReportHtml
             .detail td { padding: 0 0.7mm 0.2mm 2.6mm; }
             .notes { margin-top: 0.2mm; }
             .note { padding: 0.4mm 1.2mm; font-size: 8pt; }
+            .editable { outline: none !important; background: none !important; border-bottom: none !important; }
         }
         </style>
         """;
@@ -195,15 +263,18 @@ public static class LabReportHtml
         _ => new(string.Empty, string.Empty, [], 1, false, [], [])
     };
 
-    private static void AppendFindings(StringBuilder html, IReadOnlyList<LabTestRow> rows, LabEntryRecord entry)
+    private static void AppendFindings(StringBuilder html, RenderContext context, IReadOnlyList<ReportTableRow> rows)
     {
-        var layout = LayoutFor(entry.LaboratoryCode);
+        var layout = LayoutFor(context.Entry.LaboratoryCode);
         var treatment = rows.FirstOrDefault(row => Is(row.Test, "ONGOING TREATMENT"));
         if (treatment is not null)
-            html.Append("<div class=\"clinical\"><span class=\"label\">Ongoing Treatment</span><span class=\"value\">")
-                .Append(Encode(treatment.Result)).Append("</span></div>");
-        var notes = new List<LabTestRow>();
-        var panels = new List<LabTestRow>();
+        {
+            html.Append("<div class=\"clinical\"><span class=\"label\">Ongoing Treatment</span><span class=\"value\">");
+            AppendEditable(html, context, RowField(context, treatment, "result"), treatment.Result);
+            html.Append("</span></div>");
+        }
+        var notes = new List<ReportTableRow>();
+        var panels = new List<ReportTableRow>();
         foreach (var row in rows)
         {
             if (row == treatment) continue;
@@ -217,17 +288,18 @@ public static class LabReportHtml
         // Every printed column shows the same set of value columns so the halves stay aligned as one table.
         var flags = new ColumnFlags(panels.Any(row => !string.IsNullOrWhiteSpace(row.Unit)),
             panels.Any(row => !string.IsNullOrWhiteSpace(row.ReferenceRange)) && !layout.InlineReference,
-            panels.Any(row => row.RangePosition != 0));
+            panels.Any(row => !string.IsNullOrWhiteSpace(row.Flag))
+                || (context.Document.AutoFlagging && panels.Any(row => row.ComputedRangePosition() != 0)));
         var multi = columns.Count > 1;
         if (multi) html.Append("<div class=\"columns columns-").Append(columns.Count).Append("\">");
         foreach (var column in columns)
         {
             if (multi) html.Append("<div class=\"column\">");
-            AppendResults(html, column, layout, flags, entry);
+            AppendResults(html, context, column, layout, flags);
             if (multi) html.Append("</div>");
         }
         if (multi) html.Append("</div>");
-        AppendNotes(html, notes, entry.LaboratoryCode, flags.HasFlag);
+        AppendNotes(html, context, notes, context.Entry.LaboratoryCode, flags.HasFlag);
     }
 
     private sealed record ColumnFlags(bool HasUnit, bool HasReference, bool HasFlag);
@@ -263,10 +335,10 @@ public static class LabReportHtml
         return bounds.Take(bounds.Count - 1).Select((from, column) => ToGroups(lines[from..bounds[column + 1]])).ToList();
     }
 
-    private static bool BandCost((string Title, LabTestRow Row)[] lines, int index) => index > 0
+    private static bool BandCost((string Title, ReportTableRow Row)[] lines, int index) => index > 0
         && lines[index].Title.Length > 0 && lines[index].Title != lines[index - 1].Title;
 
-    private static List<RowGroup> ToGroups((string Title, LabTestRow Row)[] slice)
+    private static List<RowGroup> ToGroups((string Title, ReportTableRow Row)[] slice)
     {
         var groups = new List<RowGroup>();
         foreach (var (title, row) in slice)
@@ -279,14 +351,14 @@ public static class LabReportHtml
 
     // Long test names and an inline reference each take a second printed line, and a saved description or
     // AFB field adds its own sub-line, so a plain row count would leave the columns visibly uneven.
-    private static double LineCost(LabTestRow row, ReportLayout layout) => 1
+    private static double LineCost(ReportTableRow row, ReportLayout layout) => 1
         + (row.Test.Trim().Length > 20 ? 0.7 : 0)
         + (layout.InlineReference && !string.IsNullOrWhiteSpace(row.ReferenceRange) ? 0.8 : 0)
         + (!string.IsNullOrEmpty(row.Description) || !string.IsNullOrEmpty(row.AfbField) ? 1 : 0);
 
-    private sealed record RowGroup(string Title, List<LabTestRow> Rows);
+    private sealed record RowGroup(string Title, List<ReportTableRow> Rows);
 
-    private static List<RowGroup> GroupRows(IReadOnlyList<LabTestRow> rows, ReportLayout layout)
+    private static List<RowGroup> GroupRows(IReadOnlyList<ReportTableRow> rows, ReportLayout layout)
     {
         var ordered = new List<RowGroup>();
         var byTitle = new Dictionary<string, RowGroup>(StringComparer.OrdinalIgnoreCase);
@@ -322,21 +394,26 @@ public static class LabReportHtml
     // One table per printed column: a shared header row and a band row for each saved section. A composite
     // panel writes its unit and reference under the test name instead of in separate columns, which is what
     // keeps the maternal slip inside the half-sheet budget.
-    private static void AppendResults(StringBuilder html, IReadOnlyList<RowGroup> groups, ReportLayout layout,
-        ColumnFlags flags, LabEntryRecord entry)
+    private static void AppendResults(StringBuilder html, RenderContext context, IReadOnlyList<RowGroup> groups,
+        ReportLayout layout, ColumnFlags flags)
     {
         var inline = layout.InlineReference;
         var hasUnit = flags.HasUnit && !inline;
         var referenceColumn = flags.HasReference && !inline;
         // A narrow column cannot hold a "FLAG" heading, so the letter rides beside the finding instead.
         var hasFlag = flags.HasFlag && !inline;
-        var span = 2 + (hasUnit ? 1 : 0) + (referenceColumn ? 1 : 0) + (hasFlag ? 1 : 0);
+        var customColumns = context.CustomFields(CustomFieldSections.ResultsTable)
+            .Where(definition => definition.Placement == CustomFieldPlacements.RowAppend)
+            .ToList();
+        var span = 2 + (hasUnit ? 1 : 0) + (referenceColumn ? 1 : 0) + (hasFlag ? 1 : 0) + customColumns.Count;
         html.Append("<table class=\"findings\" aria-label=\"Saved laboratory results\"><colgroup>");
-        AppendWidths(html, hasUnit, referenceColumn, hasFlag, inline);
+        AppendWidths(html, hasUnit, referenceColumn, hasFlag, inline, customColumns.Count);
         html.Append("</colgroup><thead><tr><th scope=\"col\">TEST</th><th scope=\"col\" class=\"finding-head\">RESULT</th>");
         if (hasUnit) html.Append("<th scope=\"col\">UNIT</th>");
         if (referenceColumn) html.Append("<th scope=\"col\">REFERENCE RANGE</th>");
         if (hasFlag) html.Append("<th scope=\"col\" class=\"flag-head\">FLAG</th>");
+        foreach (var definition in customColumns)
+            html.Append("<th scope=\"col\" class=\"custom-head\">").Append(Encode(definition.Label)).Append("</th>");
         html.Append("</tr></thead><tbody>");
         foreach (var group in groups)
         {
@@ -345,23 +422,29 @@ public static class LabReportHtml
                     .Append(Encode(group.Title)).Append("</td></tr>");
             foreach (var row in group.Rows)
             {
-                html.Append("<tr><td class=\"test\" data-test=\"").Append(Encode(row.Test)).Append("\">")
-                    .Append(Encode(row.Test));
+                html.Append("<tr><td class=\"test\" data-test=\"").Append(Encode(row.Test)).Append("\">");
+                AppendEditable(html, context, RowField(context, row, "test"), row.Test);
                 if (inline)
                 {
-                    var reference = ReferenceFor(row, entry.Sex);
+                    var reference = ReferenceFor(row, context.Entry.Sex);
                     if (reference.Length > 0)
                         html.Append("<span class=\"reference-text\">").Append(Encode(reference)).Append("</span>");
                 }
                 html.Append("</td>");
-                html.Append("<td class=\"finding value").Append(row.RangePosition switch { < 0 => " below", > 0 => " above", _ => string.Empty });
-                if (BoldRemarksValue(entry.LaboratoryCode, row.Test)) html.Append(" remarks-value");
-                html.Append("\">").Append(Encode(row.Result));
+                var flag = EffectiveFlag(context, row);
+                var low = flag.Equals("L", StringComparison.OrdinalIgnoreCase);
+                var high = flag.Equals("H", StringComparison.OrdinalIgnoreCase);
+                html.Append("<td class=\"finding value");
+                if (low) html.Append(" below");
+                else if (high) html.Append(" above");
+                if (BoldRemarksValue(context.Entry.LaboratoryCode, row.Test)) html.Append(" remarks-value");
+                html.Append("\">");
+                AppendEditable(html, context, RowField(context, row, "result"), row.Result);
                 if (inline)
                 {
-                    if (row.RangePosition != 0)
-                        html.Append(" <span class=\"").Append(row.RangePosition < 0 ? "flag-low" : "flag-high").Append("\">")
-                            .Append(row.RangePosition < 0 ? 'L' : 'H').Append("</span>");
+                    if (flag.Length > 0)
+                        html.Append(" <span class=\"").Append(low ? "flag-low" : high ? "flag-high" : string.Empty).Append("\">")
+                            .Append(Encode(flag)).Append("</span>");
                     if (!string.IsNullOrWhiteSpace(row.Unit))
                         html.Append(" <span class=\"unit-inline\">").Append(Encode(row.Unit)).Append("</span>");
                 }
@@ -370,7 +453,13 @@ public static class LabReportHtml
                 if (referenceColumn)
                     html.Append("<td class=\"reference\"><span class=\"reference-text\">")
                         .Append(ReferenceRangeHtml(row.ReferenceRange)).Append("</span></td>");
-                if (hasFlag) AppendFlag(html, row);
+                if (hasFlag) AppendFlag(html, context, row, flag);
+                foreach (var definition in customColumns)
+                {
+                    html.Append("<td class=\"custom-cell\">");
+                    AppendCustomValue(html, context, definition, context.RowIndex(row));
+                    html.Append("</td>");
+                }
                 html.Append("</tr>");
                 AppendDetail(html, row, span);
             }
@@ -378,7 +467,8 @@ public static class LabReportHtml
         html.Append("</tbody></table>");
     }
 
-    private static void AppendWidths(StringBuilder html, bool hasUnit, bool hasReference, bool hasFlag, bool inlineReference)
+    private static void AppendWidths(StringBuilder html, bool hasUnit, bool hasReference, bool hasFlag, bool inlineReference,
+        int customColumns)
     {
         var weights = new List<(string Name, double Weight)>
         {
@@ -388,20 +478,40 @@ public static class LabReportHtml
         if (hasUnit) weights.Add(("unit", 9));
         if (hasReference) weights.Add(("reference", 24));
         if (hasFlag) weights.Add(("flag", 8));
+        for (var index = 0; index < customColumns; index++) weights.Add(("custom", 14));
         var total = weights.Sum(weight => weight.Weight);
         foreach (var (name, weight) in weights)
             html.Append("<col class=\"col-").Append(name).Append("\" style=\"width:")
                 .Append((100 * weight / total).ToString("0.######", CultureInfo.InvariantCulture)).Append("%\">");
     }
 
-    private static void AppendFlag(StringBuilder html, LabTestRow row) => html.Append(row.RangePosition switch
+    private static void AppendFlag(StringBuilder html, RenderContext context, ReportTableRow row, string flag)
     {
-        < 0 => "<td class=\"flag flag-low\" aria-label=\"Below reference range\">L</td>",
-        > 0 => "<td class=\"flag flag-high\" aria-label=\"Above reference range\">H</td>",
-        _ => "<td class=\"flag\"></td>"
-    });
+        if (flag.Length == 0)
+        {
+            html.Append("<td class=\"flag\"></td>");
+            return;
+        }
+        var low = flag.Equals("L", StringComparison.OrdinalIgnoreCase);
+        var high = flag.Equals("H", StringComparison.OrdinalIgnoreCase);
+        html.Append("<td class=\"flag");
+        if (low) html.Append(" flag-low");
+        else if (high) html.Append(" flag-high");
+        html.Append("\" aria-label=\"")
+            .Append(low ? "Below reference range" : high ? "Above reference range" : "Manual flag").Append("\">");
+        AppendEditable(html, context, RowField(context, row, "flag"), flag);
+        html.Append("</td>");
+    }
 
-    private static void AppendDetail(StringBuilder html, LabTestRow row, int span)
+    /// <summary>The flag that prints: a hand-set one wins, otherwise the automatic flag from the saved limits.</summary>
+    private static string EffectiveFlag(RenderContext context, ReportTableRow row)
+    {
+        if (!string.IsNullOrWhiteSpace(row.Flag)) return row.Flag.Trim();
+        if (!context.Document.AutoFlagging) return string.Empty;
+        return row.ComputedRangePosition() switch { < 0 => "L", > 0 => "H", _ => string.Empty };
+    }
+
+    private static void AppendDetail(StringBuilder html, ReportTableRow row, int span)
     {
         if (string.IsNullOrEmpty(row.Description) && string.IsNullOrEmpty(row.AfbField)) return;
         html.Append("<tr class=\"detail\"><td colspan=\"").Append(span).Append("\">");
@@ -417,61 +527,65 @@ public static class LabReportHtml
         html.Append("</td></tr>");
     }
 
-    private static void AppendNotes(StringBuilder html, IReadOnlyList<LabTestRow> notes, string laboratoryCode, bool legend)
+    private static void AppendNotes(StringBuilder html, RenderContext context, IReadOnlyList<ReportTableRow> notes,
+        string laboratoryCode, bool legend)
     {
-        if (notes.Count == 0)
+        var customRemarks = context.CustomFields(CustomFieldSections.Remarks);
+        if (notes.Count == 0 && customRemarks.Count == 0)
         {
-            AppendLegend(html, legend);
+            AppendLegend(html, context, legend);
             return;
         }
         html.Append("<section class=\"notes\" aria-label=\"Saved laboratory notes\">");
         // The flag key rides inside the same bordered block so a dense composite panel does not spend a
         // separate line on it.
-        if (legend)
-            html.Append("<div class=\"note legend\">").Append(LegendKey).Append("</div>");
+        if (legend) html.Append("<div class=\"note legend\">").Append(LegendHtml(context)).Append("</div>");
         foreach (var row in notes)
         {
             var pregnancy = Is(row.Test, "PREGNANCY TEST");
+            var remarks = LaboratoryCategory.IsRemarks(row.Test);
+            var value = remarks && context.Document.HasOverride(ReportFieldCatalog.RemarksKey)
+                ? context.Value(ReportFieldCatalog.RemarksKey)
+                : row.Result;
             html.Append("<div class=\"note\"><span class=\"note-label\">").Append(Encode(row.Test)).Append("</span>")
                 .Append("<span class=\"value");
             if (BoldRemarksValue(laboratoryCode, row.Test)) html.Append(" remarks-value");
             html.Append('"');
             if (pregnancy) html.Append(" data-pregnancy=\"true\"><strong>");
             else html.Append('>');
-            html.Append(Encode(row.Result));
+            if (remarks) AppendEditable(html, context, ReportFieldCatalog.RemarksKey, value);
+            else html.Append(Encode(value));
             if (pregnancy) html.Append("</strong>");
+            html.Append("</span></div>");
+        }
+        foreach (var definition in customRemarks)
+        {
+            html.Append("<div class=\"note\"><span class=\"note-label\">").Append(Encode(definition.Label)).Append("</span>")
+                .Append("<span class=\"value\">");
+            AppendCustomValue(html, context, definition);
             html.Append("</span></div>");
         }
         html.Append("</section>");
     }
 
-    private const string LegendKey = "<span class=\"flag-low\">L</span> below reference range &nbsp; " +
-        "<span class=\"flag-high\">H</span> above reference range";
-
-    private static void AppendLegend(StringBuilder html, bool legend)
+    private static string LegendHtml(RenderContext context)
     {
-        if (legend) html.Append("<p class=\"legend\">").Append(LegendKey).Append("</p>");
+        var low = context.Editable
+            ? EditableSpan(context, ReportFieldCatalog.LegendLowKey, context.Value(ReportFieldCatalog.LegendLowKey))
+            : Encode(context.Value(ReportFieldCatalog.LegendLowKey));
+        var high = context.Editable
+            ? EditableSpan(context, ReportFieldCatalog.LegendHighKey, context.Value(ReportFieldCatalog.LegendHighKey))
+            : Encode(context.Value(ReportFieldCatalog.LegendHighKey));
+        return "<span class=\"flag-low\">" + low + "</span> below reference range &nbsp; " +
+            "<span class=\"flag-high\">" + high + "</span> above reference range";
+    }
+
+    private static void AppendLegend(StringBuilder html, RenderContext context, bool legend)
+    {
+        if (legend) html.Append("<p class=\"legend\">").Append(LegendHtml(context)).Append("</p>");
     }
 
     private static bool Is(string test, string name) => test.Trim().Equals(name, StringComparison.OrdinalIgnoreCase);
-
-    private static string AgeAndSex(LabEntryRecord entry)
-    {
-        if (entry.DateOfBirth == default || entry.DateTimeReceived == default || entry.DateOfBirth.Date > entry.DateTimeReceived.Date)
-            return entry.Sex;
-        var birthday = entry.DateOfBirth.Date;
-        var collected = entry.DateTimeReceived.Date;
-        var months = (collected.Year - birthday.Year) * 12 + collected.Month - birthday.Month;
-        if (collected.Day < birthday.Day) months--;
-        // An infant under one year old is reported in months instead of "0".
-        var age = months < 12
-            ? months + (months == 1 ? " month" : " months")
-            : (months / 12).ToString(CultureInfo.InvariantCulture);
-        return age + " / " + entry.Sex;
-    }
-
-    private static bool HasEntry(LabTestRow row) =>
-        !string.IsNullOrWhiteSpace(row.Result) || !string.IsNullOrWhiteSpace(row.Description) || !string.IsNullOrWhiteSpace(row.AfbField);
 
     // Clinical chemistry and gram stain print the remarks box like the paper form: the label is bold, the typed finding is not.
     private static bool BoldRemarksValue(string laboratoryCode, string test) =>
@@ -485,7 +599,7 @@ public static class LabReportHtml
 
     // A composite slip has no room for the whole printed pair, so it shows the range that applies to this
     // patient; a saved line with no sex prefix is kept in full.
-    private static string ReferenceFor(LabTestRow row, string sex)
+    private static string ReferenceFor(ReportTableRow row, string sex)
     {
         var parts = ReferenceParts(row.ReferenceRange);
         return sex.Trim().Length > 0
@@ -493,59 +607,225 @@ public static class LabReportHtml
             : string.Join(" | ", parts);
     }
 
-    private static void AppendFields(StringBuilder html, params (string Label, string Value)[] fields) =>
-        AppendFields(html, fields.Select(field => (field.Label, field.Value, 12 / fields.Length, false)).ToArray());
+    private static void AppendPatientTable(StringBuilder html, RenderContext context)
+    {
+        html.Append("<table class=\"patient\" aria-label=\"Saved patient details\"><tbody>");
+        AppendFieldRow(html, context, ("Patient ID", "patient.id", 6, false), ("Age/Sex", "patient.ageSex", 6, false));
+        AppendFieldRow(html, context, ("Name", "patient.name", 6, false), ("Civil status", "patient.civilStatus", 6, false));
+        AppendFieldRow(html, context, ("Birthdate", "patient.birthdate", 6, false), ("Date & Time Collected", "patient.collected", 6, false));
+        AppendFieldRow(html, context, ("Address", "patient.address", 6, false), ("Date & Time Released", "patient.released", 6, false));
+        AppendFieldRow(html, context, ("Requesting Physician", "patient.physician", 6, false), ("Specimen", "patient.specimen", 6, true));
+        AppendCustomPatientFields(html, context);
+        html.Append("</tbody></table>");
+    }
 
-    private static void AppendFields(StringBuilder html, params (string Label, string Value, int Span, bool Bold)[] fields)
+    private static void AppendFieldRow(StringBuilder html, RenderContext context,
+        params (string Label, string Key, int Span, bool Bold)[] fields)
     {
         // Twelve logical columns allow single, two-, three- and four-field rows without uneven table columns.
         html.Append("<tr>");
-        foreach (var (label, value, span, bold) in fields)
+        foreach (var (label, key, span, bold) in fields)
         {
             html.Append("<td colspan=\"").Append(span).Append("\"><span class=\"label\">")
                 .Append(Encode(label)).Append("</span><span class=\"value\">");
             if (bold) html.Append("<strong>");
-            html.Append(Encode(value));
+            AppendEditable(html, context, key, context.Value(key));
             if (bold) html.Append("</strong>");
             html.Append("</span></td>");
         }
         html.Append("</tr>");
     }
 
-    private static void AppendSignatories(StringBuilder html, IReadOnlyList<LabSignatory> signatories, bool includeVerifier)
+    /// <summary>
+    /// Places the custom fields of the patient grid by their placement: a left column field waits for its
+    /// partner on the right, a full width field takes a row of its own.
+    /// </summary>
+    private static void AppendCustomPatientFields(StringBuilder html, RenderContext context)
+    {
+        var definitions = context.CustomFields(CustomFieldSections.PatientMeta);
+        if (definitions.Count == 0) return;
+        CustomFieldDef? pending = null;
+        foreach (var definition in definitions)
+        {
+            if (definition.Placement == CustomFieldPlacements.FullWidth)
+            {
+                if (pending is not null) { AppendCustomRow(html, context, pending, null); pending = null; }
+                html.Append("<tr><td colspan=\"12\"><span class=\"label\">").Append(Encode(definition.Label))
+                    .Append("</span><span class=\"value\">");
+                AppendCustomValue(html, context, definition);
+                html.Append("</span></td></tr>");
+                continue;
+            }
+            if (definition.Placement == CustomFieldPlacements.RightColumn)
+            {
+                if (pending is not null) { AppendCustomRow(html, context, pending, definition); pending = null; }
+                else AppendCustomRow(html, context, null, definition);
+                continue;
+            }
+            if (pending is not null) AppendCustomRow(html, context, pending, null);
+            pending = definition;
+        }
+        if (pending is not null) AppendCustomRow(html, context, pending, null);
+    }
+
+    private static void AppendCustomRow(StringBuilder html, RenderContext context, CustomFieldDef? left, CustomFieldDef? right)
+    {
+        html.Append("<tr>");
+        AppendCustomCell(html, context, left);
+        AppendCustomCell(html, context, right);
+        html.Append("</tr>");
+    }
+
+    private static void AppendCustomCell(StringBuilder html, RenderContext context, CustomFieldDef? definition)
+    {
+        html.Append("<td colspan=\"6\">");
+        if (definition is not null)
+        {
+            html.Append("<span class=\"label\">").Append(Encode(definition.Label)).Append("</span><span class=\"value\">");
+            AppendCustomValue(html, context, definition);
+            html.Append("</span>");
+        }
+        html.Append("</td>");
+    }
+
+    /// <summary>Prints the custom fields of one section that have no column of their own.</summary>
+    private static void AppendCustomBlock(StringBuilder html, RenderContext context, string section)
+    {
+        var definitions = context.CustomFields(section)
+            .Where(definition => definition.Placement != CustomFieldPlacements.RowAppend)
+            .ToList();
+        if (definitions.Count == 0) return;
+        html.Append("<div class=\"custom-block\"><table class=\"custom-fields\"><tbody>");
+        CustomFieldDef? pending = null;
+        foreach (var definition in definitions)
+        {
+            if (definition.Placement == CustomFieldPlacements.FullWidth)
+            {
+                if (pending is not null) { AppendCustomBlockRow(html, context, pending, null); pending = null; }
+                html.Append("<tr><td colspan=\"2\"><span class=\"label\">").Append(Encode(definition.Label))
+                    .Append("</span><span class=\"value\">");
+                AppendCustomValue(html, context, definition);
+                html.Append("</span></td></tr>");
+                continue;
+            }
+            if (definition.Placement == CustomFieldPlacements.RightColumn)
+            {
+                if (pending is not null) { AppendCustomBlockRow(html, context, pending, definition); pending = null; }
+                else AppendCustomBlockRow(html, context, null, definition);
+                continue;
+            }
+            if (pending is not null) AppendCustomBlockRow(html, context, pending, null);
+            pending = definition;
+        }
+        if (pending is not null) AppendCustomBlockRow(html, context, pending, null);
+        html.Append("</tbody></table></div>");
+    }
+
+    private static void AppendCustomBlockRow(StringBuilder html, RenderContext context, CustomFieldDef? left, CustomFieldDef? right)
+    {
+        html.Append("<tr>");
+        AppendCustomBlockCell(html, context, left);
+        AppendCustomBlockCell(html, context, right);
+        html.Append("</tr>");
+    }
+
+    private static void AppendCustomBlockCell(StringBuilder html, RenderContext context, CustomFieldDef? definition)
+    {
+        html.Append("<td>");
+        if (definition is not null)
+        {
+            html.Append("<span class=\"label\">").Append(Encode(definition.Label)).Append("</span><span class=\"value\">");
+            AppendCustomValue(html, context, definition);
+            html.Append("</span>");
+        }
+        html.Append("</td>");
+    }
+
+    /// <summary>The value of a custom field, with its unit beside it and its own editable field key.</summary>
+    private static void AppendCustomValue(StringBuilder html, RenderContext context, CustomFieldDef definition,
+        int? rowIndex = null)
+    {
+        var value = rowIndex is not null
+            ? RowCustomValue(context, definition, rowIndex.Value)
+            : context.Document.CustomValue(definition);
+        AppendEditable(html, context, CustomFieldKey(definition, rowIndex), value);
+        if (definition.Unit.Length > 0)
+            html.Append(" <span class=\"unit-inline\">").Append(Encode(definition.Unit)).Append("</span>");
+    }
+
+    private static string RowCustomValue(RenderContext context, CustomFieldDef definition, int rowIndex)
+    {
+        var row = context.Document.TableRows[rowIndex];
+        return row.CustomValues.TryGetValue(definition.Key, out var value) ? value : definition.DefaultValue;
+    }
+
+    private static string CustomFieldKey(CustomFieldDef definition, int? rowIndex) =>
+        rowIndex is null ? "custom." + definition.Key : $"row.{rowIndex.Value}.custom.{definition.Key}";
+
+    private static void AppendSignatories(StringBuilder html, RenderContext context)
     {
         // Every shown role keeps a blank line so an unassigned report can still be signed by hand.
         html.Append("<section class=\"signatures\" aria-label=\"Signatories\">");
-        foreach (var role in LabSignatory.Roles.Where(role => includeVerifier || role != LabSignatory.Verifier))
+        foreach (var role in LabSignatory.Roles.Where(role => context.IncludeVerifier || role != LabSignatory.Verifier))
         {
-            var signatory = signatories.FirstOrDefault(item => item.Role == role);
+            var signatory = context.Entry.Signatories?.FirstOrDefault(item => item.Role == role);
             var isPathologist = role == LabSignatory.Pathologist;
             if (isPathologist && signatory?.Name != LabSignatory.PathologistName) signatory = null;
             var displayRole = LabSignatory.DisplayRoleName(role);
-            var isMls = signatory?.UserRoleName == AccountRoles.Mls;
+            var nameKey = ReportFieldCatalog.SignatoryKey(role, "name");
+            var credentialsKey = ReportFieldCatalog.SignatoryKey(role, "credentials");
+            var licenseKey = ReportFieldCatalog.SignatoryKey(role, "license");
+            var name = context.Value(nameKey);
+            var credentials = context.Value(credentialsKey);
             html.Append("<div class=\"signatory\" aria-label=\"").Append(Encode(displayRole)).Append("\"><div class=\"signature\">");
             if (LabSignatory.ImageType(signatory?.Signature) is { } type)
                 html.Append("<img alt=\"").Append(Encode($"{displayRole} signature")).Append("\" src=\"data:").Append(type)
                     .Append(";base64,").Append(Convert.ToBase64String(signatory!.Signature!)).Append("\">");
-            html.Append("</div><div class=\"name\">").Append(Encode(isPathologist ? LabSignatory.PathologistName : ReportName(signatory, isMls)))
-                .Append("</div><div class=\"license\">PRC License No. ")
-                .Append(Encode(isPathologist ? "0057095" : signatory is { UserId: not null } ? signatory.PrcLicenseNumber.Trim() : string.Empty))
-                .Append("</div><div class=\"role\">").Append(Encode(displayRole)).Append("</div>");
+            html.Append("</div><div class=\"name\">");
+            AppendEditable(html, context, nameKey, name);
+            if (credentials.Length > 0)
+            {
+                html.Append(", ");
+                AppendEditable(html, context, credentialsKey, credentials);
+            }
+            html.Append("</div><div class=\"license\">PRC License No. ");
+            AppendEditable(html, context, licenseKey, context.Value(licenseKey));
+            html.Append("</div><div class=\"role\">").Append(Encode(displayRole)).Append("</div>");
             html.Append("</div>");
         }
         html.Append("</section>");
+        AppendCustomBlock(html, context, CustomFieldSections.Footer);
     }
 
-    private static string ReportName(LabSignatory? signatory, bool isMls)
+    private static void AppendText(StringBuilder html, RenderContext context, string key, string tag, string? className = null)
     {
-        var name = signatory?.Name.Trim() ?? string.Empty;
-        if (!isMls || name.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(name, @"(?:^|[\s,])RMT$",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)) return name;
-        return name + ", RMT";
+        html.Append('<').Append(tag);
+        if (className is not null) html.Append(" class=\"").Append(className).Append('"');
+        html.Append('>');
+        AppendEditable(html, context, key, context.Value(key));
+        html.Append("</").Append(tag).Append('>');
+    }
+
+    /// <summary>The key of one cell of one table row, so an inline edit knows which row and column it changes.</summary>
+    private static string RowField(RenderContext context, ReportTableRow row, string property) =>
+        $"row.{context.RowIndex(row)}.{property}";
+
+    /// <summary>Writes a value, wrapped in an editable field when the preview is in edit mode.</summary>
+    private static void AppendEditable(StringBuilder html, RenderContext context, string key, string value)
+    {
+        if (!context.Editable) { html.Append(Encode(value)); return; }
+        context.RenderedValues[key] = value;
+        html.Append(EditableSpan(context, key, value));
+    }
+
+    private static string EditableSpan(RenderContext context, string key, string value)
+    {
+        var edited = context.Document.HasOverride(key) ? " edited" : string.Empty;
+        return "<span class=\"editable" + edited + "\" data-field=\"" + Encode(key) +
+            "\" contenteditable=\"true\" spellcheck=\"false\">" + Encode(value) + "</span>";
     }
 
     private static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
-    private static string Timestamp(DateTime timestamp) => timestamp.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
     private static void AppendLogo(StringBuilder html, string fileName, string alt) =>
         html.Append(LogoTags.GetOrAdd(fileName, _ => LogoImage(fileName, alt)));

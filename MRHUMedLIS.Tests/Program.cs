@@ -31,11 +31,12 @@ if (args.Length == 1 && args[0] is "--sql" or "--hold-write-lock")
 try
 {
     SqliteTestDatabase.Configure();
-    if (args.Length == 1 && args[0] is "--accounts" or "--reports" or "--workbooks" or "--workbook-reports" or "--deletion" or "--backups" or "--settings" or "--license")
+    if (args.Length == 1 && args[0] is "--accounts" or "--reports" or "--report-fields" or "--workbooks" or "--workbook-reports" or "--deletion" or "--backups" or "--settings" or "--license")
     {
         var suite = args[0] switch
         {
             "--accounts" => "AccountWorkflowTests", "--reports" => "ReportWorkflowTests",
+            "--report-fields" => "ReportFieldTests",
             "--workbooks" => "WorkbookModelTests", "--deletion" => "DeletionWorkflowTests",
             "--backups" => "BackupWorkflowTests", "--settings" => "SettingsWorkflowTests",
             "--license" => "LicenseWorkflowTests", _ => "WorkbookReportTests"

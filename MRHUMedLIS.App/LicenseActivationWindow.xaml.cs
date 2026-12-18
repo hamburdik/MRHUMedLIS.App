@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using MRHUMedLIS.App.Services;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using Windows.UI;
 
@@ -22,7 +21,8 @@ public sealed partial class LicenseActivationWindow : Window
         ComputerNameText.Text = LicenseService.ComputerName;
         ProductIdText.Text = LicenseService.ProductId;
         DeviceIdText.Text = LicenseService.DeviceId;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = 500, Height = 780 });
+        LicenseDaysInput.Text = LicenseService.LicenseTermDays.ToString();
+        AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = 560, Height = 800 });
         CenterOnScreen();
         Closed += (_, _) => { if (ReferenceEquals(_open, this)) _open = null; };
         _open = this;
@@ -58,7 +58,7 @@ public sealed partial class LicenseActivationWindow : Window
         Apply(license);
     }
 
-    // Verification runs a cost-16 BCrypt hash, so it stays off the UI thread even for a plain refresh.
+    // Verification runs a cost-14 BCrypt hash, so it stays off the UI thread even for a plain refresh.
     private static Task<WorkstationLicense> ReadLicenseAsync() => Task.Run(LicenseService.ReadAsync);
 
     private void Apply(WorkstationLicense license)
@@ -81,21 +81,29 @@ public sealed partial class LicenseActivationWindow : Window
         LicenseTermText.Text = license.IssuedAt is { } issued && license.ExpiresAt is { } expires
             ? $"{issued:yyyy-MM-dd} → {expires:yyyy-MM-dd}"
             : $"Trial ends {DemoLicense.ExpiryDate:yyyy-MM-dd}";
-        if (license.Status is LicenseStatus.Active) LicenseStatusText.Text = "This workstation is licensed. Thank you.";
+        if (license.Status is LicenseStatus.Active)
+            LicenseStatusText.Text = $"This workstation is licensed for {license.Days} days. Thank you.";
         else LicenseStatusText.Text = license.Detail;
     }
+
+    private bool TryReadDays(out int days) =>
+        int.TryParse(LicenseDaysInput.Text.Trim(), out days)
+        && days >= LicenseService.MinTermDays && days <= LicenseService.MaxTermDays;
 
     private async void ActivateLicenseButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
         _busy = true;
-        ActivateLicenseButton.IsEnabled = CopyDeviceIdButton.IsEnabled = false;
+        ActivateLicenseButton.IsEnabled = false;
         try
         {
+            if (!TryReadDays(out var days))
+                throw new InvalidOperationException(
+                    $"Enter a validity between {LicenseService.MinTermDays} and {LicenseService.MaxTermDays} days.");
             var key = LicenseKeyInput.Text;
-            await Task.Run(() => LicenseService.ActivateAsync(key));
+            await Task.Run(() => LicenseService.ActivateAsync(key, days));
             LicenseKeyInput.Text = string.Empty;
-            LicenseStatusText.Text = "License accepted for this workstation.";
+            LicenseStatusText.Text = $"License accepted for this workstation: valid {days} days.";
             Apply(await ReadLicenseAsync());
         }
         catch (Exception ex)
@@ -104,17 +112,9 @@ public sealed partial class LicenseActivationWindow : Window
         }
         finally
         {
-            ActivateLicenseButton.IsEnabled = CopyDeviceIdButton.IsEnabled = true;
+            ActivateLicenseButton.IsEnabled = true;
             _busy = false;
         }
-    }
-
-    private void CopyDeviceIdButton_Click(object sender, RoutedEventArgs e)
-    {
-        var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-        package.SetText(LicenseService.DeviceId);
-        Clipboard.SetContent(package);
-        LicenseStatusText.Text = $"Device ID {LicenseService.DeviceId} copied. Send it to your system administrator.";
     }
 
     private async void ContactLink_Click(Hyperlink sender, HyperlinkClickEventArgs args) =>

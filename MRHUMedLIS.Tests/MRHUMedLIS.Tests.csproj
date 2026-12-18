@@ -16,6 +16,7 @@
     <Compile Include="../MRHUMedLIS.App/Services/AuditService.cs" Link="Services/AuditService.cs" Condition="Exists('../MRHUMedLIS.App/Services/AuditService.cs')" />
     <Compile Include="../MRHUMedLIS.App/Services/LabAdminService.cs" Link="Services/LabAdminService.cs" Condition="Exists('../MRHUMedLIS.App/Services/LabAdminService.cs')" />
     <Compile Include="../MRHUMedLIS.App/Services/LabReportHtml.cs" Link="Services/LabReportHtml.cs" Condition="Exists('../MRHUMedLIS.App/Services/LabReportHtml.cs')" />
+    <Compile Include="../MRHUMedLIS.App/Services/ReportDocumentService.cs" Link="Services/ReportDocumentService.cs" Condition="Exists('../MRHUMedLIS.App/Services/ReportDocumentService.cs')" />
     <Compile Include="../MRHUMedLIS.App/Services/LabReportFiles.cs" Link="Services/LabReportFiles.cs" Condition="Exists('../MRHUMedLIS.App/Services/LabReportFiles.cs')" />
     <Compile Include="../MRHUMedLIS.App/Services/TimestampFormat.cs" Link="Services/TimestampFormat.cs" Condition="Exists('../MRHUMedLIS.App/Services/TimestampFormat.cs')" />
     <Compile Include="../MRHUMedLIS.App/Services/AppConfig.cs" Link="Services/AppConfig.cs" />

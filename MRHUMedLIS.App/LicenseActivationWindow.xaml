@@ -10,7 +10,7 @@
 
     <ScrollViewer x:Name="LicenseScroll" VerticalScrollBarVisibility="Auto" RequestedTheme="Light" Background="White"
                   UseLayoutRounding="True" Loaded="LicenseScroll_Loaded">
-        <StackPanel Width="420" Margin="0,24,0,24" Spacing="0">
+        <StackPanel Width="500" HorizontalAlignment="Center" Margin="0,24,0,24" Spacing="0">
 
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,0,0,20">
                 <Image Source="ms-appx:///Assets/MALUNGON.png" Width="44" Height="44" VerticalAlignment="Center"
@@ -36,56 +36,60 @@
             <TextBlock Text="Computer Information" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8"/>
             <Border BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="14,10">
                 <StackPanel Spacing="9">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                         <TextBlock Text="Computer Name" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Grid.Column="1" x:Name="ComputerNameText" FontWeight="SemiBold" IsTextSelectionEnabled="True"/>
+                        <TextBlock Grid.Column="1" x:Name="ComputerNameText" FontWeight="SemiBold" TextAlignment="Right" IsTextSelectionEnabled="True"/>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                         <TextBlock Text="Product ID" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Grid.Column="1" x:Name="ProductIdText" FontWeight="SemiBold" IsTextSelectionEnabled="True"/>
+                        <TextBlock Grid.Column="1" x:Name="ProductIdText" FontWeight="SemiBold" TextAlignment="Right" IsTextSelectionEnabled="True"/>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                         <TextBlock Text="Device ID (Machine ID)" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Grid.Column="1" x:Name="DeviceIdText" FontWeight="SemiBold" IsTextSelectionEnabled="True"
+                        <TextBlock Grid.Column="1" x:Name="DeviceIdText" FontWeight="SemiBold" TextAlignment="Right" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                    AutomationProperties.AutomationId="DeviceIdText"/>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                         <TextBlock Text="License Status" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Grid.Column="1" x:Name="LicenseStatusValueText" FontWeight="SemiBold"
+                        <TextBlock Grid.Column="1" x:Name="LicenseStatusValueText" FontWeight="SemiBold" TextAlignment="Right"
                                    AutomationProperties.AutomationId="LicenseStatusValueText"/>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                         <TextBlock Text="Remaining Days" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Grid.Column="1" x:Name="RemainingDaysText" FontWeight="SemiBold"
+                        <TextBlock Grid.Column="1" x:Name="RemainingDaysText" FontWeight="SemiBold" TextAlignment="Right"
                                    AutomationProperties.AutomationId="RemainingDaysText"/>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                         <TextBlock Text="Issued / Expires" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Grid.Column="1" x:Name="LicenseTermText" FontWeight="SemiBold" IsTextSelectionEnabled="True"
+                        <TextBlock Grid.Column="1" x:Name="LicenseTermText" FontWeight="SemiBold" TextAlignment="Right" IsTextSelectionEnabled="True"
                                    AutomationProperties.AutomationId="LicenseTermText"/>
                     </Grid>
                 </StackPanel>
             </Border>
 
             <TextBlock Text="Enter License Key" FontSize="15" FontWeight="SemiBold" Margin="0,20,0,8"/>
-            <TextBox x:Name="LicenseKeyInput" PlaceholderText="XXXX-XXXX-XXXX-XXXX" MaxLength="23"
-                     FontFamily="Consolas, Cascadia Mono, Segoe UI" FontSize="16" CharacterSpacing="160"
+            <TextBox x:Name="LicenseKeyInput" PlaceholderText="Paste the key from your system administrator" MaxLength="60"
+                     FontFamily="Consolas, Cascadia Mono, Segoe UI" FontSize="14"
                      Padding="10,8" Background="{ThemeResource TextControlBackground}"
                      BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
                      AutomationProperties.Name="License key"
                      AutomationProperties.AutomationId="LicenseKeyInput"/>
+
+            <TextBox x:Name="LicenseDaysInput" Header="Validity (days)" MaxLength="4" Margin="0,12,0,0"
+                     AutomationProperties.AutomationId="LicenseDaysInput"/>
 
             <Button x:Name="ActivateLicenseButton" Content="Activate License" Style="{StaticResource AccentButtonStyle}"
                     FontWeight="SemiBold" FontSize="14" Height="42" Margin="0,16,0,0" HorizontalAlignment="Stretch"
                     BorderThickness="0" Click="ActivateLicenseButton_Click"
                     AutomationProperties.AutomationId="ActivateLicenseButton"/>
 
-            <Button x:Name="CopyDeviceIdButton" Content="Copy Device ID" Margin="0,10,0,0" HorizontalAlignment="Stretch"
-                    Click="CopyDeviceIdButton_Click" AutomationProperties.AutomationId="CopyDeviceIdButton"/>
-
             <TextBlock x:Name="LicenseStatusText" TextWrapping="Wrap" FontSize="13" Margin="0,14,0,0"
                        IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"
                        AutomationProperties.AutomationId="LicenseStatusText"/>
+
+            <TextBlock Text="Send the Device ID and the validity above to your system administrator to obtain a license key."
+                       TextWrapping="Wrap" FontSize="12" Margin="0,14,0,0"
+                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
 
             <TextBlock TextAlignment="Center" FontSize="12" Margin="0,18,0,0" TextWrapping="Wrap"
                        Foreground="{ThemeResource TextFillColorTertiaryBrush}">

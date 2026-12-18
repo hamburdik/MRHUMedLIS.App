@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -38,6 +40,13 @@ public sealed partial class ReportWindow : Window
     private string _previewIdentity = string.Empty;
     private string _pdfBaseName = string.Empty;
     private bool _pdfSavedHere;
+    private ReportDocument _document = new();
+    private bool _editing;
+    private string _editState = string.Empty;
+    private bool _renderPending;
+    private DispatcherQueueTimer? _renderTimer;
+    /// <summary>The values the last render wrote into the preview, so a stale page cannot undo a newer edit.</summary>
+    private Dictionary<string, string> _renderedValues = new(StringComparer.Ordinal);
 
     private sealed class SignatoryEditor
     {
@@ -64,6 +73,15 @@ public sealed partial class ReportWindow : Window
         _actorId = actorId;
         _entryId = entryId;
         BuildSignatoryEditors();
+        _renderTimer = DispatcherQueue.GetForCurrentThread().CreateTimer();
+        _renderTimer.Interval = TimeSpan.FromMilliseconds(250);
+        _renderTimer.IsRepeating = false;
+        _renderTimer.Tick += async (_, _) =>
+        {
+            _renderTimer.Stop();
+            if (_closed || _busy) return;
+            await RunAsync(async () => await RefreshPreviewAsync());
+        };
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
         AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = Math.Min(1040, area.WorkArea.Width), Height = Math.Min(980, area.WorkArea.Height) });
         AppWindow.Move(new Windows.Graphics.PointInt32 { X = area.WorkArea.X + (area.WorkArea.Width - AppWindow.Size.Width) / 2, Y = area.WorkArea.Y + (area.WorkArea.Height - AppWindow.Size.Height) / 2 });
@@ -93,6 +111,7 @@ public sealed partial class ReportWindow : Window
                 ReportBrowser.CoreWebView2.NewWindowRequested += (_, args) => args.Handled = true;
                 await LoadSignatoriesAsync();
                 await DecideVerifierAsync();
+                await LoadDocumentAsync();
                 await LoadReportAsync();
                 _ready = true;
                 ReportBrowser.Opacity = 1;
@@ -157,6 +176,14 @@ public sealed partial class ReportWindow : Window
         _closePending = true;
         try
         {
+            // Unsaved report edits are settled first, so closing never drops them silently.
+            var documentResolved = true;
+            await RunAsync(async () =>
+            {
+                try { documentResolved = await SaveOrDiscardDocumentAsync(); }
+                catch (Exception ex) { documentResolved = false; ReportStatusText.Text = ex.Message; }
+            });
+            if (!documentResolved) return;
             var alreadySaved = _pdfSavedHere;
             if (!alreadySaved && _pdfBaseName.Length > 0)
                 await RunAsync(async () => alreadySaved = await HasExistingPdfAsync());
@@ -600,7 +627,18 @@ public sealed partial class ReportWindow : Window
             : "Signatories are unchanged.";
     });
 
-    private async Task<LabEntryRecord> LoadReportAsync()
+    private async Task<LabEntryRecord> LoadReportAsync(bool? editable = null)
+    {
+        var entry = await ResolveEntryAsync();
+        await RenderPreviewAsync(entry, editable ?? _editing);
+        return entry;
+    }
+
+    /// <summary>
+    /// Reads the saved request again and refreshes the base values of the document. The operator's own edits
+    /// survive: only the values the database owns are replaced, so a changed signatory still prints.
+    /// </summary>
+    private async Task<LabEntryRecord> ResolveEntryAsync()
     {
         var actorId = _actorId;
         var entryId = _entryId;
@@ -610,8 +648,22 @@ public sealed partial class ReportWindow : Window
         else _loadedEntry = null;
         if (entry.ResultsRevision != _resultsRevision)
             throw new InvalidOperationException("This Laboratory Entry Changed. Close the Report and Reopen it to Review the Latest Results and Signatories.");
+        // The saved rows are the untouched baseline the edited rows are compared against.
+        _savedRows.Clear();
+        foreach (var row in entry.Results ?? []) _savedRows.Add(ReportTableRow.FromRow(row));
         // The preview shows the signatories as currently edited; Save PDF and Print save them first.
         if (_signatoriesLoaded) entry.Signatories = PreviewSignatories();
+        ReportFieldCatalog.RefreshBase(_document, entry, replaceRows: false);
+        _previewIdentity = $"Patient: {entry.PatientName} ({entry.PatientId})\n" +
+            $"Laboratory: {entry.LaboratoryName} ({entry.LaboratoryCode})\nEntry: {entry.EntryId}";
+        _pdfBaseName = LabReportFiles.PdfBaseName(entry);
+        return entry;
+    }
+
+    /// <summary>Renders the document into the preview. The exported sheet uses the same document without the edit chrome.</summary>
+    private async Task RenderPreviewAsync(LabEntryRecord entry, bool editable)
+    {
+        _document.Signatories.IncludeValidator = _includeVerifier;
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Loaded(object? sender, CoreWebView2NavigationCompletedEventArgs args)
         {
@@ -622,7 +674,8 @@ public sealed partial class ReportWindow : Window
         try
         {
             // Building the page reads the letterhead images, so keep it off the window's thread.
-            var html = await Task.Run(() => LabReportHtml.Build(entry, _includeVerifier));
+            Dictionary<string, string> rendered = new(StringComparer.Ordinal);
+            var html = await Task.Run(() => LabReportHtml.Build(_document, entry, editable, out rendered));
             _reportUri = "data:text/html;charset=utf-8;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(html));
             ReportBrowser.CoreWebView2.Navigate(_reportUri);
             try { await completion.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
@@ -630,12 +683,10 @@ public sealed partial class ReportWindow : Window
             {
                 throw new InvalidOperationException("The report preview did not appear within 30 seconds. Close this window and open the preview again.");
             }
+            // The page now shows these values, so a value read back from it is only a change when it differs.
+            _renderedValues = rendered;
         }
         finally { ReportBrowser.CoreWebView2.NavigationCompleted -= Loaded; }
-        _previewIdentity = $"Patient: {entry.PatientName} ({entry.PatientId})\n" +
-            $"Laboratory: {entry.LaboratoryName} ({entry.LaboratoryCode})\nEntry: {entry.EntryId}";
-        _pdfBaseName = LabReportFiles.PdfBaseName(entry);
-        return entry;
     }
 
     private async Task RunAsync(Func<Task> action)
@@ -661,6 +712,7 @@ public sealed partial class ReportWindow : Window
     private void SetControlsEnabled(bool enabled)
     {
         SavePdfButton.IsEnabled = PrintReportButton.IsEnabled = enabled && _ready;
+        EditFieldsToggle.IsEnabled = enabled && _ready;
         var editing = enabled && _signatoriesLoaded;
         ApplySignatoriesButton.IsEnabled = IncludeVerifierInput.IsEnabled = editing;
         foreach (var editor in _editors)
@@ -680,7 +732,10 @@ public sealed partial class ReportWindow : Window
     private async Task<bool> SaveReportAsync(bool automatic = false)
     {
         if (_sessionExpired) return false;
-        var entry = await LoadReportAsync();
+        // The exported sheet comes from the same document, rendered without the edit frames.
+        await CollectInlineEditsAsync();
+        await EnsureDocumentSavedAsync();
+        var entry = await LoadReportAsync(editable: false);
         if (_sessionExpired) return false;
         var actorIdForFolder = _actorId;
         var root = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorIdForFolder));
@@ -724,6 +779,7 @@ public sealed partial class ReportWindow : Window
         if (_sessionExpired) return false;
         _pdfSavedHere = true;
         ReportStatusText.Text = $"PDF saved: {path}";
+        await RestoreEditPreviewAsync();
         return true;
     }
 
@@ -758,7 +814,10 @@ public sealed partial class ReportWindow : Window
     private async void PrintReportButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         await SaveSignatoriesIfChangedAsync();
-        await LoadReportAsync();
+        // The printed sheet comes from the same document, rendered without the edit frames.
+        await CollectInlineEditsAsync();
+        await EnsureDocumentSavedAsync();
+        await LoadReportAsync(editable: false);
         var actorId = _actorId;
         var entryId = _entryId;
         await Task.Run(async () =>
@@ -785,5 +844,6 @@ public sealed partial class ReportWindow : Window
             : printStatus == CoreWebView2PrintStatus.PrinterUnavailable
                 ? "No printer is ready. Set a working default printer and print again."
                 : "The print job could not be sent to the default printer. Print again or export the PDF.";
+        await RestoreEditPreviewAsync();
     });
 }

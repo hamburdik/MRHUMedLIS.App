@@ -34,6 +34,7 @@
             <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Laboratory" Click="Section_Click"/>
             <ToggleButton x:Name="ActivityLogTab" Content="Activity Log" Tag="Activity" Click="Section_Click"/>
             <ToggleButton x:Name="SettingsTab" Content="Settings" Tag="Settings" Click="Section_Click" Visibility="Collapsed"/>
+            <ToggleButton x:Name="SuperAdminTab" Content="super.admin" Tag="SuperAdmin" Click="Section_Click" Visibility="Collapsed"/>
         </StackPanel>
         <Grid Grid.Row="2" Margin="24,0,24,12">
             <ScrollViewer x:Name="LaboratoryStatusSection" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
@@ -138,6 +139,7 @@
             </Grid>
             <local:LaboratoryEntriesView x:Name="LaboratorySection" Visibility="Collapsed"/>
             <local:AdministratorSettingsView x:Name="SettingsSection" Visibility="Collapsed"/>
+            <local:SuperAdminView x:Name="SuperAdminSection" Visibility="Collapsed"/>
             <Grid x:Name="ActivitySection" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="10">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <TextBox x:Name="ActivitySearchInput" PlaceholderText="Search Actor or Action" AutomationProperties.Name="Search Activity Log" MaxLength="100"/>

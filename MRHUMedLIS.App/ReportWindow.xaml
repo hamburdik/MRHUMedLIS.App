@@ -8,11 +8,28 @@
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Style>
+            <Style x:Key="DrawerSectionHeaderStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="15"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Foreground" Value="{ThemeResource SystemControlForegroundAccentBrush}"/>
+            </Style>
+            <Style x:Key="DrawerFieldLabelStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <Setter Property="Margin" Value="0,0,0,2"/>
+            </Style>
         </Grid.Resources>
-        <Grid Padding="18,12" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+        <Grid Padding="18,12" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
             <TextBlock Text="Laboratory Request • PDF Preview" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" VerticalAlignment="Center"/>
-            <Button Grid.Column="1" x:Name="SavePdfButton" Content="Save PDF" IsEnabled="False" Click="SavePdfButton_Click"/>
-            <Button Grid.Column="2" x:Name="PrintReportButton" Content="Print" IsEnabled="False" Click="PrintReportButton_Click"/>
+            <Border Grid.Column="1" x:Name="EditedBadge" Visibility="Collapsed" CornerRadius="12" Padding="10,4"
+                    Background="#FFF4E5" BorderBrush="#E08A00" BorderThickness="1" VerticalAlignment="Center">
+                <TextBlock x:Name="EditedBadgeText" FontSize="12" FontWeight="SemiBold" Foreground="#8A5200"
+                           Text="Edited fields" AutomationProperties.AutomationId="EditedBadgeText"/>
+            </Border>
+            <ToggleButton Grid.Column="2" x:Name="EditFieldsToggle" Content="Edit Fields" Click="EditFieldsToggle_Click"
+                          AutomationProperties.AutomationId="EditFieldsToggle"/>
+            <Button Grid.Column="3" x:Name="SavePdfButton" Content="Save PDF" IsEnabled="False" Click="SavePdfButton_Click"/>
+            <Button Grid.Column="4" x:Name="PrintReportButton" Content="Print" IsEnabled="False" Click="PrintReportButton_Click"/>
         </Grid>
         <Border Grid.Row="1" Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,1" Padding="18,10">
             <Grid x:Name="SignatoriesPanel" ColumnDefinitions="*,*,*,Auto" ColumnSpacing="14">
@@ -25,8 +42,16 @@
             </Grid>
         </Border>
         <TextBlock Grid.Row="3" x:Name="ReportStatusText" Text="Loading the report preview…" Margin="18,10" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-        <WebView2 Grid.Row="2" x:Name="ReportBrowser" Opacity="0"/>
-        <TextBlock Grid.Row="2" x:Name="PreparingPdfText" Text="Loading the report preview…" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="24"/>
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+            <WebView2 x:Name="ReportBrowser" Opacity="0"/>
+            <TextBlock x:Name="PreparingPdfText" Text="Loading the report preview…" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="24"/>
+            <Border Grid.Column="1" x:Name="FieldDrawer" Width="420" Visibility="Collapsed" Background="White"
+                    BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1,0,0,0"
+                    AutomationProperties.AutomationId="FieldDrawer">
+                <ScrollViewer AutomationProperties.AutomationId="FieldDrawerScrollViewer">
+                    <StackPanel x:Name="DrawerContent" Padding="16,12" Spacing="12"/>
+                </ScrollViewer>
+            </Border>
+        </Grid>
     </Grid>
 </Window>
-

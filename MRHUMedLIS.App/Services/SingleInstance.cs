@@ -26,6 +26,8 @@ public static class SingleInstance
     /// <summary>Asks the running instance to show itself, and does nothing when no instance holds the lease.</summary>
     public static void SignalRunningInstance()
     {
+        // Linked into the platform-neutral test harness, where the named kernel objects do not exist.
+        if (!OperatingSystem.IsWindows()) return;
         if (!EventWaitHandle.TryOpenExisting(ShowEventName, out var show)) return;
         using (show) show.Set();
     }

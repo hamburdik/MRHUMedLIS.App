@@ -34,6 +34,8 @@ public static class SettingsWorkflowTests
         Directory.CreateDirectory(directory);
         var users = new List<int>();
         var entries = new List<int>();
+        var superAdmin = 0;
+        var superAdminBefore = string.Empty;
         async Task<int> UserAsync(string role, string status = "Active", string? username = null)
         {
             var name = username ?? "settings_" + Guid.NewGuid().ToString("N");
@@ -59,21 +61,100 @@ public static class SettingsWorkflowTests
             var pending = await UserAsync(AccountRoles.Administrator, "Pending");
             var caseVariant = await UserAsync(AccountRoles.Superuser, username: "MRHU.SUPERUSER");
             var paddedVariant = await UserAsync(AccountRoles.Superuser, username: "mrhu.superuser ");
-            var denied = new[] { admin, superuser, staff, inactive, pending, caseVariant, paddedVariant, 0, -1, int.MaxValue };
+            var superAdminCaseVariant = await UserAsync(AccountRoles.Superuser, username: "SUPER.ADMIN");
+            var superAdminPaddedVariant = await UserAsync(AccountRoles.Superuser, username: "super.admin ");
+            var denied = new[] { staff, inactive, pending, 0, -1, int.MaxValue };
             var documents = AdministratorSettingsService.DefaultSaveDirectory;
-            await runner.RunAsync("Settings: only the seeded permanent account can access and authorize Settings", async () =>
+            await runner.RunAsync("Settings: the vendor super.admin account is created on start, is idempotent and keeps its own credential", async () =>
             {
-                Equal(true, await AdministratorSettingsService.CanAccessAsync(permanent));
-                await AdministratorSettingsService.AuthorizeAsync(permanent);
+                await ExecuteAsync(connection, "DELETE FROM Users WHERE Username COLLATE BINARY = 'super.admin';");
+                Equal(0L, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM Users WHERE Username COLLATE BINARY = 'super.admin';")));
+                DatabaseService.EnsurePermanentAccounts();
+                DatabaseService.EnsurePermanentAccounts();
+                Equal(1L, Convert.ToInt64(await ScalarAsync(connection, """
+                    SELECT COUNT(*) FROM Users AS u JOIN Roles AS r ON r.RoleId = u.RoleId
+                    WHERE u.Username COLLATE BINARY = 'super.admin' AND u.AccountStatus = 'Active'
+                        AND r.RoleName = @role AND u.EmailAddress = 'super.admin@local.invalid';
+                    """, ("@role", AccountRoles.Superuser))));
+                var hash = Convert.ToString(await ScalarAsync(connection, "SELECT PasswordHash FROM Users WHERE Username COLLATE BINARY = 'super.admin';")) ?? "";
+                Check(Regex.IsMatch(hash, @"\A\$2[aby]\$12\$[./A-Za-z0-9]{53}\z"), "The created account must carry a cost-12 BCrypt hash.");
+                Check(hash != "$2a$12$IGR4bamPbo.fL5BQsrdmYuX9q0rPbO2v1x8MCBsZFyMBH79puolO." && hash != "$2a$12$0TiByqhLMQM22f.PqZrjP.rN/TZoxAVuHgLvn4dF0hpGav0DgW/M.",
+                    "The vendor credential must not be one of the public repository seed passwords.");
+                superAdmin = Convert.ToInt32(await ScalarAsync(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'super.admin';"));
+                superAdminBefore = (await LabRequestTests.ReadRowsAsync(connection, "SELECT * FROM Users WHERE Id = @id;", ("@id", superAdmin))).ToJsonString();
                 Equal(auditStart, Convert.ToInt64(await ScalarAsync(connection, "SELECT COALESCE(MAX(Id), 0) FROM ActivityLog;")));
             });
-            await runner.RunAsync("Settings: role alone, case variants, inactive, pending and missing actors are denied", async () =>
+            var settingsActors = new[] { permanent, superAdmin, admin, superuser, caseVariant, paddedVariant, superAdminCaseVariant, superAdminPaddedVariant };
+            await runner.RunAsync("Settings: an active Administrator or Superuser account can access and authorize Settings", async () =>
+            {
+                foreach (var id in settingsActors)
+                {
+                    Equal(true, await AdministratorSettingsService.CanAccessAsync(id));
+                    await AdministratorSettingsService.AuthorizeAsync(id);
+                }
+                Equal(auditStart, Convert.ToInt64(await ScalarAsync(connection, "SELECT COALESCE(MAX(Id), 0) FROM ActivityLog;")));
+            });
+            await runner.RunAsync("Settings: laboratory staff, inactive, pending and missing actors are denied", async () =>
             {
                 foreach (var id in denied)
                 {
                     Equal(false, await AdministratorSettingsService.CanAccessAsync(id));
                     await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.AuthorizeAsync(id));
                 }
+                Equal(auditStart, Convert.ToInt64(await ScalarAsync(connection, "SELECT COALESCE(MAX(Id), 0) FROM ActivityLog;")));
+            });
+            await runner.RunAsync("Settings: only the seeded mrhu.superuser and super.admin may revoke a workstation license", async () =>
+            {
+                var unprivileged = new[] { admin, superuser, caseVariant, paddedVariant, superAdminCaseVariant, superAdminPaddedVariant, staff };
+                foreach (var id in unprivileged)
+                    await RejectAsync<InvalidOperationException>(() => LicenseService.DeactivateAsync(id));
+                Equal(true, await AdministratorSettingsService.IsPermanentSuperuserAsync(permanent));
+                Equal(true, await AdministratorSettingsService.IsPermanentSuperuserAsync(superAdmin));
+                foreach (var id in unprivileged.Concat(denied))
+                    Equal(false, await AdministratorSettingsService.IsPermanentSuperuserAsync(id));
+                // The name alone is not the gate: a seeded account demoted to Administrator still keeps Settings but cannot revoke.
+                var administratorRole = Convert.ToInt32(await ScalarAsync(connection, "SELECT RoleId FROM Roles WHERE RoleName = @role;", ("@role", AccountRoles.Administrator)));
+                foreach (var seeded in new[] { permanent, superAdmin })
+                {
+                    var originalRole = Convert.ToInt32(await ScalarAsync(connection, "SELECT RoleId FROM Users WHERE Id = @id;", ("@id", seeded)));
+                    try
+                    {
+                        await ExecuteAsync(connection, "UPDATE Users SET RoleId = @role WHERE Id = @id;", ("@role", administratorRole), ("@id", seeded));
+                        Equal(true, await AdministratorSettingsService.CanAccessAsync(seeded));
+                        Equal(false, await AdministratorSettingsService.IsPermanentSuperuserAsync(seeded));
+                        await RejectAsync<InvalidOperationException>(() => LicenseService.DeactivateAsync(seeded));
+                    }
+                    finally { await ExecuteAsync(connection, "UPDATE Users SET RoleId = @role WHERE Id = @id;", ("@role", originalRole), ("@id", seeded)); }
+                }
+                Equal(auditStart, Convert.ToInt64(await ScalarAsync(connection, "SELECT COALESCE(MAX(Id), 0) FROM ActivityLog;")));
+            });
+            await runner.RunAsync("super.admin page: only the active super.admin account may open it", async () =>
+            {
+                Equal(true, await AdministratorSettingsService.IsSuperAdminAsync(superAdmin));
+                await AdministratorSettingsService.AuthorizeSuperAdminAsync(superAdmin);
+                foreach (var id in new[] { permanent, admin, superuser, caseVariant, paddedVariant, superAdminCaseVariant, superAdminPaddedVariant }.Concat(denied))
+                {
+                    Equal(false, await AdministratorSettingsService.IsSuperAdminAsync(id));
+                    await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.AuthorizeSuperAdminAsync(id));
+                }
+                var originalRole = Convert.ToInt32(await ScalarAsync(connection, "SELECT RoleId FROM Users WHERE Id = @id;", ("@id", superAdmin)));
+                var originalStatus = Convert.ToString(await ScalarAsync(connection, "SELECT AccountStatus FROM Users WHERE Id = @id;", ("@id", superAdmin)))!;
+                var administratorRole = Convert.ToInt32(await ScalarAsync(connection, "SELECT RoleId FROM Roles WHERE RoleName = @role;", ("@role", AccountRoles.Administrator)));
+                try
+                {
+                    await ExecuteAsync(connection, "UPDATE Users SET RoleId = @role WHERE Id = @id;", ("@role", administratorRole), ("@id", superAdmin));
+                    Equal(false, await AdministratorSettingsService.IsSuperAdminAsync(superAdmin));
+                    await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.AuthorizeSuperAdminAsync(superAdmin));
+                    await ExecuteAsync(connection, "UPDATE Users SET RoleId = @role, AccountStatus = 'Inactive' WHERE Id = @id;", ("@role", originalRole), ("@id", superAdmin));
+                    Equal(false, await AdministratorSettingsService.IsSuperAdminAsync(superAdmin));
+                    await RejectAsync<InvalidOperationException>(() => AdministratorSettingsService.AuthorizeSuperAdminAsync(superAdmin));
+                }
+                finally
+                {
+                    await ExecuteAsync(connection, "UPDATE Users SET RoleId = @role, AccountStatus = @status WHERE Id = @id;",
+                        ("@role", originalRole), ("@status", originalStatus), ("@id", superAdmin));
+                }
+                Equal(true, await AdministratorSettingsService.IsSuperAdminAsync(superAdmin));
                 Equal(auditStart, Convert.ToInt64(await ScalarAsync(connection, "SELECT COALESCE(MAX(Id), 0) FROM ActivityLog;")));
             });
             await runner.RunAsync("Settings: default PDF location is Documents\\MRHUMedLIS for laboratory staff and administrators", async () =>
@@ -101,7 +182,7 @@ public static class SettingsWorkflowTests
                 Equal("fixture content", await File.ReadAllTextAsync(existing));
                 Equal(next, await AdministratorSettingsService.GetPdfDirectoryAsync(admin));
             });
-            await runner.RunAsync("Settings: everyone except the permanent Superuser cannot change or reset the destination", async () =>
+            await runner.RunAsync("Settings: laboratory staff, inactive, pending and missing accounts cannot change or reset the destination", async () =>
             {
                 var before = await AdministratorSettingsService.GetPdfDirectoryAsync(admin);
                 foreach (var id in denied)
@@ -157,11 +238,22 @@ public static class SettingsWorkflowTests
                         AND ActorUsername = 'mrhu.superuser' AND Action IN ('PdfSaveFolderUpdated', 'PdfSaveFolderReset');
                     """, ("@start", auditStart), ("@actor", permanent))));
             });
-            await ResultTestsAsync(runner, connection, permanent, staff, denied, entries, directory);
+            await runner.RunAsync("Settings: an active administrator saves and resets the PDF destination too", async () =>
+            {
+                await AdministratorSettingsService.SavePdfDirectoryAsync(admin, directory);
+                Equal(Path.GetFullPath(directory), await AdministratorSettingsService.GetPdfDirectoryAsync(staff));
+                await AdministratorSettingsService.ResetPdfDirectoryAsync(admin);
+                Equal(documents, await AdministratorSettingsService.GetPdfDirectoryAsync(staff));
+                Equal(1L, Convert.ToInt64(await ScalarAsync(connection, """
+                    SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId = @actor AND Action = 'PdfSaveFolderUpdated';
+                    """, ("@actor", admin))));
+            });
+            await ResultTestsAsync(runner, connection, permanent, admin, staff, denied, entries, directory);
             await OverdueAlertTestsAsync(runner, connection, permanent, staff, inactive, entries);
             await runner.RunAsync("Settings: seeded credentials, account data and schema remain unchanged", async () =>
             {
                 Equal(permanentBefore, (await LabRequestTests.ReadRowsAsync(connection, "SELECT * FROM Users WHERE Id = @id;", ("@id", permanent))).ToJsonString());
+                Equal(superAdminBefore, (await LabRequestTests.ReadRowsAsync(connection, "SELECT * FROM Users WHERE Id = @id;", ("@id", superAdmin))).ToJsonString());
                 Equal(schemaBefore, (await LabRequestTests.ReadRowsAsync(connection, "SELECT type, name, sql FROM sqlite_master ORDER BY type, name;")).ToJsonString());
                 Equal(versionBefore, await ScalarAsync(connection, "PRAGMA user_version;"));
             });
@@ -183,7 +275,7 @@ public static class SettingsWorkflowTests
         return runner.Failed == 0 ? 0 : 1;
     }
 
-    private static async Task ResultTestsAsync(TestRunner runner, SqliteConnection connection, int permanent, int staff,
+    private static async Task ResultTestsAsync(TestRunner runner, SqliteConnection connection, int permanent, int admin, int staff,
         int[] denied, List<int> entries, string directory)
     {
         async Task<LabEntryRecord> FixtureAsync(string code = "LABCLCH", List<LabTestRow>? rows = null, bool signed = false)
@@ -272,7 +364,7 @@ public static class SettingsWorkflowTests
             Equal(before.Counters, after.Counters);
             Equal(WithoutColumns(before.Rows, "Result"), WithoutColumns(after.Rows, "Result"));
         });
-        await runner.RunAsync("Settings results: ordinary administrators, arbitrary Superusers and all other denied actors cannot edit", async () =>
+        await runner.RunAsync("Settings results: laboratory staff, inactive, pending and missing actors cannot edit", async () =>
         {
             var entry = await FixtureAsync(signed: true);
             var before = await SnapshotAsync(connection, entry.EntryId);
@@ -284,6 +376,20 @@ public static class SettingsWorkflowTests
                 await RejectAsync<InvalidOperationException>(() => LabAdminService.UpdateResultsAsync(actor, entry.EntryId, entry.ResultsRevision, entry.Results));
             }
             Equal(before, await SnapshotAsync(connection, entry.EntryId));
+        });
+        await runner.RunAsync("Settings results: an active administrator corrects a released entry and the change is audited", async () =>
+        {
+            var entry = await FixtureAsync(signed: true);
+            Check(entry.DateTimeReleased is not null, "Fixture must be released.");
+            entry.Results[0].Result = "Corrected by an administrator";
+            Equal(true, await LabAdminService.UpdateResultsAsync(admin, entry.EntryId, entry.ResultsRevision, entry.Results));
+            var saved = await LabAdminService.GetEntryAsync(staff, entry.EntryId);
+            Equal("Corrected by an administrator", saved.Results[0].Result);
+            Equal(null, saved.DateTimeReleased);
+            Check(saved.ResultsRevision != entry.ResultsRevision, "An administrator correction must invalidate the old revision.");
+            Equal(1L, Convert.ToInt64(await ScalarAsync(connection, """
+                SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId = @actor AND Action = 'LaboratoryResultsUpdated' AND EntryId = @entry;
+                """, ("@actor", admin), ("@entry", entry.EntryId))));
         });
         await runner.RunAsync("Settings results: no-op retains release, signatures, revision, rows and all audit history", async () =>
         {
@@ -681,7 +787,8 @@ public static class SettingsWorkflowTests
                 var account = (await LabRequestTests.ReadRowsAsync(connection, "SELECT RoleId, AccountStatus FROM Users WHERE Id = @id;", ("@id", permanent))).Single()!;
                 var originalRole = account["RoleId"]!.GetValue<int>();
                 var originalStatus = account["AccountStatus"]!.GetValue<string>();
-                foreach (var value in dimension == "role" ? new[] { AccountRoles.Administrator, AccountRoles.Mls } : new[] { "Inactive", "Pending" })
+                // An Administrator keeps Settings, so only a role the page rejects proves the revalidation.
+                foreach (var value in dimension == "role" ? new[] { AccountRoles.Mls } : new[] { "Inactive", "Pending" })
                 {
                     var entry = await FixtureAsync(signed: true);
                     var before = await SnapshotAsync(connection, entry.EntryId);

@@ -25,6 +25,30 @@ public static class AdministratorSettingsService
         return await AuditService.CanAccessSettingsAsync(connection, null, actorId);
     }
 
+    /// <summary>Revoking a workstation license and permanently deleting saved records both stay with the seeded accounts
+    /// even though the rest of Settings is shared with administrators.</summary>
+    public static async Task<bool> IsPermanentSuperuserAsync(int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        return await AuditService.IsPermanentSuperuserAsync(connection, null, actorId);
+    }
+
+    /// <summary>The super.admin page carries the license key generator, so it opens for that one account alone.</summary>
+    public static async Task<bool> IsSuperAdminAsync(int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        return await AuditService.IsSuperAdminAsync(connection, null, actorId);
+    }
+
+    public static async Task AuthorizeSuperAdminAsync(int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        await AuditService.AuthorizeSuperAdminAsync(connection, null, actorId);
+    }
+
     public static async Task AuthorizeAsync(int actorId)
     {
         using var connection = new SqliteConnection(AppConfig.ConnectionString);

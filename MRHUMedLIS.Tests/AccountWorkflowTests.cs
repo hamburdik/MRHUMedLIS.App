@@ -119,12 +119,15 @@ public static class AccountWorkflowTests
         });
         await runner.RunAsync("Permanent account: public credential APIs reject reserved identity without querying it", async () =>
         {
-            var user = Draft(); user.Username = "mrhu.superuser";
-            await Throws<InvalidOperationException>(() => DatabaseService.CreateUserAsync(user));
-            await Throws<InvalidOperationException>(() => AccountAdminService.CreateUserAsync(0, user, InitialPassword));
-            await Throws<InvalidOperationException>(() => AccountRecoveryService.CompleteAsync(user.Username, "unused", InitialPassword));
-            await AccountRecoveryService.RequestAsync(user.Username, user.EmailAddress);
-            await AccountRecoveryService.RequestAsync(user.Username);
+            foreach (var reserved in new[] { "mrhu.superuser", "super.admin", "MRHU.SUPERUSER", "SUPER.ADMIN" })
+            {
+                var user = Draft(); user.Username = reserved;
+                await Throws<InvalidOperationException>(() => DatabaseService.CreateUserAsync(user));
+                await Throws<InvalidOperationException>(() => AccountAdminService.CreateUserAsync(0, user, InitialPassword));
+                await Throws<InvalidOperationException>(() => AccountRecoveryService.CompleteAsync(user.Username, "unused", InitialPassword));
+                await AccountRecoveryService.RequestAsync(user.Username, user.EmailAddress);
+                await AccountRecoveryService.RequestAsync(user.Username);
+            }
         });
     }
 

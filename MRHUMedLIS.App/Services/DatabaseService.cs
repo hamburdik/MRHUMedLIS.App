@@ -114,8 +114,39 @@ public static class DatabaseService
         await transaction.CommitAsync();
     }
 
+    /// <summary>The vendor-only identity. It owns the super.admin page, which no other account may open.</summary>
+    public const string SuperAdminUsername = "super.admin";
+
+    private const string SuperAdminSeedHash = "$2a$12$g2Z5wV.dMDwoHCPp2w/vauRuWW35XXeqKmqSHjSXmA78IX.9VBPIG";
+
+    // Databases created before this account existed are upgraded by creating it on start rather than by a schema
+    // migration, so an installed workstation gains the identity without touching any preserved row.
+    public static void EnsurePermanentAccounts()
+    {
+        using var connection = CreateConnection();
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM Users WHERE Username COLLATE BINARY = @username;";
+        command.Parameters.Add("@username", SqliteType.Text, 50).Value = SuperAdminUsername;
+        if (Convert.ToInt32(command.ExecuteScalar()) > 0) return;
+        command.Parameters.Clear();
+        command.CommandText = """
+            INSERT INTO Users (Username, FirstName, LastName, EmailAddress, PasswordHash, RoleId, AccountStatus)
+            SELECT @username, 'MRHU', 'Super Admin', @email, @hash, RoleId, 'Active'
+            FROM Roles WHERE RoleName = @role
+            ON CONFLICT (Username) DO NOTHING;
+            """;
+        command.Parameters.Add("@username", SqliteType.Text, 50).Value = SuperAdminUsername;
+        command.Parameters.Add("@email", SqliteType.Text, 256).Value = SuperAdminUsername + "@local.invalid";
+        command.Parameters.Add("@hash", SqliteType.Text, 100).Value = SuperAdminSeedHash;
+        command.Parameters.Add("@role", SqliteType.Text, 100).Value = AccountRoles.Superuser;
+        if (command.ExecuteNonQuery() != 1)
+            throw new InvalidOperationException("The super.admin account could not be created.");
+    }
+
     internal static bool IsPermanentUsername(string username) =>
-        string.Equals(username, "mrhu.superuser", StringComparison.OrdinalIgnoreCase);
+        string.Equals(username, "mrhu.superuser", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(username, SuperAdminUsername, StringComparison.OrdinalIgnoreCase);
 
     // Operator reset for the --set-password command. Local read access to the DPAPI-protected
     // database key is the authorization, the same boundary as Database/Set-UserPassword.ps1.
