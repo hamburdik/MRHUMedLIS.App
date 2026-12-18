@@ -1,0 +1,25 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="MRHUMedLIS(Package)/MRHUMedLIS(Package).wapproj" Type="25c3558b-9491-449f-84ef-a0c6d4b15db2">
+    <Build Project="false" />
+  </Project>
+  <Project Path="MRHUMedLIS.App/MRHUMedLIS.App.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="*|x86" Project="x86" />
+  </Project>
+  <Project Path="MRHUMedLIS.SessionTests/MRHUMedLIS.SessionTests.csproj">
+    <Platform Solution="*|x64" Project="AnyCPU" />
+    <Platform Solution="*|x86" Project="AnyCPU" />
+  </Project>
+  <Project Path="MRHUMedLIS.Tests/MRHUMedLIS.Tests.csproj">
+    <Platform Solution="*|x64" Project="AnyCPU" />
+    <Platform Solution="*|x86" Project="AnyCPU" />
+  </Project>
+  <Project Path="MRHUMedLIS/MRHUMedLIS.vcxproj" Id="dfc04cd9-13fe-4ec5-81f6-6065fbbf92c7">
+    <Build Project="false" />
+  </Project>
+  <StartupProject Path="MRHUMedLIS.App/MRHUMedLIS.App.csproj" />
+</Solution>
