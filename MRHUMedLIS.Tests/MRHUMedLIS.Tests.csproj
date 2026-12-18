@@ -23,8 +23,12 @@
     <Compile Include="../MRHUMedLIS.App/Services/BackupService.cs" Link="Services/BackupService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/GeneratedReportService.cs" Link="Services/GeneratedReportService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/OverdueAlerts.cs" Link="Services/OverdueAlerts.cs" />
+    <!-- The registry-based Device ID uses the framework copy of Microsoft.Win32.Registry. -->
+    <Compile Include="../MRHUMedLIS.App/Services/LicenseService.cs" Link="Services/LicenseService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/DemoLicense.cs" Link="Services/DemoLicense.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/OverdueMonitor.cs" Link="Services/OverdueMonitor.cs" Condition="Exists('../MRHUMedLIS.App/Services/OverdueMonitor.cs')" />
     <Compile Include="../MRHUMedLIS.App/Services/SqliteDatabase.cs" Link="Services/SqliteDatabase.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/SingleInstance.cs" Link="Services/SingleInstance.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/DatabaseService.cs" Link="Services/DatabaseService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/PasswordCommand.cs" Link="Services/PasswordCommand.cs" Condition="Exists('../MRHUMedLIS.App/Services/PasswordCommand.cs')" />
     <Compile Include="../MRHUMedLIS.App/Models/*.cs" Link="Models/%(Filename)%(Extension)" />

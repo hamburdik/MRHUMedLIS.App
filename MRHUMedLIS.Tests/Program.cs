@@ -9,6 +9,10 @@ using Microsoft.Data.Sqlite;
 
 if (args.Length == 1 && args[0] == "--sqlite")
     return await SqliteMigrationTests.RunAsync();
+if (args.Length == 1 && args[0] == "--instance")
+    return await SingleInstanceTests.RunAsync();
+if (args.Length == 2 && args[0] == "--instance" && args[1] == "child")
+    return SingleInstanceTests.RunChild();
 
 if (args.Length == 1 && args[0] == "--read-configuration")
 {
@@ -27,13 +31,14 @@ if (args.Length == 1 && args[0] is "--sql" or "--hold-write-lock")
 try
 {
     SqliteTestDatabase.Configure();
-    if (args.Length == 1 && args[0] is "--accounts" or "--reports" or "--workbooks" or "--workbook-reports" or "--deletion" or "--backups" or "--settings")
+    if (args.Length == 1 && args[0] is "--accounts" or "--reports" or "--workbooks" or "--workbook-reports" or "--deletion" or "--backups" or "--settings" or "--license")
     {
         var suite = args[0] switch
         {
             "--accounts" => "AccountWorkflowTests", "--reports" => "ReportWorkflowTests",
             "--workbooks" => "WorkbookModelTests", "--deletion" => "DeletionWorkflowTests",
-            "--backups" => "BackupWorkflowTests", "--settings" => "SettingsWorkflowTests", _ => "WorkbookReportTests"
+            "--backups" => "BackupWorkflowTests", "--settings" => "SettingsWorkflowTests",
+            "--license" => "LicenseWorkflowTests", _ => "WorkbookReportTests"
         };
         var method = typeof(LabRequestTests).Assembly.GetType(suite)?.GetMethod("RunAsync");
         if (method is null) { Console.Error.WriteLine($"FAIL missing {suite}"); return 1; }

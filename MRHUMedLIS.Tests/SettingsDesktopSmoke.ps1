@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$AppPath
+    [string]$AppPath,
+    [switch]$OnlyLicensing
 )
 $ErrorActionPreference = 'Stop'
 if (!$AppPath) { $AppPath = Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe' }
@@ -10,8 +11,15 @@ if (!(Test-Path -LiteralPath $OutputDirectory -PathType Container)) { throw 'Out
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
-$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+# BCrypt 4.2.0 ships its net48 assembly as BCrypt-Net-Next.dll, and that build is .NET Standard, so
+# PowerShell 5.1 needs the facade DLLs from the cache before it will hash a fixture password.
+$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Include 'BCrypt.Net-Next.dll','BCrypt-Net-Next.dll' | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
 if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+foreach ($facade in @('System.Runtime.CompilerServices.Unsafe','System.Memory')) {
+    $dependency = Get-ChildItem -Path (Join-Path $env:USERPROFILE ".nuget/packages/$($facade.ToLower())") -Recurse -Filter "$facade.dll" -ErrorAction SilentlyContinue | Where-Object FullName -match 'lib.net4' | Sort-Object FullName -Descending | Select-Object -First 1
+    if (!$dependency) { throw "$facade is not restored in the NuGet cache." }
+    Add-Type -Path $dependency.FullName
+}
 Add-Type -Path $bcryptDll.FullName
 if (!('SettingsDesktop' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -60,11 +68,16 @@ function Use-Window($id) {
         foreach ($candidate in $windows) { if (Find-Id $id $candidate) { return $candidate } }
     } "window containing $id"
 }
+function Try-Focus($element) {
+    # WinUI refuses UIA SetFocus while another process holds the foreground lock, and that says nothing
+    # about whether the window is usable; the native activation and the waits below decide that.
+    try { $element.SetFocus() } catch { }
+}
 function Foreground($target = $window) {
     $handle = [IntPtr]$target.Current.NativeWindowHandle
     Assert ($target.Current.ProcessId -eq $process.Id -or
         [SettingsDesktop]::GetWindow($handle, 4) -eq [IntPtr]$window.Current.NativeWindowHandle) 'Refusing to focus an unrelated window.'
-    $target.SetFocus()
+    Try-Focus $target
     [void][SettingsDesktop]::SetForegroundWindow($handle)
     [void](Wait-For { [SettingsDesktop]::GetForegroundWindow() -eq $handle } 'own window foreground')
 }
@@ -76,6 +89,29 @@ function Scroll-Pattern($control) {
     }
     $outer
 }
+function Scroll-Into-View($control) {
+    # Virtualized result rows report an empty bounding rectangle until their host realizes them, which no
+    # amount of page scrolling achieves; ask the host first, then fall back to stepping the scroll viewer.
+    $item = $null
+    if ($control.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$item) -and $item) {
+        try { $item.ScrollIntoView() } catch { }
+        [void][SettingsDesktop]::DwmFlush()
+        if (!$control.Current.IsOffscreen) { return }
+    }
+    $scroll = Scroll-Pattern $control
+    if (!$scroll) { return }
+    for ($percent = 0; $percent -le 100; $percent += 2) {
+        $before = $scroll.Current.VerticalScrollPercent
+        $scroll.SetScrollPercent(-1, $percent)
+        [void][SettingsDesktop]::DwmFlush()
+        if ([Math]::Abs($before - $percent) -gt 0.5) {
+            [void](Wait-For {
+                !$control.Current.IsOffscreen -or [Math]::Abs($scroll.Current.VerticalScrollPercent - $before) -gt 0.1
+            } ('scroll toward ' + $control.Current.AutomationId))
+        }
+        if (!$control.Current.IsOffscreen) { break }
+    }
+}
 function Focus-Control($control, $target = $window) {
     Assert ($null -ne $control) 'Required control is missing.'
     Foreground $target
@@ -83,27 +119,14 @@ function Focus-Control($control, $target = $window) {
         # Move focus out first; otherwise WinUI may scroll the old focused editor back into view.
         $outside = Find-Id 'AdminSignOutButton' $target
         if ($outside -and $outside.Current.IsEnabled) {
-            $outside.SetFocus()
+            Try-Focus $outside
             [void](Wait-For { $outside.Current.HasKeyboardFocus } 'focus outside settings scroll viewer')
         }
-        $scroll = Scroll-Pattern $control
-        if ($scroll) {
-            for ($percent = 0; $percent -le 100; $percent += 2) {
-                $before = $scroll.Current.VerticalScrollPercent
-                $scroll.SetScrollPercent(-1, $percent)
-                [void][SettingsDesktop]::DwmFlush()
-                if ([Math]::Abs($before - $percent) -gt 0.5) {
-                    [void](Wait-For {
-                        !$control.Current.IsOffscreen -or [Math]::Abs($scroll.Current.VerticalScrollPercent - $before) -gt 0.1
-                    } ('scroll toward ' + $control.Current.AutomationId))
-                }
-                if (!$control.Current.IsOffscreen) { break }
-            }
-        }
+        Scroll-Into-View $control
     }
     [void](Wait-For { !$control.Current.IsOffscreen } ('control visible: ' + $control.Current.AutomationId))
     if ($control.Current.IsKeyboardFocusable) {
-        $control.SetFocus()
+        Try-Focus $control
         [void](Wait-For {
             $focused = [Windows.Automation.AutomationElement]::FocusedElement
             while ($focused) {
@@ -295,11 +318,11 @@ function Find-Entry($patientId) {
 }
 function Confirm-Deletion($text) {
     [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'typed deletion dialog')
-    if ((Find-Name 'Delete permanently').Current.IsEnabled) { throw 'Deletion is enabled before typed confirmation.' }
+    if ((Find-Name 'Delete Permanently').Current.IsEnabled) { throw 'Deletion is enabled before typed confirmation.' }
     Set-Text 'DeletionConfirmInput' 'wrong-confirmation'
-    if ((Find-Name 'Delete permanently').Current.IsEnabled) { throw 'Deletion accepts incorrect confirmation.' }
+    if ((Find-Name 'Delete Permanently').Current.IsEnabled) { throw 'Deletion accepts incorrect confirmation.' }
     Set-Text 'DeletionConfirmInput' $text
-    Invoke-Name 'Delete permanently'
+    Invoke-Name 'Delete Permanently'
     Ready
 }
 function Result-Rows {
@@ -365,12 +388,12 @@ function Load-Correction {
 function Correction-Confirmation($choice) {
     Assert ($choice -in @('Cancel','Save corrections')) 'Unknown result confirmation choice.'
     Invoke-Id 'SaveResultsButton'
-    [void](Wait-For { Find-Name 'Save corrected results?' } 'result correction confirmation')
-    # The native dialog currently labels its primary action "Save results"; accept
-    # the agreed "Save corrections" wording too, never an unrelated confirmation.
-    if ($choice -eq 'Save corrections' -and !(Find-Name 'Save corrections')) { $choice = 'Save results' }
+    [void](Wait-For { Find-Name 'Save Corrected Results?' } 'result correction confirmation')
+    # The dialog labels its primary action "Save Results"; accept the agreed "Save corrections" wording
+    # too, never an unrelated confirmation.
+    if ($choice -eq 'Save corrections' -and !(Find-Name 'Save corrections')) { $choice = 'Save Results' }
     Invoke-Name $choice
-    [void](Wait-For { !(Find-Name 'Save corrected results?') -and (Find-Id 'AdminSignOutButton').Current.IsEnabled } 'result confirmation completed')
+    [void](Wait-For { !(Find-Name 'Save Corrected Results?') -and (Find-Id 'AdminSignOutButton').Current.IsEnabled } 'result confirmation completed')
 }
 function Entry-State([int]$entryId, [switch]$MetadataOnly) {
     $requestMutable = $rowMutable = $signatoryMutable = $audit = ''
@@ -411,6 +434,58 @@ function Assert-SavedValues($expected) {
         }
     }
 }
+function Invoke-LicensingScenario {
+    # Workstation licensing end to end: the About panel, the Device ID + Product ID generator, machine-bound
+    # activation through the license window, and the superuser-only override that returns the PC to trial.
+    $deviceId = (Find-Id 'AboutDeviceIdText').Current.Name
+    Assert ($deviceId -cmatch '^MRHU-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$') "About shows no machine Device ID: $deviceId"
+    Assert ((Find-Id 'AboutProductIdText').Current.Name -ceq 'MRHU-MEDLIS-1') 'About does not show the Product ID.'
+    Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Trial Period') 'An unactivated workstation must read Trial Period.'
+    Invoke-Id 'UseThisWorkstationButton'; Ready
+    Assert ((Get-Text 'LicenseDeviceIdInput') -ceq $deviceId -and (Get-Text 'LicenseProductIdInput') -ceq 'MRHU-MEDLIS-1') 'Use this PC must fill both identifiers.'
+    Invoke-Id 'GenerateLicenseKeyButton'; Ready
+    $licenseKey = Get-Text 'GeneratedLicenseKeyText'
+    Assert ($licenseKey -cmatch '^([0-9A-Z]{4}-){3}[0-9A-Z]{4}$') "Generated key is not four groups of four: $licenseKey"
+    Assert ((Find-Id 'CopyLicenseKeyButton').Current.IsEnabled) 'A generated key must be copyable.'
+    Capture 'license-about.png'
+    Invoke-Id 'OpenActivationButton'
+    Use-Window 'ActivateLicenseButton'
+    Assert ((Find-Id 'DeviceIdText').Current.Name -ceq $deviceId) 'The activation window reports another Device ID.'
+    Assert ((Find-Id 'LicenseBadgeText').Current.Name -ceq 'Not Activated') 'The activation window does not start unactivated.'
+    Set-Text 'LicenseKeyInput' 'ZZZZ-ZZZZ-ZZZZ-ZZZZ'
+    Invoke-Id 'ActivateLicenseButton'
+    [void](Wait-For { (Find-Id 'LicenseStatusText').Current.Name.StartsWith('This license key was not issued') } 'foreign key refused')
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 0) { throw 'A key issued for another machine stored a license.' }
+    Set-Text 'LicenseKeyInput' $licenseKey
+    Invoke-Id 'ActivateLicenseButton'
+    [void](Wait-For { (Find-Id 'LicenseStatusValueText').Current.Name -ceq 'Active' } 'workstation activated')
+    Assert ((Find-Id 'LicenseBadgeText').Current.Name -ceq 'Activated') 'Activation left the badge unchanged.'
+    Capture 'license-activated.png'
+    $sealed = [string](Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';")
+    Assert ($sealed -match '\$2[aby]\$16\$' -and $sealed -notlike ('*' + $licenseKey.Replace('-', '') + '*')) 'Activation must seal a cost-16 hash instead of the key.'
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action='Workstation license activated' AND ActorUserId IS NULL;") -ne 1) { throw 'Activation is not audited before sign-in.' }
+    $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
+    Use-Window 'AdminSignOutButton'; Ready
+    Tab 'UsersTab'; Tab 'SettingsTab'
+    Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Active') 'Settings did not reload the activated license.'
+    Invoke-Id 'RemoveLicenseButton'
+    [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'license removal confirmation')
+    if ((Find-Name 'Remove License').Current.IsEnabled) { throw 'Removal is enabled before typed confirmation.' }
+    Set-Text 'DeletionConfirmInput' 'MRHU-0000-0000-0000'
+    if ((Find-Name 'Remove License').Current.IsEnabled) { throw 'Removal accepts another Device ID.' }
+    Invoke-Name 'Cancel'; Ready
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 1) { throw 'Cancelling removal deleted the license.' }
+    Invoke-Id 'RemoveLicenseButton'
+    [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'license removal retry')
+    Set-Text 'DeletionConfirmInput' $deviceId
+    Invoke-Name 'Remove License'; Ready
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 0) { throw 'The superuser override left the license sealed.' }
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action='Workstation license removed' AND ActorUserId=@id;" @{id=$superuserId}) -ne 1) { throw 'The superuser override is not audited.' }
+    Tab 'UsersTab'; Tab 'SettingsTab'
+    Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Trial Period') 'The override did not return this workstation to the trial clock.'
+    Write-Output 'PASS licensing: Device ID, generated key, machine-bound activation and superuser override.'
+}
+
 try {
     Assert (!(Test-Path -LiteralPath $dataDirectory)) 'Disposable database directory unexpectedly already exists.'
     $ownsDirectory = $true
@@ -506,6 +581,15 @@ FROM (SELECT * FROM ActivityLog WHERE ActorUserId IN (@creator,@verifier) ORDER 
     Assert ((Find-Id 'SettingsTab') -and !(Find-Id 'SettingsTab').Current.IsOffscreen) 'Seeded mrhu.superuser cannot see Settings.'
     Tab 'SettingsTab'
     Capture 'settings-overview.png'
+    if ($OnlyLicensing) {
+        # Licensing needs only a superuser session and the Settings page, so it can be exercised without the
+        # unrelated correction, report-preview and deletion phases that follow it in the full run.
+        Invoke-LicensingScenario
+        Invoke-Id 'AdminSignOutButton'
+        Use-Window 'LoginButton'
+        Write-Output "ARTIFACTS=$runDirectory"
+        return
+    }
     if ((Find-Id 'DeleteUserButton').Current.IsEnabled -or (Find-Id 'DeleteEntryButton').Current.IsEnabled) { throw 'Deletion is enabled without selection.' }
     Assert (!(Find-Id 'LoadEditEntryButton').Current.IsEnabled -and !(Find-Id 'SaveResultsButton').Current.IsEnabled) 'Result load/save is enabled without selection.'
 
@@ -605,7 +689,7 @@ SELECT changes();
     while ($item -and !$item.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) { $item = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($item) }
     $selection.Select()
     Invoke-Id 'ReprintPdfButton'
-    [void](Wait-For { Find-Name 'Not yet released?' } 'corrected entry requires release again')
+    [void](Wait-For { Find-Name 'Not Yet Released?' } 'corrected entry requires release again')
     Invoke-Name 'Yes'
     Use-Window 'SavePdfButton'
     [void](Wait-For { (Find-Id 'SavePdfButton').Current.IsEnabled -and (Find-Id 'ReportStatusText').Current.Name.StartsWith('Review the report') } 'corrected report ready')
@@ -749,6 +833,7 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Scroll-Settings 0
     Invoke-Id 'ResetPdfFolderButton'; Ready
     if ((Get-Text 'PdfFolderText') -ne $oldFolder) { throw 'Desktop default was not restored.' }
+    Invoke-LicensingScenario
     Tab 'ActivityLogTab'
     Set-Text 'ActivitySearchInput' 'settingscreator'
     Invoke-Id 'RefreshActivityButton'; Ready
@@ -792,7 +877,16 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
         $env:MRHUMEDLIS_DATA_DIRECTORY = $originalDirectory
         if ($secret) { $secret.Dispose() }
         $password = $superuserPassword = $hash = $null
-        # Keep screenshots/exports, but never retain disposable login/encryption credentials.
-        if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) { Remove-Item -LiteralPath $dataDirectory -Recurse -Force }
+        # Keep screenshots/exports, but never retain disposable login/encryption credentials. A WebView2 child
+        # can outlive the app and hold files, and a cleanup error must not mask the workflow result it follows.
+        if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) {
+            $cleanup = [Diagnostics.Stopwatch]::StartNew()
+            $removed = $false
+            while (!$removed -and $cleanup.Elapsed.TotalSeconds -lt 20) {
+                try { Remove-Item -LiteralPath $dataDirectory -Recurse -Force -ErrorAction Stop; $removed = $true }
+                catch { Start-Sleep -Milliseconds 500 }
+            }
+            if (!$removed) { Write-Output "CLEANUP_INCOMPLETE=$dataDirectory" }
+        }
     }
 }

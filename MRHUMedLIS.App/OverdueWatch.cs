@@ -39,6 +39,9 @@ public sealed class OverdueWatch : IDisposable
     private OverdueWatch()
     {
         _queue = DispatcherQueue.GetForCurrentThread();
+        // A tray that fails to register must not make the running session unreachable: this window is the only
+        // laboratory session on the workstation, so a second launch still has to find it.
+        Current = this;
         _tipTimer = _queue.CreateTimer();
         _tipTimer.Interval = TimeSpan.FromSeconds(1);
         _tipTimer.Tick += (_, _) => RefreshTip();
@@ -77,7 +80,6 @@ public sealed class OverdueWatch : IDisposable
         OverdueMonitor.OverdueCountChanged += _onCount;
         OverdueMonitor.OverdueEntriesChanged += _onEntries;
         OverdueMonitor.CycleFailed += _onFailure;
-        Current = this;
     }
 
     // The monitor only reports once a minute, so the hover line is reticked here to keep the clock moving.
@@ -129,6 +131,9 @@ public sealed class OverdueWatch : IDisposable
         window.AppWindow.Hide();
         return true;
     }
+
+    /// <summary>Brings the running window forward when another launch is detected. Safe from any thread.</summary>
+    public void PresentFromNewLaunch() => _queue.TryEnqueue(Show);
 
     private void Show()
     {

@@ -39,9 +39,19 @@ public partial class App : Application
             Environment.Exit(Task.Run(() => Services.PasswordCommand.Run(command)).GetAwaiter().GetResult());
         }
 
+        // A second launch must not open another window over the session already on this workstation, so it
+        // wakes the running instance instead. The lease is released when this process ends.
+        if (!Services.SingleInstance.TryClaim())
+        {
+            Services.SingleInstance.SignalRunningInstance();
+            Environment.Exit(0);
+            return;
+        }
+
         // The tray and the overdue monitor belong to the process, not to a signed-in window.
         OverdueWatch.Start();
         _window = new MainWindow();
         _window.Activate();
+        Services.SingleInstance.WatchForShowRequests(() => OverdueWatch.Current?.PresentFromNewLaunch());
     }
 }

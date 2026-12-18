@@ -121,6 +121,82 @@
                     <TextBlock x:Name="ResultEditStatusText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </Border>
+            <Border Background="White" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="System — About and Workstation License" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="A license key is derived from the Device ID and the Product ID, so one key activates only the workstation it was issued for. Send a Device ID to the operator and return the key this page shows, or activate this computer with the license window." FontSize="13" TextWrapping="Wrap"/>
+                    <Border Background="#F3F2F8" CornerRadius="4" Padding="14,10">
+                        <StackPanel Spacing="9">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="Product" FontSize="13"/>
+                                <TextBlock Grid.Column="1" Text="MRHUMedLIS — Malungon RHU Clinical Laboratory" FontWeight="SemiBold"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="Version" FontSize="13"/>
+                                <TextBlock Grid.Column="1" x:Name="AboutVersionText" FontWeight="SemiBold" IsTextSelectionEnabled="True"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="Product ID" FontSize="13"/>
+                                <TextBlock Grid.Column="1" x:Name="AboutProductIdText" FontWeight="SemiBold" IsTextSelectionEnabled="True"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="Computer Name" FontSize="13"/>
+                                <TextBlock Grid.Column="1" x:Name="AboutComputerNameText" FontWeight="SemiBold" IsTextSelectionEnabled="True"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="Device ID (Machine ID)" FontSize="13"/>
+                                <TextBlock Grid.Column="1" x:Name="AboutDeviceIdText" FontWeight="SemiBold" IsTextSelectionEnabled="True"
+                                           AutomationProperties.AutomationId="AboutDeviceIdText"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="License Status" FontSize="13"/>
+                                <TextBlock Grid.Column="1" x:Name="AboutLicenseStatusText" FontWeight="SemiBold"
+                                           AutomationProperties.AutomationId="AboutLicenseStatusText"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="Remaining Days" FontSize="13"/>
+                                <TextBlock Grid.Column="1" x:Name="AboutRemainingDaysText" FontWeight="SemiBold"
+                                           AutomationProperties.AutomationId="AboutRemainingDaysText"/>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <TextBlock Text="Issued / Expires" FontSize="13"/>
+                                <TextBlock Grid.Column="1" x:Name="AboutLicenseTermText" FontWeight="SemiBold" IsTextSelectionEnabled="True"
+                                           AutomationProperties.AutomationId="AboutLicenseTermText"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="Issue a License Key" FontSize="16" FontWeight="SemiBold"/>
+                    <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="LicenseDeviceIdInput" Header="Device ID" PlaceholderText="MRHU-8F2A-91BC-7D30" MaxLength="19"
+                                 FontFamily="Consolas, Cascadia Mono, Segoe UI" TextWrapping="Wrap"
+                                 AutomationProperties.AutomationId="LicenseDeviceIdInput"/>
+                        <TextBox Grid.Column="1" x:Name="LicenseProductIdInput" Header="Product ID" MaxLength="40"
+                                 FontFamily="Consolas, Cascadia Mono, Segoe UI" TextWrapping="Wrap"
+                                 AutomationProperties.AutomationId="LicenseProductIdInput"/>
+                        <Button Grid.Column="2" x:Name="UseThisWorkstationButton" Content="Use this PC" VerticalAlignment="Bottom"
+                                Click="UseThisWorkstationButton_Click"/>
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="GeneratedLicenseKeyText" Header="License Key" IsReadOnly="True" MaxLength="23"
+                                 FontFamily="Consolas, Cascadia Mono, Segoe UI" FontSize="16" CharacterSpacing="160"
+                                 AutomationProperties.AutomationId="GeneratedLicenseKeyText"/>
+                        <Button Grid.Column="1" x:Name="GenerateLicenseKeyButton" Content="Generate" VerticalAlignment="Bottom"
+                                Style="{StaticResource AccentButtonStyle}" Click="GenerateLicenseKeyButton_Click"
+                                AutomationProperties.AutomationId="GenerateLicenseKeyButton"/>
+                        <Button Grid.Column="2" x:Name="CopyLicenseKeyButton" Content="Copy Key" VerticalAlignment="Bottom"
+                                Click="CopyLicenseKeyButton_Click" IsEnabled="False"
+                                AutomationProperties.AutomationId="CopyLicenseKeyButton"/>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="OpenActivationButton" Content="Activate This Workstation…" Click="OpenActivationButton_Click"/>
+                        <Button x:Name="CopyDeviceIdButton" Content="Copy Device ID" Click="CopyDeviceIdButton_Click"/>
+                        <Button x:Name="RemoveLicenseButton" Content="Remove This Workstation's License" Foreground="#A4262C"
+                                Click="RemoveLicenseButton_Click" AutomationProperties.AutomationId="RemoveLicenseButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="LicenseResultText" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="13"
+                               AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="LicenseResultText"/>
+                </StackPanel>
+            </Border>
             <Border Background="White" BorderBrush="#E6B7B7" BorderThickness="1" CornerRadius="6" Padding="18">
                 <StackPanel Spacing="12">
                     <TextBlock Text="Delete saved data" FontSize="19" FontWeight="SemiBold" Foreground="#A4262C"/>

@@ -64,14 +64,49 @@ public sealed partial class MainWindow : Window
         new MainWindow().Activate();
     }
 
-    // The demo notice needs a realized XamlRoot, which the window does not have while it is still activating.
+    // The license notice needs a realized XamlRoot, which the window does not have while it is still activating.
     private async void LicenseNotice_Loaded(object sender, RoutedEventArgs e)
     {
         if (_licenseNoticeShown) return;
         _licenseNoticeShown = true;
-        if (DemoLicense.IsExpired()) await ShowMessageAsync("Demo License Expired", DemoLicense.ExpiredMessage);
-        else if (DemoLicense.IsExpiringSoon()) await ShowMessageAsync("Demo License", DemoLicense.ExpiringMessage);
+        var license = await ReadLicenseAsync("License");
+        if (license is null) return;
+        if (license.Status is LicenseStatus.Expired or LicenseStatus.Invalid) await ShowLicenseRequiredAsync(license);
+        else if (license.Status == LicenseStatus.Trial && DemoLicense.IsExpiringSoon())
+            await ShowMessageAsync("Demo License", DemoLicense.ExpiringMessage);
     }
+
+    /// <summary>
+    /// Reads the license for a UI handler. Verification opens the encrypted database, and an exception that
+    /// escapes an async void method reaches App.OnUnhandledException, which logs it and lets the process die.
+    /// A license that cannot be read must not sign the machine in, so callers stop when this returns null.
+    /// </summary>
+    private async Task<WorkstationLicense?> ReadLicenseAsync(string title)
+    {
+        try { return await Task.Run(LicenseService.ReadAsync); }
+        catch (Exception error)
+        {
+            await ShowMessageAsync(title, "The license for this workstation could not be read.\n\n" + error.Message);
+            return null;
+        }
+    }
+
+    private async Task ShowLicenseRequiredAsync(WorkstationLicense license)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = license.Status == LicenseStatus.Invalid ? "Invalid License" : "License Required",
+            Content = $"{license.Detail}\n\nDevice ID: {license.DeviceId}\nProduct ID: {license.ProductId}\n\n"
+                + $"Contact {DemoLicense.ContactEmail} to obtain a license key for this workstation.",
+            PrimaryButtonText = "Open License Activation",
+            CloseButtonText = "Later",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary) LicenseActivationWindow.Show();
+    }
+
+    private void LoginEmailLink_Click(object sender, RoutedEventArgs e) => LicenseActivationWindow.Show();
 
     private void SetWindowSize(int width, int height)
     {
@@ -171,9 +206,15 @@ public sealed partial class MainWindow : Window
 
     private async void LoginButton_Click(object sender, RoutedEventArgs e)
     {
-        if (DemoLicense.IsExpired())
+        var license = await ReadLicenseAsync("Login");
+        if (license is null)
         {
-            await ShowMessageAsync("Demo License Expired", DemoLicense.ExpiredMessage);
+            RegenerateCaptcha();
+            return;
+        }
+        if (license.Status is LicenseStatus.Expired or LicenseStatus.Invalid)
+        {
+            await ShowLicenseRequiredAsync(license);
             RegenerateCaptcha();
             return;
         }

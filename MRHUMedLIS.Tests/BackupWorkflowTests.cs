@@ -38,7 +38,7 @@ public static class BackupWorkflowTests
         Check(string.Equals(Path.GetDirectoryName(new SqliteConnectionStringBuilder(connection.ConnectionString).DataSource),
             configured, StringComparison.OrdinalIgnoreCase), "Only the wrapper's disposable SQLite database may be used.");
         await connection.OpenAsync();
-        Equal(9L, await ScalarAsync(connection, "PRAGMA user_version;"), "Schema 9 pregnancy, role attribution, entry draft and proper-case patient text including suffix prerequisite");
+        Equal(10L, await ScalarAsync(connection, "PRAGMA user_version;"), "Schema 10 pregnancy, role attribution, entry draft, proper-case patient text and re-prefixed patient ids prerequisite");
         Equal(1L, await ScalarAsync(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='DeletedUserAttribution';"), "Attribution table prerequisite");
         var root = Path.Combine(configured!, "backup-output-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -113,9 +113,15 @@ public static class BackupWorkflowTests
                     ("Random Blood Glucose", "5.0"));
                 await InsertEntry(10006, "LABCLCH", "1980-01-01", "Male", "", "2026-04-01 09:00:00", false,
                     ("Random Blood Glucose", "5.0"));
+                // One unusable date must not cost the laboratory its whole annual filing, so this row is
+                // skipped and reported while every other cell keeps its value.
+                await InsertEntry(10007, "LABIMSER", "31st of Never", "Male", "", "2026-05-01 09:00:00", true,
+                    ("HBsAG", "REACTIVE"));
 
                 var path = Path.Combine(root, "generated-2026.xlsx");
-                await GeneratedReportService.ExportAsync(permanent, 2026, path);
+                var skipped = await GeneratedReportService.ExportAsync(permanent, 2026, path);
+                Equal(1, skipped.Count, "Unusable date row is skipped instead of aborting the year");
+                Equal(10007L, skipped[0], "Skipped entry is identified by id");
                 using var archive = ZipFile.OpenRead(path);
                 using var template = ZipFile.OpenRead(Path.Combine(AppContext.BaseDirectory, "Assets", "GENERATED REPORTS.xlsx"));
                 static byte[] Part(ZipArchive book, string name)
@@ -165,6 +171,8 @@ public static class BackupWorkflowTests
                 Equal("SUM(B7:AK7)", Cell("AL7").Element(Spreadsheet + "f")!.Value, "Original annual formula text");
                 Equal("0", (string?)Cell("AL19").Element(Spreadsheet + "f")!.Attribute("si"), "Shared formula remains shared");
                 Equal("shared", (string?)Cell("AL19").Element(Spreadsheet + "f")!.Attribute("t"), "Shared formula type remains intact");
+                var audited = await RowsAsync(connection, "SELECT Details FROM ActivityLog WHERE Action = 'GeneratedReportExported' ORDER BY Id;");
+                Check(audited[^1]["Details"]!.Contains("1 entries skipped for an invalid birth"), "Skipped entry is named in the audit trail");
                 Equal(1L, await AuditCountAsync(connection, permanent, "GeneratedReportExported"), "Generated report success audit");
                 await RejectAsync(() => GeneratedReportService.ExportAsync(permanent, 2026, path), typeof(IOException), "already exists");
                 Equal(1L, await AuditCountAsync(connection, permanent, "GeneratedReportExported"), "No duplicate audit for rejected overwrite");

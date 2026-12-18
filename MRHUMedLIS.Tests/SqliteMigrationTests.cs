@@ -72,7 +72,7 @@ internal static class SqliteMigrationTests
                 UpgradeVersion4Async(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "version4.db") }.ConnectionString));
             await runner.RunAsync("Migration: patient text and version 7 suffixes normalize once with uppercase III", () =>
                 PatientTextNormalizationAsync(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "proper-case.db") }.ConnectionString));
-            await runner.RunAsync("Migration: version 9 without the signatory suggestions index is repaired once", () =>
+            await runner.RunAsync("Migration: a migrated database without the signatory suggestions index is repaired once", () =>
                 SignatoryChoicesIndexRepairAsync(new SqliteConnectionStringBuilder(settings.ConnectionString) { DataSource = Path.Combine(directory, "signatory-index.db") }.ConnectionString));
             foreach (var invalidForeignKey in new[] { false, true })
                 await runner.RunAsync($"Migration: version 4 {(invalidForeignKey ? "foreign-key validation" : "second ALTER")} failure rolls back both new columns", () =>
@@ -119,6 +119,26 @@ internal static class SqliteMigrationTests
                     catch (SqliteException error) when (error.SqliteErrorCode == 26) { return; }
                     throw new TestFailure("Database was readable without the correct encryption key.");
                 });
+            await runner.RunAsync("Migration: patient ids issued under the old laboratory prefix are renumbered", () =>
+            {
+                var legacy = new SqliteConnectionStringBuilder
+                {
+                    DataSource = Path.Combine(directory, "legacy-prefix.db"), Password = password,
+                    ForeignKeys = true, Pooling = false,
+                };
+                CreateLegacyFixtureAsync(legacy.ConnectionString, 9).GetAwaiter().GetResult();
+                using var connection = new SqliteConnection(legacy.ConnectionString);
+                connection.Open();
+                using (var seed = connection.CreateCommand())
+                {
+                    seed.CommandText = "UPDATE laboratoryrequest SET PatientId = 'MSHC-LABCLCH-00023-00003' WHERE EntryId = 321;";
+                    seed.ExecuteNonQuery();
+                }
+                SqliteDatabase.Initialize(legacy.ConnectionString);
+                AssertScalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE substr(PatientId, 1, 5) = 'MSHC-';", 0);
+                AssertScalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId = 321 AND PatientId = 'MRHU-LABCLCH-00023-00003';", 1);
+                AssertScalar(connection, "PRAGMA user_version;", 10);
+            });
             await runner.RunAsync("DB Browser: installed SQLCipher engine opens the app database with SQLCipher 4 defaults", () =>
                 CheckDbBrowserCompatibility(path, password));
         }
@@ -551,7 +571,7 @@ internal static class SqliteMigrationTests
         var currentSchema = QuerySnapshot(connection, "SELECT rowid, * FROM sqlite_schema ORDER BY name;");
         SqliteDatabase.Initialize(connectionString);
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 9);
+        AssertScalar(connection, "PRAGMA user_version;", 10);
         // The same value as after the migration: a current database with the index writes no schema at all.
         AssertScalar(connection, "PRAGMA schema_version;", schemaVersion + 5);
         AssertSnapshot(currentData, Snapshot(connection, includeRetentionTables: true));
@@ -570,7 +590,7 @@ internal static class SqliteMigrationTests
             UPDATE laboratoryrequest SET PatientName='LEGACY PATIENT' WHERE EntryId=321;
             """);
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 9);
+        AssertScalar(connection, "PRAGMA user_version;", 10);
         AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE EntryId=322;", "Maria Luisa Del Cruz Dela Cruz III");
         AssertText(connection, "SELECT FirstName FROM laboratoryrequest WHERE EntryId=322;", "Maria Luisa");
         AssertText(connection, "SELECT MiddleName FROM laboratoryrequest WHERE EntryId=322;", "Del Cruz");
@@ -599,7 +619,7 @@ internal static class SqliteMigrationTests
         }
     }
 
-    // Only a version 9 database that carries the signatory suggestions index counts as current: without it SQLite
+    // Only a current-version database that carries the signatory suggestions index counts as migrated: without it SQLite
     // copies signature images into the suggestions sorter, so the upgrade must be able to add the index alone.
     private static async Task SignatoryChoicesIndexRepairAsync(string connectionString)
     {
@@ -619,7 +639,7 @@ internal static class SqliteMigrationTests
         SqliteDatabase.Initialize(connectionString);
         AssertScalar(connection, "SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name='IX_LaboratoryRequestSignatoryChoices';", 1);
         AssertText(connection, "SELECT PatientName FROM laboratoryrequest WHERE PatientId='index-fixture';", "Upper Case");
-        AssertScalar(connection, "PRAGMA user_version;", 9);
+        AssertScalar(connection, "PRAGMA user_version;", 10);
         using var integrity = new SqliteCommand("PRAGMA integrity_check;", connection);
         if (!Equals(integrity.ExecuteScalar(), "ok")) throw new TestFailure("Signatory index repair left a damaged database.");
     }
@@ -666,11 +686,11 @@ internal static class SqliteMigrationTests
         await CreateLegacyFixtureAsync(connectionString, 3);
         using var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync();
-        Execute(connection, "PRAGMA user_version=10;");
+        Execute(connection, "PRAGMA user_version=11;");
         var data = Snapshot(connection);
         var schema = QuerySnapshot(connection, "SELECT * FROM sqlite_schema ORDER BY name;");
         SqliteDatabase.Initialize(connectionString);
-        AssertScalar(connection, "PRAGMA user_version;", 10);
+        AssertScalar(connection, "PRAGMA user_version;", 11);
         AssertSnapshot(data, Snapshot(connection));
         AssertSnapshot(schema, QuerySnapshot(connection, "SELECT * FROM sqlite_schema ORDER BY name;"));
     }
@@ -858,7 +878,7 @@ internal static class SqliteMigrationTests
         using var restored = new SqliteConnection(connectionString);
         await restored.OpenAsync();
         AssertScalar(restored, "PRAGMA foreign_keys;", foreignKeys);
-        AssertScalar(restored, "PRAGMA user_version;", fail ? 2 : 9);
+        AssertScalar(restored, "PRAGMA user_version;", fail ? 2 : 10);
     }
 
     private static string SchemaObjects(SqliteConnection connection) =>
@@ -976,7 +996,7 @@ internal static class SqliteMigrationTests
 
     private static void AssertVersion5Schema(SqliteConnection connection)
     {
-        AssertScalar(connection, "PRAGMA user_version;", 9);
+        AssertScalar(connection, "PRAGMA user_version;", 10);
         AssertRetentionSchema(connection);
         AssertVersion5Columns(connection);
         AssertVersion5Constraints(connection);

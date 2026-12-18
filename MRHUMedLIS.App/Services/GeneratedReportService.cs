@@ -68,7 +68,8 @@ public static class GeneratedReportService
         public List<(string Test, string Result)> Results { get; } = [];
     }
 
-    public static async Task ExportAsync(int actorId, int year, string destination)
+    /// <summary>Writes the annual workbook and returns the entry ids skipped for an unusable date.</summary>
+    public static async Task<IReadOnlyList<long>> ExportAsync(int actorId, int year, string destination)
     {
         if (year is < 1900 or > 9999) throw new ArgumentOutOfRangeException(nameof(year), "Select a report year from 1900 through 9999.");
         using var connection = new SqliteConnection(AppConfig.ConnectionString);
@@ -83,15 +84,22 @@ public static class GeneratedReportService
         var published = false;
         try
         {
-            var counts = await ReadCountsAsync(connection, transaction, year);
+            var (counts, invalid) = await ReadCountsAsync(connection, transaction, year);
             File.Copy(template, temporary, overwrite: false);
             ownsTemporary = true;
             WriteCounts(temporary, counts);
             File.Move(temporary, target, overwrite: false);
             ownsTemporary = false;
             published = true;
-            await AuditService.RecordAsync(connection, transaction, actorId, "GeneratedReportExported", details: $"Report year: {year}");
+            // One unusable date row must not cost the laboratory its whole annual filing, so the skips are
+            // counted and named in the audit trail instead of aborting the export.
+            var skipped = invalid.Count == 0 ? string.Empty
+                : $" • {invalid.Count} entries skipped for an invalid birth or collection date: "
+                + string.Join(", ", invalid.Take(25)) + (invalid.Count > 25 ? " …" : string.Empty);
+            await AuditService.RecordAsync(connection, transaction, actorId, "GeneratedReportExported",
+                details: $"Report year: {year}{skipped}");
             await transaction.CommitAsync();
+            return invalid;
         }
         catch (Exception error)
         {
@@ -108,9 +116,11 @@ public static class GeneratedReportService
         }
     }
 
-    private static async Task<long[,,]> ReadCountsAsync(SqliteConnection connection, SqliteTransaction transaction, int year)
+    private static async Task<(long[,,] Counts, List<long> Invalid)> ReadCountsAsync(
+        SqliteConnection connection, SqliteTransaction transaction, int year)
     {
         var counts = new long[77, 12, 3];
+        var invalid = new List<long>();
         using var command = new SqliteCommand("""
             SELECT r.EntryId, r.DateOfBirth, r.DateTimeReceived, r.Sex, r.PregnancyStatus, r.LaboratoryCode,
                 t.Test, t.Result
@@ -127,12 +137,12 @@ public static class GeneratedReportService
             var id = reader.GetInt64(0);
             if (current is null || current.Id != id)
             {
-                if (current is not null) AddEntry(counts, current);
+                if (current is not null) AddEntry(counts, invalid, current);
                 current = new ReportEntry
                 {
                     Id = id,
-                    BirthDate = ParseDate(reader.GetString(1)),
-                    Received = ParseDate(reader.GetString(2)),
+                    BirthDate = ReadDate(reader, 1),
+                    Received = ReadDate(reader, 2),
                     Sex = reader.GetString(3),
                     PregnancyStatus = reader.GetString(4),
                     LaboratoryCode = reader.GetString(5)
@@ -140,16 +150,22 @@ public static class GeneratedReportService
             }
             current.Results.Add((reader.GetString(6), reader.GetString(7)));
         }
-        if (current is not null) AddEntry(counts, current);
-        return counts;
+        if (current is not null) AddEntry(counts, invalid, current);
+        return (counts, invalid);
     }
 
-    private static DateTime ParseDate(string value) => DateTime.Parse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+    // Request dates are NOT NULL text, so an unparseable value becomes default and AddEntry skips that entry.
+    private static DateTime ReadDate(SqliteDataReader reader, int ordinal) =>
+        DateTime.TryParse(reader.GetString(ordinal), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var value)
+            ? value : default;
 
-    private static void AddEntry(long[,,] counts, ReportEntry entry)
+    private static void AddEntry(long[,,] counts, List<long> invalid, ReportEntry entry)
     {
         if (entry.BirthDate == default || entry.Received == default || entry.BirthDate.Date > entry.Received.Date)
-            throw new InvalidDataException($"Laboratory entry {entry.Id} has an invalid birth or collection date and cannot be included in the generated report.");
+        {
+            invalid.Add(entry.Id);
+            return;
+        }
         var age = entry.Received.Year - entry.BirthDate.Year;
         if (entry.BirthDate.Date.AddYears(age) > entry.Received.Date) age--;
         var ageColumn = age <= 11 ? 0 : age <= 17 ? 1 : 2;

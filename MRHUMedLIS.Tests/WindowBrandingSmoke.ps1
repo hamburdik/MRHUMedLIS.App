@@ -163,7 +163,14 @@ try {
         } 'registration roles loaded' 60)
         $roles.Collapse()
         Invoke-Id 'CancelButton'; Use-Window 'LoginButton'
-        $bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Filter BCrypt.Net-Next.dll | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+        # BCrypt 4.2.0 ships its net48 assembly as BCrypt-Net-Next.dll, and that build is .NET Standard, so
+        # PowerShell 5.1 needs the facade DLLs from the cache before it will hash a fixture password.
+        foreach ($facade in @('System.Runtime.CompilerServices.Unsafe','System.Memory')) {
+            $dependency = Get-ChildItem -Path (Join-Path $env:USERPROFILE ".nuget/packages/$($facade.ToLower())") -Recurse -Filter "$facade.dll" -ErrorAction SilentlyContinue | Where-Object FullName -match 'lib.net4' | Sort-Object FullName -Descending | Select-Object -First 1
+            if (!$dependency) { throw "$facade is not restored in the NuGet cache." }
+            Add-Type -Path $dependency.FullName
+        }
+        $bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Include 'BCrypt.Net-Next.dll','BCrypt-Net-Next.dll' | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
         if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
         Add-Type -Path $bcryptDll.FullName
         $password = 'Brand!26-' + [Guid]::NewGuid().ToString('N')

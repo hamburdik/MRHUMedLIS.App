@@ -6,10 +6,10 @@ namespace MRHUMedLIS.App.Services;
 public static class SqliteDatabase
 {
     /// <summary>The schema layout this build expects; larger versions belong to newer builds.</summary>
-    private const int SchemaVersion = 9;
+    private const int SchemaVersion = 10;
 
     /// <summary>
-    /// A version 9 database is current only once it carries the signatory suggestions index. Without that index
+    /// A database at the expected version is current only once it carries the signatory suggestions index. Without that index
     /// SQLite copies whole signatory records, signature images included, into every sorter and ephemeral table,
     /// which made the report preview decrypt hundreds of megabytes before it could list the names.
     /// </summary>
@@ -98,6 +98,7 @@ public static class SqliteDatabase
                 command.ExecuteNonQuery();
             }
             NormalizePatientText(command);
+            RenumberLegacyPatientIds(command);
             command.CommandText = """
                 CREATE INDEX IF NOT EXISTS IX_ActivityLog_EntryId_Action ON ActivityLog (EntryId, Action);
                 CREATE INDEX IF NOT EXISTS IX_LaboratoryRequestSignatoryChoices
@@ -110,7 +111,7 @@ public static class SqliteDatabase
                 if (violations.Read())
                     throw new InvalidOperationException("The laboratory database migration would leave invalid foreign keys.");
             }
-            command.CommandText = "PRAGMA user_version = 9;";
+            command.CommandText = $"PRAGMA user_version = {SchemaVersion};";
             command.ExecuteNonQuery();
             transaction.Commit();
         }
@@ -121,6 +122,21 @@ public static class SqliteDatabase
             command.CommandText = foreignKeys == 0 ? "PRAGMA foreign_keys = OFF;" : "PRAGMA foreign_keys = ON;";
             command.ExecuteNonQuery();
         }
+    }
+
+    /// <summary>
+    /// Re-prefixes patient ids issued before the laboratory was renamed so one patient carries one identifier
+    /// format. The numeric tail comes from the unique entry id, so a rewritten id cannot collide with an existing
+    /// one. Released reports and audit lines keep the text they were issued with, which is why this is not a
+    /// general find-and-replace over stored strings.
+    /// </summary>
+    private static void RenumberLegacyPatientIds(SqliteCommand command)
+    {
+        command.CommandText = """
+            UPDATE laboratoryrequest SET PatientId = 'MRHU-' || substr(PatientId, 6)
+            WHERE substr(PatientId, 1, 5) = 'MSHC-';
+            """;
+        command.ExecuteNonQuery();
     }
 
     private static void NormalizePatientText(SqliteCommand command)
