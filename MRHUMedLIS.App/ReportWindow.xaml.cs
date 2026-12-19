@@ -42,6 +42,8 @@ public sealed partial class ReportWindow : Window
     private bool _pdfSavedHere;
     private ReportDocument _document = new();
     private bool _editing;
+    /// <summary>Whether the signed in account may edit report fields at all, which only super.admin may.</summary>
+    private bool _canEditFields;
     private string _editState = string.Empty;
     private bool _renderPending;
     private DispatcherQueueTimer? _renderTimer;
@@ -69,6 +71,8 @@ public sealed partial class ReportWindow : Window
     public ReportWindow(int actorId, int entryId)
     {
         InitializeComponent();
+        DrawerWidthSlider.ValueChanged += (_, args) => SetDrawerWidth(args.NewValue);
+        DrawerWidthSlider.Value = FieldDrawer.Width;
         WindowBranding.Apply(this, "PDF Preview");
         _actorId = actorId;
         _entryId = entryId;
@@ -109,6 +113,10 @@ public sealed partial class ReportWindow : Window
                 ReportBrowser.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 ReportBrowser.CoreWebView2.NavigationStarting += (_, args) => args.Cancel = args.Uri != "about:blank" && args.Uri != _reportUri;
                 ReportBrowser.CoreWebView2.NewWindowRequested += (_, args) => args.Handled = true;
+                // Editing the printed fields is kept with the vendor account, so no other operator is offered the toggle.
+                _canEditFields = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(_actorId));
+                if (_closed) return;
+                EditFieldsToggle.Visibility = _canEditFields ? Visibility.Visible : Visibility.Collapsed;
                 await LoadSignatoriesAsync();
                 await DecideVerifierAsync();
                 await LoadDocumentAsync();
@@ -661,7 +669,7 @@ public sealed partial class ReportWindow : Window
     }
 
     /// <summary>Renders the document into the preview. The exported sheet uses the same document without the edit chrome.</summary>
-    private async Task RenderPreviewAsync(LabEntryRecord entry, bool editable)
+    private async Task RenderPreviewAsync(LabEntryRecord entry, bool editable, bool remeasure = true)
     {
         _document.Signatories.IncludeValidator = _includeVerifier;
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -685,6 +693,8 @@ public sealed partial class ReportWindow : Window
             }
             // The page now shows these values, so a value read back from it is only a change when it differs.
             _renderedValues = rendered;
+            if (editable && remeasure) await MeasureHalfSheetAsync(entry);
+            if (editable) await PositionHalfSheetRuleAsync();
         }
         finally { ReportBrowser.CoreWebView2.NavigationCompleted -= Loaded; }
     }
@@ -712,7 +722,7 @@ public sealed partial class ReportWindow : Window
     private void SetControlsEnabled(bool enabled)
     {
         SavePdfButton.IsEnabled = PrintReportButton.IsEnabled = enabled && _ready;
-        EditFieldsToggle.IsEnabled = enabled && _ready;
+        EditFieldsToggle.IsEnabled = enabled && _ready && _canEditFields;
         var editing = enabled && _signatoriesLoaded;
         ApplySignatoriesButton.IsEnabled = IncludeVerifierInput.IsEnabled = editing;
         foreach (var editor in _editors)

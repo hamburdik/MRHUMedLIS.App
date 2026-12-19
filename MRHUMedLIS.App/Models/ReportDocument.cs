@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 
 namespace MRHUMedLIS.App.Models;
@@ -11,6 +12,8 @@ namespace MRHUMedLIS.App.Models;
 public sealed class ReportDocument
 {
     public const string SignatoryPrefix = "footer.signatory.";
+    /// <summary>How long the wording of one printed caption may be.</summary>
+    public const int MaxCaptionLength = 60;
 
     public string TemplateId { get; set; } = string.Empty;
     public int RecordId { get; set; }
@@ -21,10 +24,46 @@ public sealed class ReportDocument
     public List<ReportTableRow> TableRows { get; set; } = [];
     public ReportSignatories Signatories { get; set; } = new();
     public bool AutoFlagging { get; set; } = true;
+    /// <summary>How the text of one field prints, for the fields the operator restyled. Keyed like the values.</summary>
+    public Dictionary<string, ReportFieldStyle> FieldStyles { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// The wording the operator chose for a printed caption, such as the heading of a column or the label of a
+    /// patient field. Keyed like <see cref="ReportLabelStyles"/>, so a caption keeps its identity when it is renamed.
+    /// </summary>
+    public Dictionary<string, string> CaptionTexts { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// The first printed unit that falls beyond the half of the long bond sheet, empty when the report fits. The
+    /// preview measures it, so the exported sheet can colour the overflow and draw the cut line without any script.
+    /// </summary>
+    public string HalfSheetFrom { get; set; } = string.Empty;
 
     /// <summary>How many fields were changed by hand after the document was loaded.</summary>
     [JsonIgnore]
     public int OverrideCount => BuiltInOverrides.Count + Signatories.Overrides.Count;
+
+    /// <summary>How many fields print in a typeface the operator chose instead of the one the sheet was designed with.</summary>
+    [JsonIgnore]
+    public int StyledFieldCount => FieldStyles.Count(pair => !pair.Value.IsEmpty);
+
+    /// <summary>How many captions print a wording the operator typed instead of the one the sheet was designed with.</summary>
+    [JsonIgnore]
+    public int CaptionEditCount => CaptionTexts.Count;
+
+    /// <summary>The wording a caption prints: the typed one when there is one, otherwise the sheet's own.</summary>
+    public string CaptionText(string key, string fallback)
+        => CaptionTexts.TryGetValue(key, out var text) && !string.IsNullOrWhiteSpace(text) ? text : fallback;
+
+    /// <summary>Records the wording of a caption. Wording it as the sheet does, or not at all, is no edit at all.</summary>
+    public void SetCaptionText(string key, string text, string fallback)
+    {
+        text = (text ?? string.Empty).Trim();
+        if (text.Length == 0 || text == fallback) CaptionTexts.Remove(key);
+        else CaptionTexts[key] = text;
+    }
+
+    public void ResetCaptionText(string key) => CaptionTexts.Remove(key);
+
+    public void ResetAllCaptionTexts() => CaptionTexts.Clear();
 
     /// <summary>The value the saved laboratory request carries for a built-in field.</summary>
     public string BaseValue(string key) => BuiltInValues.TryGetValue(key, out var value) ? value : string.Empty;
@@ -66,6 +105,43 @@ public sealed class ReportDocument
         Signatories.Overrides.Clear();
     }
 
+    /// <summary>
+    /// The style a printed value carries: its own when one was set, otherwise the style of the whole test row it
+    /// belongs to, so one choice can format a row without writing it into every cell. A caption that has none of
+    /// its own takes the style of its group, so one choice can format every heading or band.
+    /// </summary>
+    public ReportFieldStyle? ResolveStyle(string key)
+    {
+        if (FieldStyles.TryGetValue(key, out var exact) && !exact.IsEmpty) return exact;
+        for (var group = ReportLabelStyles.Parent(key); group is not null; group = ReportLabelStyles.Parent(group))
+            if (FieldStyles.TryGetValue(group, out var shared) && !shared.IsEmpty) return shared;
+        var row = RowStyleKey(key);
+        if (row is not null && FieldStyles.TryGetValue(row, out var whole) && !whole.IsEmpty) return whole;
+        return null;
+    }
+
+    public void SetStyle(string key, ReportFieldStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        if (style.IsEmpty) FieldStyles.Remove(key);
+        else FieldStyles[key] = style;
+    }
+
+    public void ResetStyle(string key) => FieldStyles.Remove(key);
+
+    public void ResetAllStyles() => FieldStyles.Clear();
+
+    /// <summary>Drops the measured overflow marker, so the next preview measures the report again.</summary>
+    public void ResetHalfSheet() => HalfSheetFrom = string.Empty;
+
+    /// <summary>The row-wide style key of one cell of a test row, or null when the key is not a table cell.</summary>
+    private static string? RowStyleKey(string key)
+    {
+        if (!key.StartsWith("row.", StringComparison.Ordinal)) return null;
+        var dot = key.IndexOf('.', "row.".Length);
+        return dot < 0 ? key : key[..dot];
+    }
+
     public string CustomValue(CustomFieldDef definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -97,6 +173,71 @@ public sealed class ReportDocument
         if (part is not ("name" or "credentials" or "license")) return false;
         signatoryKey = role + "." + part;
         return true;
+    }
+}
+
+/// <summary>
+/// How one report field prints: the typeface choices an operator made for its text. Every property is optional,
+/// and only the listed fonts, sizes and colours can be stored, so a document can never carry free text into the
+/// style of the printed sheet.
+/// </summary>
+public sealed class ReportFieldStyle
+{
+    public const double MinSizePt = 5;
+    public const double MaxSizePt = 30;
+
+    /// <summary>The families the sheet offers, all of them installed with Windows.</summary>
+    public static readonly IReadOnlyList<string> FontFamilies =
+        ["Segoe UI", "Arial", "Times New Roman", "Georgia", "Calibri", "Tahoma", "Verdana", "Courier New"];
+
+    public static readonly IReadOnlyList<double> FontSizesPt = [6, 7, 8, 8.5, 9, 9.5, 10, 11, 12, 14, 16, 18, 20, 24, 28];
+
+    public static readonly IReadOnlyList<(string Label, string Hex)> Colors =
+    [
+        ("Black", "#111111"), ("Red", "#D11A1A"), ("Blue", "#004ED6"), ("Green", "#107C41"),
+        ("Purple", "#493D85"), ("Maroon", "#7A1F1F"), ("Grey", "#4A5361"), ("Orange", "#B26A00")
+    ];
+
+    public string? FontFamily { get; set; }
+    public double? FontSizePt { get; set; }
+    public bool? Bold { get; set; }
+    public bool? Italic { get; set; }
+    public string? ColorHex { get; set; }
+
+    /// <summary>Whether the field prints with the sheet's own design.</summary>
+    [JsonIgnore]
+    public bool IsEmpty => string.IsNullOrEmpty(FontFamily) && FontSizePt is null && Bold is null
+        && Italic is null && string.IsNullOrEmpty(ColorHex);
+
+    public ReportFieldStyle Copy() => new()
+    {
+        FontFamily = FontFamily, FontSizePt = FontSizePt, Bold = Bold, Italic = Italic, ColorHex = ColorHex
+    };
+
+    /// <summary>The reason this style cannot print, or null when every property is one the sheet offers.</summary>
+    public string? Validate()
+    {
+        if (!string.IsNullOrEmpty(FontFamily) && !FontFamilies.Contains(FontFamily)) return "Choose one of the listed fonts.";
+        if (FontSizePt is { } size && (size < MinSizePt || size > MaxSizePt || double.IsNaN(size) || double.IsInfinity(size)))
+            return $"A font size is between {MinSizePt.ToString("0.#", CultureInfo.InvariantCulture)} and " +
+                $"{MaxSizePt.ToString("0.#", CultureInfo.InvariantCulture)} pt.";
+        if (!string.IsNullOrEmpty(ColorHex)
+            && !Colors.Any(color => color.Hex.Equals(ColorHex, StringComparison.OrdinalIgnoreCase)))
+            return "Choose one of the listed colours.";
+        return null;
+    }
+
+    /// <summary>The declarations written into the sheet, empty when the field prints as designed.</summary>
+    public string ToCss()
+    {
+        if (Validate() is not null) return string.Empty;
+        var parts = new List<string>(5);
+        if (!string.IsNullOrEmpty(FontFamily)) parts.Add("font-family:'" + FontFamily + "'");
+        if (FontSizePt is { } size) parts.Add("font-size:" + size.ToString("0.#", CultureInfo.InvariantCulture) + "pt");
+        if (Bold is { } bold) parts.Add("font-weight:" + (bold ? "bold" : "normal"));
+        if (Italic is { } italic) parts.Add("font-style:" + (italic ? "italic" : "normal"));
+        if (!string.IsNullOrEmpty(ColorHex)) parts.Add("color:" + ColorHex.ToLowerInvariant());
+        return string.Join(";", parts);
     }
 }
 

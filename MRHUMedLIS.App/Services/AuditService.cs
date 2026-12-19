@@ -52,10 +52,11 @@ public static class AuditService
         return Convert.ToInt64(await command.ExecuteScalarAsync()) == 1;
     }
 
-    public static async Task AuthorizeSuperAdminAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
+    public static async Task AuthorizeSuperAdminAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId,
+        string operation = "open the super.admin page")
     {
         if (!await IsSuperAdminAsync(connection, transaction, actorId))
-            throw new InvalidOperationException("Only the active super.admin account may open the super.admin page.");
+            throw new InvalidOperationException($"Only the active super.admin account may {operation}.");
     }
 
     public static async Task<string> AuthorizeAdministratorAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)

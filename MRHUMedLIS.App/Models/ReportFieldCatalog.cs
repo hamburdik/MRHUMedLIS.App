@@ -81,6 +81,10 @@ public static class ReportFieldCatalog
     public static IEnumerable<ReportFieldDescriptor> InSection(string section) =>
         All.Where(field => field.Section == section);
 
+    /// <summary>The wording the sheet uses for one field, so the renderer and the drawer name it alike.</summary>
+    public static string Label(string key) =>
+        All.FirstOrDefault(field => field.Key == key)?.Label ?? key;
+
     /// <summary>A document that carries the saved values of one laboratory request and nothing else.</summary>
     public static ReportDocument CreateBase(LabEntryRecord entry)
     {

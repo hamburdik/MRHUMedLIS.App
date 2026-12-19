@@ -9,11 +9,14 @@ namespace MRHUMedLIS.App.Services;
 /// template, so every later report of that type starts with them, while the edits of one request are stored
 /// with that request, so its printed and exported reports stay reproducible. The saved laboratory rows are
 /// never rewritten: a document only records what a user changed on top of them.
+/// Reading a document is open to laboratory staff, so a printed report carries the stored edits for everyone;
+/// only the active super.admin account may write one.
 /// </summary>
 public static class ReportDocumentService
 {
     private const string TemplateKeyPrefix = "ReportTemplate:";
     private const string DocumentKeyPrefix = "ReportDocument:";
+    private const string ReportEditingOperation = "edit the fields of a laboratory report";
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = false };
 
@@ -64,6 +67,10 @@ public static class ReportDocumentService
         if (stored.TableRows.Count > 0) document.TableRows = stored.TableRows;
         document.Signatories.Overrides = new Dictionary<string, string>(stored.Signatories.Overrides, StringComparer.Ordinal);
         document.AutoFlagging = stored.AutoFlagging;
+        document.FieldStyles = new Dictionary<string, ReportFieldStyle>(stored.FieldStyles, StringComparer.Ordinal);
+        document.CaptionTexts = new Dictionary<string, string>(stored.CaptionTexts, StringComparer.Ordinal);
+        // The overflow marker is a measurement of the printed sheet, so an unrecognisable one is simply remeasured.
+        document.HalfSheetFrom = stored.HalfSheetFrom.Length > 60 ? string.Empty : stored.HalfSheetFrom;
         return document;
     }
 
@@ -76,11 +83,12 @@ public static class ReportDocumentService
         using var connection = new SqliteConnection(AppConfig.ConnectionString);
         await connection.OpenAsync();
         using var transaction = connection.BeginTransaction(deferred: false);
-        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, ReportEditingOperation);
         await WriteAsync(connection, transaction, DocumentKeyPrefix + document.RecordId, Serialize(document));
         await AuditService.RecordAsync(connection, transaction, actorId, "LaboratoryReportDocumentUpdated",
             entryId: document.RecordId,
             details: $"Report document saved for {document.TemplateId}: {document.OverrideCount} edited field(s), " +
+                $"{document.StyledFieldCount} restyled field(s), {document.CaptionEditCount} reworded caption(s), " +
                 $"{document.CustomFieldDefs.Count} custom field(s), {document.TableRows.Count} table row(s).");
         await transaction.CommitAsync();
     }
@@ -102,7 +110,7 @@ public static class ReportDocumentService
         using var connection = new SqliteConnection(AppConfig.ConnectionString);
         await connection.OpenAsync();
         using var transaction = connection.BeginTransaction(deferred: false);
-        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, ReportEditingOperation);
         await WriteAsync(connection, transaction, TemplateKeyPrefix + templateId, SerializeTemplate(definitions));
         await AuditService.RecordAsync(connection, transaction, actorId, "LaboratoryReportTemplateUpdated",
             details: $"Custom fields for {templateId}: {string.Join(", ", definitions.Select(definition => definition.Label))}");
@@ -152,6 +160,23 @@ public static class ReportDocumentService
             if (row.Test.Length > 200 || row.Result.Length > 200 || row.ReferenceRange.Length > 1000)
                 return "A test row exceeds its field length limit.";
             if (row.Flag.Length > 10) return "A flag may contain up to 10 characters.";
+        }
+        // A style is the one part of a document whose value ends up in the sheet's own declarations, so only the
+        // fonts, sizes and colours the drawer offers may be stored.
+        foreach (var (key, style) in document.FieldStyles)
+        {
+            if (key.Length > 120) return "A styled field is named too long to store.";
+            var styleError = style.Validate();
+            if (styleError is not null) return $"The text style of {key} cannot print: {styleError}";
+        }
+        if (document.HalfSheetFrom.Length > 60) return "The half-sheet marker of the report is not usable.";
+        // A caption is the sheet's own wording, so only a caption the sheet prints may be reworded, and only as far
+        // as the room the sheet lays out for a label.
+        foreach (var (key, text) in document.CaptionTexts)
+        {
+            if (!ReportLabelStyles.IsLabel(key) || key.Length > 120) return "A reworded caption is not one the sheet prints.";
+            if (text.Length > ReportDocument.MaxCaptionLength)
+                return $"The wording of {key} may contain up to {ReportDocument.MaxCaptionLength} characters.";
         }
         return null;
     }
