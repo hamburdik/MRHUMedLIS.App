@@ -18,7 +18,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
                 <Image Source="Assets/MALUNGON.png" Width="54" Height="54" AutomationProperties.Name="Malungon seal"/>
                 <StackPanel Grid.Column="1" Spacing="3">
-                    <TextBlock Text="Laboratory Administrator" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                    <TextBlock x:Name="AdminHeaderText" Text="Laboratory Administrator" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                     <TextBlock x:Name="AdminIdentityText" FontSize="13"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">

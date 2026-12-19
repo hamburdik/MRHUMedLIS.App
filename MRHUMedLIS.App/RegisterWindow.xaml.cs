@@ -12,7 +12,7 @@ public sealed partial class RegisterWindow : Window
     public RegisterWindow()
     {
         InitializeComponent();
-        WindowBranding.Apply(this, "Create Account");
+        WindowBranding.Apply(this, "register");
         AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = 460, Height = 760 });
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
         {

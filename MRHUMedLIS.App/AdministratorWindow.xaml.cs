@@ -25,9 +25,14 @@ public sealed partial class AdministratorWindow : Window
     public AdministratorWindow(User user)
     {
         InitializeComponent();
-        WindowBranding.Apply(this, "Dashboard");
+        WindowBranding.Apply(this, "dashboard");
         _actor = user;
-        AdminIdentityText.Text = $"Malungon RHU Clinical Laboratory • {user.Username} • USER ID {user.Id} • {user.RoleName}";
+        // The dashboard names this clinic in its header and its identity line, so a workstation that renamed the
+        // application reads its own name the moment an administrator opens it.
+        var wording = AppWordingSettingsService.ReadForWindow();
+        AdminHeaderText.Text = AppWordingCatalog.Effective("header.administrator", wording);
+        AdminSignOutButton.Content = AppWordingCatalog.Effective("button.adminSignOut", wording);
+        AdminIdentityText.Text = $"{AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, wording)} • {user.Username} • USER ID {user.Id} • {user.RoleName}";
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
         AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = Math.Min(1280, area.WorkArea.Width), Height = Math.Min(900, area.WorkArea.Height) });
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)

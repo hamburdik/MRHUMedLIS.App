@@ -1,0 +1,208 @@
+using Microsoft.Data.Sqlite;
+using MRHUMedLIS.App.Models;
+
+namespace MRHUMedLIS.App.Services;
+
+/// <summary>
+/// The storage every renameable wording shares: one row per renamed wording in the settings table under the prefix of
+/// its own set, so a rename never touches a laboratory record, and a removed row makes the wording print what the
+/// application was built with. Reads are open to anyone who may use the workstation, because a wording is only a
+/// display name; writes belong to the vendor super.admin account alone, because they change what every operator of
+/// this workstation reads.
+/// </summary>
+public static class WordingStore
+{
+    /// <summary>The overrides one set carries for this workstation, keyed by wording. A wording that was never renamed is absent.</summary>
+    public static async Task<Dictionary<string, string>> ReadAsync(WordingSet set, int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        var stored = await ReadStoredAsync(connection, transaction, set);
+        await transaction.CommitAsync();
+        return stored;
+    }
+
+    /// <summary>
+    /// The overrides one set carries, read without an account. The login page and every window title must print the
+    /// name of this clinic before anybody has signed in, and a wording row holds no patient data, so this read is
+    /// deliberately open on the workstation that owns the settings table.
+    /// </summary>
+    public static async Task<Dictionary<string, string>> ReadWorkstationAsync(WordingSet set)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        var stored = await ReadStoredAsync(connection, transaction, set);
+        await transaction.CommitAsync();
+        return stored;
+    }
+
+    /// <summary>
+    /// The same read for a window that is being built and cannot await, which answers with the designed wordings
+    /// whenever the database is not reachable yet, because a window always has to open.
+    /// </summary>
+    public static Dictionary<string, string> ReadWorkstation(WordingSet set)
+    {
+        try
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            using var command = SelectCommand(connection, null, set);
+            using var reader = command.ExecuteReader();
+            var wordings = new Dictionary<string, string>(StringComparer.Ordinal);
+            while (reader.Read())
+            {
+                var key = reader.GetString(0)[set.PrefixLength..];
+                if (set.Find(key) is null) continue;
+                wordings[key] = reader.GetString(1);
+            }
+            return wordings;
+        }
+        catch (Exception) { return new Dictionary<string, string>(StringComparer.Ordinal); }
+    }
+
+    /// <summary>
+    /// Stores the wordings a manager staged. A blank wording removes the row so the wording prints as designed, and a
+    /// wording that already stands is left alone, so saving the same names twice writes and audits nothing.
+    /// </summary>
+    public static async Task<int> SaveAsync(WordingSet set, int actorId, IReadOnlyDictionary<string, string?> wordings,
+        string operation, string action)
+    {
+        ArgumentNullException.ThrowIfNull(wordings);
+        var staged = new List<(string Key, string Wording)>();
+        foreach (var (key, value) in wordings)
+        {
+            var error = set.Validate(key, value);
+            if (error is not null) throw new InvalidOperationException(error);
+            staged.Add((key, WordingSet.Normalize(value)));
+        }
+        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        {
+            await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
+            var stored = await ReadStoredAsync(connection, transaction, set);
+            var applied = new List<string>();
+            foreach (var (key, wording) in staged)
+            {
+                var had = stored.TryGetValue(key, out var previous);
+                // A wording typed back into its designed text is a rename the operator took back, not a rename to store.
+                var asDesigned = wording.Length == 0 || string.Equals(wording, set.Designed(key), StringComparison.Ordinal);
+                if (asDesigned)
+                {
+                    if (!had) continue;
+                    await WriteAsync(connection, transaction, set, key, string.Empty);
+                    applied.Add(Describe(set, key, previous, string.Empty));
+                    continue;
+                }
+                if (had && string.Equals(previous, wording, StringComparison.Ordinal)) continue;
+                await WriteAsync(connection, transaction, set, key, wording);
+                applied.Add(Describe(set, key, had ? previous : set.Designed(key), wording));
+            }
+            if (applied.Count == 0) return 0;
+            await AuditService.RecordAsync(connection, transaction, actorId, action, details: Summarize(applied));
+            return applied.Count;
+        });
+    }
+
+    /// <summary>Removes the override of one wording, so it prints the wording the application was built with again.</summary>
+    public static async Task<bool> ResetAsync(WordingSet set, int actorId, string key, string operation, string action)
+    {
+        if (set.Find(key) is null) throw new InvalidOperationException($"Unknown {set.Noun}.");
+        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        {
+            await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
+            using var command = new SqliteCommand("DELETE FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
+            command.Parameters.Add("@key", SqliteType.Text).Value = set.SettingKey(key);
+            var removed = await command.ExecuteNonQueryAsync() > 0;
+            if (removed) await AuditService.RecordAsync(connection, transaction, actorId, action,
+                details: set.Row(key) + " prints its designed wording again.");
+            return removed;
+        });
+    }
+
+    /// <summary>Removes every override of one set. Returns how many wordings went back to their designed wording.</summary>
+    public static async Task<int> ResetAllAsync(WordingSet set, int actorId, string operation, string action)
+    {
+        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        {
+            await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
+            var stored = await ReadStoredAsync(connection, transaction, set);
+            using var command = new SqliteCommand(
+                "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, @length) = @prefix;", connection, transaction);
+            command.Parameters.Add("@length", SqliteType.Integer).Value = set.PrefixLength;
+            command.Parameters.Add("@prefix", SqliteType.Text).Value = set.Prefix;
+            await command.ExecuteNonQueryAsync();
+            if (stored.Count > 0) await AuditService.RecordAsync(connection, transaction, actorId, action,
+                details: Summarize(stored.Keys.Select(set.Row).Select(row => row + " reset").ToList()));
+            return stored.Count;
+        });
+    }
+
+    private static async Task<Dictionary<string, string>> ReadStoredAsync(
+        SqliteConnection connection, SqliteTransaction transaction, WordingSet set)
+    {
+        var wordings = new Dictionary<string, string>(StringComparer.Ordinal);
+        using var command = SelectCommand(connection, transaction, set);
+        using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var key = reader.GetString(0)[set.PrefixLength..];
+            // A wording stored by an older build for text the application no longer prints is dropped instead of applied.
+            if (set.Find(key) is null) continue;
+            wordings[key] = reader.GetString(1);
+        }
+        return wordings;
+    }
+
+    private static SqliteCommand SelectCommand(SqliteConnection connection, SqliteTransaction? transaction, WordingSet set)
+    {
+        var command = new SqliteCommand(
+            "SELECT SettingKey, SettingValue FROM ApplicationSettings WHERE substr(SettingKey, 1, @length) = @prefix;",
+            connection, transaction);
+        command.Parameters.Add("@length", SqliteType.Integer).Value = set.PrefixLength;
+        command.Parameters.Add("@prefix", SqliteType.Text).Value = set.Prefix;
+        return command;
+    }
+
+    private static async Task WriteAsync(
+        SqliteConnection connection, SqliteTransaction transaction, WordingSet set, string key, string wording)
+    {
+        if (wording.Length == 0)
+        {
+            using var remove = new SqliteCommand("DELETE FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
+            remove.Parameters.Add("@key", SqliteType.Text).Value = set.SettingKey(key);
+            await remove.ExecuteNonQueryAsync();
+            return;
+        }
+        using var store = new SqliteCommand("""
+            INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @wording)
+            ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+            """, connection, transaction);
+        store.Parameters.Add("@key", SqliteType.Text).Value = set.SettingKey(key);
+        store.Parameters.Add("@wording", SqliteType.Text).Value = wording;
+        await store.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>What one wording read before and after, which is what an operator needs to see in the activity log.</summary>
+    private static string Describe(WordingSet set, string key, string? before, string after) =>
+        set.Row(key) + ": " + (after.Length == 0 ? "designed wording" : "\"" + after + "\"") +
+        " (was " + (string.IsNullOrEmpty(before) ? "designed wording" : "\"" + before + "\"") + ")";
+
+    /// <summary>Keeps an audit line inside the activity log column, naming the rest as a count.</summary>
+    private static string Summarize(IReadOnlyList<string> parts)
+    {
+        if (parts.Count == 0) return string.Empty;
+        var details = string.Join("; ", parts);
+        if (details.Length <= 1000) return details;
+        var kept = new List<string>();
+        var length = 0;
+        foreach (var part in parts)
+        {
+            if (length + part.Length > 900) break;
+            kept.Add(part);
+            length += part.Length + 2;
+        }
+        return string.Join("; ", kept) + "; " + (parts.Count - kept.Count) + " more";
+    }
+}

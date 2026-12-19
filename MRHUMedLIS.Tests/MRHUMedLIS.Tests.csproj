@@ -34,6 +34,9 @@
     <Compile Include="../MRHUMedLIS.App/Services/DatabaseService.cs" Link="Services/DatabaseService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/PasswordCommand.cs" Link="Services/PasswordCommand.cs" Condition="Exists('../MRHUMedLIS.App/Services/PasswordCommand.cs')" />
     <Compile Include="../MRHUMedLIS.App/Models/*.cs" Link="Models/%(Filename)%(Extension)" />
+    <Compile Include="../MRHUMedLIS.App/Services/WordingStore.cs" Link="Services/WordingStore.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/AppWordingSettingsService.cs" Link="Services/AppWordingSettingsService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/RequestFieldSettingsService.cs" Link="Services/RequestFieldSettingsService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/LabRequestService.cs" Link="Services/LabRequestService.cs" Condition="Exists('../MRHUMedLIS.App/Services/LabRequestService.cs')" />
     <None Include="../MRHUMedLIS.App/appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../MRHUMedLIS.App/Assets/*.xlsx" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

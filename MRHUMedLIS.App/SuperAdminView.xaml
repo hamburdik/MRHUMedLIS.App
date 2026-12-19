@@ -93,8 +93,42 @@
             </Border>
             <Border Background="White" CornerRadius="6" Padding="18">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="Manage Custom Fields" FontSize="19" FontWeight="SemiBold"/>
-                    <TextBlock Text="Custom fields are not part of this build yet." FontSize="13" TextWrapping="Wrap"/>
+                    <TextBlock Text="Manage Login Page and Window Wording" FontSize="19" FontWeight="SemiBold"/>
+                    <!-- The login page names the clinic before anyone signs in, so these wordings are stored apart from the request page. -->
+                    <TextBlock Text="Rename what this workstation reads on its login page, in the header and app bar of its windows, and in the name every title bar prints. Type a wording and save it, or reset one wording to the text the application was built with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
+                               FontSize="13" TextWrapping="Wrap"/>
+                    <StackPanel x:Name="AppWordingGroups" Spacing="14"/>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="SaveAppWordingsButton" Content="Save Wording" IsEnabled="False" Style="{StaticResource AccentButtonStyle}"
+                                Click="SaveAppWordingsButton_Click" AutomationProperties.AutomationId="SaveAppWordingsButton"/>
+                        <Button x:Name="ResetAppWordingsButton" Content="Reset All" Click="ResetAppWordingsButton_Click"
+                                AutomationProperties.AutomationId="ResetAppWordingsButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="AppWordingsResultText" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"
+                               AutomationProperties.AutomationId="AppWordingsResultText"/>
+                </StackPanel>
+            </Border>
+            <Border Background="White" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Manage Patient Laboratory Request Fields" FontSize="19" FontWeight="SemiBold"/>
+                    <!-- The names are stored per workstation, so the same clinic can read a page its own way without a rebrand. -->
+                    <TextBlock Text="Rename what this workstation reads on the Patient Laboratory Request page. Type a wording and save it, or reset one field to the wording the page was built with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
+                               FontSize="13" TextWrapping="Wrap"/>
+                    <StackPanel x:Name="RequestFieldGroups" Spacing="14"/>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="SaveRequestFieldsButton" Content="Save Wording" IsEnabled="False" Style="{StaticResource AccentButtonStyle}"
+                                Click="SaveRequestFieldsButton_Click" AutomationProperties.AutomationId="SaveRequestFieldsButton"/>
+                        <Button x:Name="ResetRequestFieldsButton" Content="Reset All" Click="ResetRequestFieldsButton_Click"
+                                AutomationProperties.AutomationId="ResetRequestFieldsButton"/>
+                    </StackPanel>
+                    <TextBlock Text="Letterhead Logos" FontSize="15" FontWeight="SemiBold"/>
+                    <TextBlock Text="The seal and the laboratory logo of the request page are the two images every report of this workstation embeds. A chosen image is copied into the clinic data folder, and Reset puts the image shipped with the application back on both."
+                               FontSize="13" TextWrapping="Wrap"/>
+                    <StackPanel x:Name="RequestLogoRows" Spacing="10"/>
+                    <TextBlock x:Name="RequestFieldsResultText" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"
+                               AutomationProperties.AutomationId="RequestFieldsResultText"/>
                 </StackPanel>
             </Border>
         </StackPanel>

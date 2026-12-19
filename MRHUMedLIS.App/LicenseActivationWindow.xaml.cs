@@ -16,7 +16,7 @@ public sealed partial class LicenseActivationWindow : Window
     public LicenseActivationWindow()
     {
         InitializeComponent();
-        WindowBranding.Apply(this, "License Activation");
+        WindowBranding.Apply(this, "license");
         ContactEmailRun.Text = DemoLicense.ContactEmail;
         ComputerNameText.Text = LicenseService.ComputerName;
         ProductIdText.Text = LicenseService.ProductId;

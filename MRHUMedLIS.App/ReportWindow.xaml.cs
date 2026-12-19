@@ -73,7 +73,7 @@ public sealed partial class ReportWindow : Window
         InitializeComponent();
         DrawerWidthSlider.ValueChanged += (_, args) => SetDrawerWidth(args.NewValue);
         DrawerWidthSlider.Value = FieldDrawer.Width;
-        WindowBranding.Apply(this, "PDF Preview");
+        WindowBranding.Apply(this, "report");
         _actorId = actorId;
         _entryId = entryId;
         BuildSignatoryEditors();

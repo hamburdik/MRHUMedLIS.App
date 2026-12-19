@@ -1,0 +1,547 @@
+param(
+    [string]$AppPath = (Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe'),
+    [string]$HarnessPath = (Join-Path $PSScriptRoot '../MRHUMedLIS.SessionTests/bin/Debug/net10.0-windows/MRHUMedLIS.SessionTests.dll'),
+    [string]$ScreenshotDirectory
+)
+# Drives the login page and the windows of this workstation on an isolated database. Laboratory staff read every
+# fixed wording as it was built and cannot reach a manager. The vendor super.admin account opens the wording card on
+# its own tab, above the Patient Laboratory Request card, and renames the login brand line, the application name of
+# every title bar, the header of the entry page, one of its tabs and one window title. The next window that opens
+# prints the renames, the request page rename made in the same card survives, one title is reset on its own, and
+# Reset All returns the application wordings without emptying the request page. No laboratory record, account row or
+# schema object is touched by any of it.
+$ErrorActionPreference = 'Stop'
+$AppPath = [IO.Path]::GetFullPath($AppPath)
+$HarnessPath = [IO.Path]::GetFullPath($HarnessPath)
+if ($ScreenshotDirectory) {
+    if (!(Test-Path -LiteralPath $ScreenshotDirectory -PathType Container)) { throw 'ScreenshotDirectory must already exist.' }
+    $ScreenshotDirectory = (Resolve-Path -LiteralPath $ScreenshotDirectory).Path
+}
+foreach ($path in @($AppPath, $HarnessPath)) {
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Build the app and the SessionTests harness first. Missing: $path" }
+}
+. (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
+$script:SqliteSmokeHarnessPath = $HarnessPath
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Data, System.Drawing
+foreach ($facade in @('System.Runtime.CompilerServices.Unsafe','System.Memory')) {
+    $dependency = Get-ChildItem -Path (Join-Path $env:USERPROFILE ".nuget/packages/$($facade.ToLower())") -Recurse -Filter "$facade.dll" -ErrorAction SilentlyContinue | Where-Object FullName -match 'lib.net4' | Sort-Object FullName -Descending | Select-Object -First 1
+    if (!$dependency) { throw "$facade is not restored in the NuGet cache." }
+    Add-Type -Path $dependency.FullName
+}
+$bcryptDll = Get-ChildItem -Path (Join-Path $env:USERPROFILE '.nuget/packages/bcrypt.net-next') -Recurse -Include 'BCrypt.Net-Next.dll','BCrypt-Net-Next.dll' | Where-Object FullName -match 'bcrypt.net-next.+.lib.net48.' | Sort-Object FullName -Descending | Select-Object -First 1
+if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
+Add-Type -Path $bcryptDll.FullName
+if (!('AppWordingSmokeNative' -as [type])) {
+    Add-Type -TypeDefinition @'
+public static class AppWordingSmokeNative {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder text, int count);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT r);
+}
+'@
+}
+$originalDirectory = $env:MRHUMEDLIS_DATA_DIRECTORY
+$runId = [Guid]::NewGuid().ToString('N')
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
+$dataDirectory = Join-Path $tempRoot ('MRHUAppWording_' + $runId)
+$ownedApps = [Collections.Generic.List[object]]::new()
+$process = $window = $secret = $null
+$ownsDirectory = $false
+$staff = $null
+$appPrefix = 'application_wording.'
+$requestPrefix = 'patient_request_field.'
+# The separator every title bar prints between the application name and its module. Windows PowerShell decodes this
+# file as ANSI, so the dash is built from its code point instead of written as a literal.
+$dash = [string][char]0x2014
+
+$appNameKey = 'app.name'; $brandKey = 'login.brandFirst'; $roleKey = 'header.entryRole'
+$entriesTabKey = 'tab.laboratoryEntries'; $entryTitleKey = 'title.entry'
+$designedApp = 'Malungon RHU Clinical Laboratory'
+$designedBrand = 'Malungon'
+$designedRole = 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)'
+$designedEntriesTab = 'Laboratory Entries'
+$designedEntryTitle = 'Laboratory Entry'
+$designedAdminHeader = 'Laboratory Administrator'
+$renamedApp = 'SMOKE RHU LABORATORY'
+$renamedBrand = 'SMOKE TOWN'
+$renamedRole = 'SMOKE LABORATORY SCIENTIST'
+$renamedEntriesTab = 'Saved Requests'
+$renamedEntryTitle = 'Encoding Desk'
+$designedClinic = 'MALUNGON RHU CLINICAL LABORATORY'
+$renamedClinicTab = 'Laboratory Request Form'
+
+function Assert([bool]$ok, [string]$message) { if (!$ok) { throw $message } }
+function Wait-For([scriptblock]$condition, [string]$description, [int]$seconds = 30, [int]$intervalMs = 100) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $result = & $condition
+        if ($result) { return $result }
+        if ($timer.Elapsed.TotalSeconds -lt $seconds) { Start-Sleep -Milliseconds $intervalMs }
+    } while ($timer.Elapsed.TotalSeconds -lt $seconds)
+    throw "Timeout after ${seconds}s: $description"
+}
+$script:rawWalker = [Windows.Automation.TreeWalker]::RawViewWalker
+function Find-Raw($parent, [scriptblock]$match) {
+    $child = $script:rawWalker.GetFirstChild($parent)
+    while ($child) {
+        if (& $match $child) { return $child }
+        $found = Find-Raw $child $match
+        if ($found) { return $found }
+        $child = $script:rawWalker.GetNextSibling($child)
+    }
+    $null
+}
+# Both cards are built after the window opened, and a WinUI 3 window publishes those elements in the raw view only.
+function Find-Id([string]$id, $parent = $script:window) {
+    if ($null -eq $parent) { return $null }
+    $found = $parent.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $id))
+    if ($found) { return $found }
+    Find-Raw $parent { param($element) $element.Current.AutomationId -ceq $id }
+}
+function Find-Name([string]$name, $parent = $script:window) {
+    if ($null -eq $parent) { return $null }
+    $found = $parent.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name))
+    if ($found) { return $found }
+    Find-Raw $parent { param($element) $element.Current.Name -ceq $name }
+}
+function Find-NameLike([string]$pattern, $parent = $script:window) {
+    if ($null -eq $parent) { return $null }
+    Find-Raw $parent { param($element) $element.Current.Name -like $pattern }
+}
+function Dump-Names($parent = $script:window) {
+    Find-Raw $parent { param($element)
+        if ($element.Current.Name -and $element.Current.Name -clike '*built with*') {
+            Write-Output ("caption name={0}" -f $element.Current.Name)
+        }
+        $false
+    }
+}
+# The wording card sits above the request card in the page, which is the order the raw view walks them in.
+function Walk-Order($node) {
+    while ($node) {
+        if ($node.Current.AutomationId -ceq 'AppWording_app_name' -and $script:orderApp -lt 0) { $script:orderApp = $script:orderIndex }
+        if ($node.Current.AutomationId -ceq 'RequestField_page_title' -and $script:orderRequest -lt 0) { $script:orderRequest = $script:orderIndex }
+        $script:orderIndex = $script:orderIndex + 1
+        if ($script:orderApp -ge 0 -and $script:orderRequest -ge 0) { return }
+        Walk-Order ($script:rawWalker.GetFirstChild($node))
+        if ($script:orderApp -ge 0 -and $script:orderRequest -ge 0) { return }
+        $node = $script:rawWalker.GetNextSibling($node)
+    }
+}
+function Card-Order {
+    $script:orderIndex = 0; $script:orderApp = -1; $script:orderRequest = -1
+    Walk-Order $window
+    [pscustomobject]@{ App=$script:orderApp; Request=$script:orderRequest }
+}
+function App-Windows($app = $script:process) {
+    [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id))
+}
+function Window-With([string]$id, $app = $script:process) {
+    foreach ($candidate in (App-Windows $app)) {
+        try { if (Find-Id $id $candidate) { return $candidate } }
+        catch [Windows.Automation.ElementNotAvailableException] { }
+    }
+}
+function Use-Window([string]$id, $app = $script:process) {
+    $script:process = $app
+    $script:window = Wait-For { Window-With $id $app } "owned window containing $id" 60
+}
+function Title-Text {
+    $builder = [Text.StringBuilder]::new(512)
+    [void][AppWordingSmokeNative]::GetWindowText([IntPtr]$window.Current.NativeWindowHandle, $builder, $builder.Capacity)
+    $builder.ToString()
+}
+function Assert-OwnedControl($control) {
+    Assert ($null -ne $control -and $null -ne $script:window) 'Required control/window is missing.'
+    Assert ($control.Current.ProcessId -eq $process.Id -and $window.Current.ProcessId -eq $process.Id) 'Refusing input to an unrelated process.'
+}
+function Focus-Control($control) {
+    Assert-OwnedControl $control
+    $window.SetFocus()
+    [void][AppWordingSmokeNative]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
+    $control.SetFocus()
+}
+function Get-Value($control) { $control.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
+function Show-Control($control) {
+    if (!$control.Current.IsOffscreen) { return }
+    try { $control.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+    Start-Sleep -Milliseconds 120
+    if (!$control.Current.IsOffscreen) { return }
+    # One scroll request cannot be trusted, so the outermost scrollable viewer of the element is walked and asked
+    # again in steps until the element itself reports that it is on screen.
+    $scroll = $null
+    $node = $script:rawWalker.GetParent($control)
+    while ($node) {
+        $pattern = $null
+        try { if ($node.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$pattern)) { $scroll = $pattern } } catch { }
+        $node = $script:rawWalker.GetParent($node)
+    }
+    if (!$scroll) { return }
+    for ($percent = 0; $percent -le 100; $percent += 5) {
+        try { $scroll.SetScrollPercent(0, $percent) } catch { }
+        Start-Sleep -Milliseconds 120
+        if (!$control.Current.IsOffscreen) { return }
+    }
+}
+function Set-Value($control, [string]$value) {
+    Assert-OwnedControl $control
+    Show-Control $control
+    $control.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($value)
+    [void](Wait-For { (Get-Value $control) -ceq $value } "value readback of '$value'")
+}
+function Invoke-Control($control) {
+    Assert-OwnedControl $control
+    $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Invoke-Id([string]$id) {
+    Invoke-Control (Wait-For { $c = Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $id")
+}
+function Toggle-State($control) { $control.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState }
+function Click-Control($control) {
+    Assert-OwnedControl $control
+    $rect = $control.Current.BoundingRectangle
+    Assert ($rect.Width -gt 0 -and $rect.Height -gt 0) 'The control has no visible area to click.'
+    $frame = New-Object AppWordingSmokeNative+RECT
+    Assert ([AppWordingSmokeNative]::GetWindowRect([IntPtr]$window.Current.NativeWindowHandle, [ref]$frame)) 'The window rectangle could not be read.'
+    $x = [int]($rect.Left + $rect.Width / 2)
+    $y = [int]($rect.Top + $rect.Height / 2)
+    Assert ($x -ge $frame.Left -and $x -le $frame.Right -and $y -ge $frame.Top -and $y -le $frame.Bottom) 'The middle of the control falls outside the owned window.'
+    [void][AppWordingSmokeNative]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
+    [void][AppWordingSmokeNative]::SetCursorPos($x, $y)
+    [AppWordingSmokeNative]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    [AppWordingSmokeNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    [void][AppWordingSmokeNative]::SetCursorPos(30, 30)
+}
+function Invoke-OwnedSql([string]$Sql, $parameters = @{}) {
+    Assert ($ownsDirectory -and $env:MRHUMEDLIS_DATA_DIRECTORY -ceq $dataDirectory -and
+        (Test-Path -LiteralPath $dataDirectory -PathType Container)) 'Refusing SQL outside this run''s disposable database.'
+    Invoke-SqliteScalar $Sql $parameters
+}
+function Start-App {
+    Assert ($env:MRHUMEDLIS_DATA_DIRECTORY -ceq $dataDirectory -and $ownsDirectory) 'Isolated database environment was lost.'
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $AppPath
+    $start.WorkingDirectory = [IO.Path]::GetDirectoryName($AppPath)
+    $start.UseShellExecute = $false
+    $start.EnvironmentVariables['MRHUMEDLIS_DATA_DIRECTORY'] = $dataDirectory
+    $app = [Diagnostics.Process]::Start($start)
+    $ownedApps.Add([pscustomobject]@{ Process=$app; Started=$app.StartTime.ToUniversalTime().Ticks })
+    Use-Window 'LoginButton' $app
+    $app
+}
+function Ready {
+    [void](Wait-For { $c = Find-Id 'AdminStatusText'; $c -and $c.Current.Name -eq 'Ready' -and (Find-Id 'AdminSignOutButton').Current.IsEnabled } 'administrator ready' 60)
+}
+function Login($account, [string]$landing = 'AdminSignOutButton') {
+    Use-Window 'LoginButton'
+    [void](Wait-For { (Find-Id 'LoginButton').Current.IsEnabled } 'login ready')
+    Set-Value (Wait-For { Find-Id 'UsernameInput' } 'username box') $account.Name
+    $show = (Find-Id 'ShowPasswordCheck').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+    if ($show.Current.ToggleState -ne [Windows.Automation.ToggleState]::On) { $show.Toggle() }
+    Set-Value (Wait-For { Find-Id 'PasswordRevealInput' } 'password box') $account.Password
+    $texts = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))
+    $captcha = ($texts | Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -cmatch '^[A-Z2-9]$' } | ForEach-Object { $_.Current.Name }) -join ''
+    Assert ($captcha -cmatch '^[A-Z2-9]{5}$') 'Expected five visible captcha characters in the owned login window.'
+    Set-Value (Wait-For { Find-Id 'CaptchaInput' } 'captcha box') $captcha
+    Invoke-Id 'LoginButton'
+    try { Use-Window $landing } catch {
+        Write-Output "The sign in never reached the window holding $landing. What the owned windows show:"
+        foreach ($candidate in @(App-Windows)) {
+            Write-Output '--- window ---'
+            try { Dump-Controls $candidate } catch { Write-Output '(window gone)' }
+        }
+        throw
+    }
+    if ($landing -ne 'AdminSignOutButton') {
+        [void](Wait-For { $c = Find-Id $landing; $c -and $c.Current.IsEnabled } 'laboratory entry ready' 60)
+        $shown = if ($account.Display) { $account.Display } else { $account.Name }
+        Assert ((Find-Id 'EnteredByText').Current.Name.Contains($shown)) "Unexpected laboratory entry account: $shown"
+        return
+    }
+    Ready
+    Assert ((Find-Id 'AdminIdentityText').Current.Name.Contains($account.Name)) 'Unexpected logged-in account.'
+}
+function Sign-Out([string]$id) { Invoke-Id $id; Use-Window 'LoginButton' }
+function Enter-SuperAdminPage {
+    # The wordings belong to super.admin alone, so the card is only reachable through that session.
+    $tab = Wait-For { $t = Find-Id 'SuperAdminTab'; if ($t -and !$t.Current.IsOffscreen) { $t } } 'the super.admin tab' 30
+    Focus-Control $tab
+    # A WinUI toggle button runs its section handler only for a real pointer click, and that handler is what
+    # loads the cards, so the tab is clicked the way an operator clicks it.
+    Click-Control $tab
+    Ready
+    if ((Toggle-State (Find-Id 'SuperAdminTab')) -ne [Windows.Automation.ToggleState]::On) {
+        (Find-Id 'SuperAdminTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+        Ready
+    }
+    Assert ((Toggle-State (Find-Id 'SuperAdminTab')) -eq [Windows.Automation.ToggleState]::On) 'The super.admin tab did not open.'
+    [void](Wait-For { Find-Id 'AppWording_app_name' } 'the application wording card' 30)
+    [void](Wait-For { Find-Id 'RequestField_page_title' } 'the request field card' 30)
+}
+function Dump-Controls($root) {
+    foreach ($child in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
+        $state = $child.Current
+        Write-Output ("{0} | id={1} | name={2} | offscreen={3}" -f $state.ControlType.ProgrammaticName, $state.AutomationId, $state.Name, $state.IsOffscreen)
+    }
+}
+function App-Wording-Id([string]$key) { 'AppWording_' + ($key -replace '\.','_') }
+function Get-AppWording([string]$key) { Get-Value (Wait-For { Find-Id (App-Wording-Id $key) } "wording box of $key" 20) }
+function Set-AppWording([string]$key, [string]$value) {
+    $box = Wait-For { $c = Find-Id (App-Wording-Id $key); if ($c -and $c.Current.IsEnabled) { $c } } "enabled wording box of $key" 20
+    Set-Value $box $value
+}
+function Get-RequestWording([string]$key) {
+    Get-Value (Wait-For { Find-Id ('RequestField_' + ($key -replace '\.','_')) } "request wording box of $key" 20)
+}
+function App-Status { (Find-Id 'AppWordingsResultText').Current.Name }
+function Wait-AppStatus([string]$pattern, [string]$description, [int]$seconds = 30) {
+    try { [void](Wait-For { $c = Find-Id 'AppWordingsResultText'; $c -and $c.Current.Name -like $pattern } $description $seconds) }
+    catch { Write-Output ("The wording card reported: " + (App-Status)); throw }
+    App-Status
+}
+function Request-Status { (Find-Id 'RequestFieldsResultText').Current.Name }
+function Wait-RequestStatus([string]$pattern, [string]$description, [int]$seconds = 30) {
+    try { [void](Wait-For { $c = Find-Id 'RequestFieldsResultText'; $c -and $c.Current.Name -like $pattern } $description $seconds) }
+    catch { Write-Output ("The request card reported: " + (Request-Status)); throw }
+    Request-Status
+}
+function Element-Text([string]$id) { (Wait-For { $c = Find-Id $id; if ($c) { $c } } "window element $id" 20).Current.Name }
+function App-Stored-Count { [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 20) = @prefix;" @{prefix=$appPrefix}) }
+function Request-Stored-Count { [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = @prefix;" @{prefix=$requestPrefix}) }
+function Audit-Count([string]$action) { [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action = @action;" @{action=$action}) }
+function Title-Of([string]$app, [string]$module) { $app + ' ' + $dash + ' ' + $module }
+function Save-Shot([string]$name) {
+    if (!$ScreenshotDirectory) { return }
+    Assert ($window.Current.ProcessId -eq $process.Id) 'Refusing to capture an unrelated window.'
+    Write-Output ("Screenshot: " + (Join-Path $ScreenshotDirectory $name))
+    $rect = New-Object AppWordingSmokeNative+RECT
+    Assert ([AppWordingSmokeNative]::GetWindowRect([IntPtr]$window.Current.NativeWindowHandle, [ref]$rect)) 'The window rectangle could not be read.'
+    $bitmap = New-Object System.Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+        $bitmap.Save((Join-Path $ScreenshotDirectory $name), [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+
+try {
+    Assert (!(Test-Path -LiteralPath $dataDirectory)) 'Unique temporary directory already exists.'
+    [void][IO.Directory]::CreateDirectory($dataDirectory)
+    $ownsDirectory = $true
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $dataDirectory
+    $secret = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    & (Join-Path $PSScriptRoot '../MRHUMEDLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
+    $databasePath = [IO.Path]::GetFullPath((Invoke-OwnedSql "SELECT file FROM pragma_database_list WHERE name='main';"))
+    Assert ([IO.Path]::GetDirectoryName($databasePath) -ieq $dataDirectory) 'Harness did not use the isolated database.'
+
+    $staffName = 'wording_mls_' + $runId
+    $staffPassword = 'Mls!26-' + [Guid]::NewGuid().ToString('N')
+    $staffId = [int](Invoke-OwnedSql @'
+INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus)
+SELECT @name,'Wording','Synthetic',@email,@hash,RoleId,'Active'
+FROM Roles WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETURNING Id;
+'@ @{name=$staffName;email=($staffName + '@example.invalid');hash=[BCrypt.Net.BCrypt]::HashPassword($staffPassword,12)})
+    Assert ($staffId -gt 0) 'Generated laboratory staff account creation failed.'
+    $staff = [pscustomobject]@{ Id=$staffId; Name=$staffName; Password=$staffPassword; Display='Wording Synthetic' }
+    Assert ((App-Stored-Count) -eq 0 -and (Request-Stored-Count) -eq 0) 'The fixture must start without a renamed wording.'
+    Write-Output 'PASS Isolated SQLCipher fixture with one laboratory staff account and no renamed wording.'
+
+    $app = Start-App
+    $schemaBefore = Invoke-OwnedSql "SELECT group_concat(name, '|') FROM (SELECT name FROM sqlite_master ORDER BY name);"
+    $usersBefore = [int](Invoke-OwnedSql "SELECT COUNT(*) FROM Users;")
+
+    # The login page reads exactly as it was built, and no wording manager is within reach of laboratory staff.
+    Assert ((Title-Text) -ceq (Title-Of $designedApp 'Login')) 'The login window does not title itself with the built-in names.'
+    Assert ((Element-Text 'LoginBrandFirstText') -ceq $designedBrand) 'The login brand line is not the designed one.'
+    Assert ((Element-Text 'LoginBrandSecondText') -ceq 'RHU Clinical Laboratory') 'The second login brand line is not the designed one.'
+    Assert ((Element-Text 'UsernameLabelText') -ceq 'Username') 'The username label is not the designed one.'
+    Assert ((Element-Text 'CaptchaLabelText') -ceq 'Captcha') 'The captcha label is not the designed one.'
+    Assert ((Find-Id 'LoginButton').Current.Name -ceq 'LOGIN') 'The login button is not the designed one.'
+    Assert (!(Find-Id 'AppWording_app_name') -and !(Find-Id 'SaveAppWordingsButton')) 'Laboratory staff can reach the wording card.'
+    Write-Output 'PASS The login page opens with the wordings the application was built with.'
+
+    Login $staff 'SignOutButton'
+    Assert ((Title-Text) -ceq (Title-Of $designedApp $designedEntryTitle)) 'The entry window does not title itself with the built-in names.'
+    Assert ((Element-Text 'EntryRoleHeaderText') -ceq $designedRole) 'The entry header is not the designed wording.'
+    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'The entries tab is not the designed wording.'
+    Assert ((Element-Text 'SignOutButton') -ceq 'Sign Out') 'The sign out button is not the designed wording.'
+    Assert ((Element-Text 'RequestEntryTab') -ceq 'Patient Laboratory Request') 'The request tab does not carry its designed name.'
+    Assert ((Element-Text 'LetterheadClinicText') -ceq $designedClinic) 'The letterhead does not carry its designed clinic line.'
+    Assert (!(Find-Id 'AppWording_app_name') -and !(Find-Id 'SuperAdminTab')) 'Laboratory staff can reach the vendor wordings.'
+    Write-Output 'PASS Laboratory staff read the header and the app bar with the wordings they were built with.'
+    Sign-Out 'SignOutButton'
+    Assert ((Title-Text) -ceq (Title-Of $designedApp 'Login')) 'The reopened login window lost its built-in title.'
+
+    # The app creates the vendor-only super.admin account on start; this run gives that row a disposable password.
+    $superAdminPassword = 'Ui!26-' + [Guid]::NewGuid().ToString('N')
+    Assert ((Invoke-OwnedSql @'
+UPDATE Users SET PasswordHash=@hash
+WHERE Username COLLATE BINARY='super.admin' AND RoleId=(SELECT RoleId FROM Roles WHERE RoleName='Superuser') AND AccountStatus='Active';
+SELECT changes();
+'@ @{hash=[BCrypt.Net.BCrypt]::HashPassword($superAdminPassword,12)}) -eq 1) 'The app must create the active super.admin account on start.'
+    $superUserId = [int](Invoke-OwnedSql "SELECT Id FROM Users WHERE Username COLLATE BINARY='super.admin';")
+    $superAdmin = [pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword }
+    Login $superAdmin
+    Assert ((Title-Text) -ceq (Title-Of $designedApp 'Dashboard')) 'The dashboard does not title itself with the built-in names.'
+    Assert ((Element-Text 'AdminHeaderText') -ceq $designedAdminHeader) 'The administrator header is not the designed wording.'
+    Assert ((Element-Text 'AdminIdentityText').Contains($designedApp)) 'The dashboard identity line does not print the built-in application name.'
+    Enter-SuperAdminPage
+
+    # The new card is placed before the request field card, and every wording starts from the built-in text.
+    $order = Card-Order
+    if ($order.App -lt 0 -or $order.Request -lt 0) { Dump-Controls $window }
+    Assert ($order.App -ge 0 -and $order.Request -ge 0) 'One of the two wording cards is missing from the page.'
+    Assert ($order.App -lt $order.Request) 'The wording card is not placed before the Patient Laboratory Request card.'
+    $heading = Find-Name 'Manage Login Page and Window Wording'
+    Assert ($heading -ne $null) 'The wording card has no heading of its own.'
+    Show-Control $heading
+    Assert ($heading.Current.BoundingRectangle.Height -gt 0) 'The heading of the wording card never comes into view.'
+    Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and app bar') -and (Find-Name 'Application name and window titles')) `
+        'The wording card is missing one of its three groups.'
+    Assert ((Get-AppWording $appNameKey) -ceq $designedApp) 'The manager does not start from the name the application was built with.'
+    Assert ((Get-AppWording $brandKey) -ceq $designedBrand) 'A login wording is missing from the manager.'
+    Assert ((Get-AppWording $roleKey) -ceq $designedRole) 'A header wording is missing from the manager.'
+    Assert ((Get-AppWording $entryTitleKey) -ceq $designedEntryTitle) 'A window title wording is missing from the manager.'
+    Assert (!(Find-Id 'SaveAppWordingsButton').Current.IsEnabled) 'Saving without a change must not be offered.'
+    Assert (!(Find-Id 'AppWordingReset_app_name').Current.IsEnabled) 'A wording that was never renamed cannot be reset.'
+    Save-Shot '01-wording-card-designed.png'
+    Write-Output 'PASS The super.admin tab shows one wording card above the request card, all of it built-in text.'
+
+    # A rename of the request page is saved from the card below, which the wording card never answers for.
+    Set-Value (Wait-For { $c = Find-Id 'RequestField_page_title'; if ($c -and $c.Current.IsEnabled) { $c } } 'request tab wording box' 20) $renamedClinicTab
+    Invoke-Id 'SaveRequestFieldsButton'
+    $requestNotice = Wait-RequestStatus 'One wording was saved*' 'the request card to report its own save'
+    Assert ($requestNotice -clike '*Patient Laboratory Request page*') "The request notice was answered by the wording card: $requestNotice"
+    Assert ((App-Stored-Count) -eq 0) 'Saving the request card renamed an application wording.'
+    Write-Output 'PASS The request card saves and reports on its own while the wording card stays silent.'
+
+    # Five wordings of the workstation are renamed at once, and the card says what it saved.
+    Set-AppWording $brandKey $renamedBrand
+    Set-AppWording $appNameKey $renamedApp
+    Set-AppWording $roleKey $renamedRole
+    Set-AppWording $entriesTabKey $renamedEntriesTab
+    Set-AppWording $entryTitleKey $renamedEntryTitle
+    [void](Wait-For { (Find-Id 'SaveAppWordingsButton').Current.IsEnabled } 'the save action to wake' 20)
+    Assert ((Find-Id 'AppWordingReset_app_name').Current.IsEnabled) 'A staged rename cannot be reset.'
+    Assert ((Request-Stored-Count) -eq 1) 'Staging an application rename changed a request page row.'
+    Invoke-Id 'SaveAppWordingsButton'
+    $saved = Wait-AppStatus '5 wordings were saved*' 'the card to report five saved wordings'
+    Assert ($saved -clike '*A window that opens after this shows them*') "The save notice does not say when the windows change: $saved"
+    Assert ((Request-Status) -ceq $requestNotice) 'Saving the wordings rewrote the notice of the request card.'
+    Assert ((App-Stored-Count) -eq 5 -and (Request-Stored-Count) -eq 1) 'Each renamed wording stores its own settings row.'
+    Assert ((Audit-Count 'ApplicationWordingsUpdated') -eq 1) 'A save of the wordings is not audited once.'
+    $audit = [string](Invoke-OwnedSql "SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingsUpdated' ORDER BY Id DESC LIMIT 1;")
+    Assert ($audit -clike ('*' + $renamedApp + '*')) "The audit line does not name the new application name: $audit"
+    Assert ($audit -clike '*Application name*') "The audit line does not name the wording: $audit"
+    Assert ((Get-AppWording $appNameKey) -ceq $renamedApp) 'The manager forgets a stored rename.'
+    $caption = Find-NameLike ('Application name*the application was built with*' + $designedApp + '*')
+    if (!$caption) { Dump-Names }
+    Assert ($caption -ne $null) 'A renamed wording stops telling the card what it was built with.'
+    Save-Shot '02-wording-card-renamed.png'
+    Write-Output 'PASS The vendor account saves five window wordings in one audited change.'
+
+    # A window that was already open keeps its title, because the rename reaches the windows that open after it.
+    Assert ((Title-Text) -ceq (Title-Of $designedApp 'Dashboard')) 'An open dashboard retitled itself mid session.'
+
+    # The login page that the sign out brings back prints the renamed brand line and the renamed application name.
+    Sign-Out 'AdminSignOutButton'
+    Assert ((Title-Text) -ceq (Title-Of $renamedApp 'Login')) 'The reopened login window did not take the renamed application name.'
+    Assert ((Element-Text 'LoginBrandFirstText') -ceq $renamedBrand) 'The login brand line kept its designed wording.'
+    Assert ((Element-Text 'LoginBrandSecondText') -ceq 'RHU Clinical Laboratory') 'A rename of one brand line moved the other.'
+    Assert ((Element-Text 'PasswordLabelText') -ceq 'Password') 'An untouched login wording lost its designed text.'
+    Save-Shot '03-login-renamed.png'
+    Write-Output 'PASS A login page that opens after the save prints the renamed brand line and title.'
+
+    Login $staff 'SignOutButton'
+    Assert ((Title-Text) -ceq (Title-Of $renamedApp $renamedEntryTitle)) 'The entry window title did not take the renamed module.'
+    Assert ((Element-Text 'EntryRoleHeaderText') -ceq $renamedRole) 'The entry header was not renamed for the staff who encodes.'
+    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $renamedEntriesTab) 'The entries tab was not renamed on the app bar.'
+    Assert ((Element-Text 'PatientInformationBandText') -ceq 'PATIENT INFORMATION') 'An untouched section band lost its designed wording.'
+    Assert ((Element-Text 'SignOutButton') -ceq 'Sign Out') 'A renamed app bar changed a button nobody renamed.'
+    Assert ((Element-Text 'RequestEntryTab') -ceq $renamedClinicTab) 'A renamed window took the request page rename with it.'
+    Assert ((Element-Text 'LetterheadClinicText') -ceq $designedClinic) 'The request page letterhead changed without a rename.'
+    Save-Shot '04-entry-renamed.png'
+    Write-Output 'PASS The renamed header, app bar and window title reach the staff session that follows.'
+    Sign-Out 'SignOutButton'
+
+    Login $superAdmin
+    Assert ((Title-Text) -ceq (Title-Of $renamedApp 'Dashboard')) 'The reopened dashboard did not take the renamed application name.'
+    Assert ((Element-Text 'AdminIdentityText').Contains($renamedApp)) 'The dashboard identity line did not follow the renamed application name.'
+    Assert ((Element-Text 'AdminHeaderText') -ceq $designedAdminHeader) 'A rename of the application name moved the administrator header.'
+    Enter-SuperAdminPage
+
+    # One title goes back on its own, and only its own row leaves the settings table.
+    Invoke-Id 'AppWordingReset_title_entry'
+    $reset = Wait-AppStatus 'Laboratory entry window prints the wording the application was built with again*' 'one title to return'
+    Assert ($reset -clike '*Laboratory entry window*') "The reset notice does not name the wording: $reset"
+    Assert ((App-Stored-Count) -eq 4) 'Resetting one wording left more than one row behind.'
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($appPrefix + $entryTitleKey)}) -eq 0) `
+        'The reset wording kept its settings row.'
+    Assert ((Get-AppWording $entryTitleKey) -ceq $designedEntryTitle) 'The manager still shows the reset title.'
+    Assert ((Get-AppWording $appNameKey) -ceq $renamedApp) 'One reset took another rename with it.'
+    Assert ((Audit-Count 'ApplicationWordingReset') -eq 1) 'A single reset is not audited once.'
+    Write-Output 'PASS One reset returns one window title and leaves the other renames stored.'
+
+    # Reset All empties the application wordings and cannot reach the request page rows.
+    Invoke-Id 'ResetAppWordingsButton'
+    $all = Wait-AppStatus '4 wordings print the wording the application was built with again*' 'every wording to return'
+    Assert ($all -clike '*4 wordings*') "Reset All did not count the renamed wordings: $all"
+    Assert ((App-Stored-Count) -eq 0) 'Reset All left an application wording row behind.'
+    Assert ((Request-Stored-Count) -eq 1) 'Reset All of the application wordings emptied the request page.'
+    Assert ((Get-RequestWording 'page.title') -ceq $renamedClinicTab) 'The request card forgot its rename.'
+    Assert ((Get-AppWording $appNameKey) -ceq $designedApp -and (Get-AppWording $brandKey) -ceq $designedBrand) `
+        'The manager still shows a rename that was reset.'
+    Assert ((Audit-Count 'ApplicationWordingsReset') -eq 1) 'Reset All is not audited once.'
+    Write-Output 'PASS Reset All returns every application wording and leaves the request page rename standing.'
+
+    Sign-Out 'AdminSignOutButton'
+    Assert ((Title-Text) -ceq (Title-Of $designedApp 'Login')) 'The login page did not return to its built-in title.'
+    Assert ((Element-Text 'LoginBrandFirstText') -ceq $designedBrand) 'The login page kept a renamed brand line after Reset All.'
+    Login $staff 'SignOutButton'
+    Assert ((Title-Text) -ceq (Title-Of $designedApp $designedEntryTitle)) 'The entry window kept a renamed title after Reset All.'
+    Assert ((Element-Text 'EntryRoleHeaderText') -ceq $designedRole) 'The entry header kept a rename after Reset All.'
+    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'The entries tab kept a rename after Reset All.'
+    Assert ((Element-Text 'RequestEntryTab') -ceq $renamedClinicTab) 'Reset All of the wordings undid the request page rename.'
+    Assert ((Element-Text 'LetterheadClinicText') -ceq $designedClinic) 'The request page letterhead changed during the resets.'
+    Save-Shot '05-reset-designed.png'
+    Write-Output 'PASS The windows print their built-in wordings again while the request page keeps its rename.'
+    Sign-Out 'SignOutButton'
+
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM laboratoryrequest;") -eq 0) 'The wording manager wrote a laboratory record.'
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM Users;") -eq $usersBefore) 'The wording manager added or removed an account.'
+    Assert ((Invoke-OwnedSql "SELECT group_concat(name, '|') FROM (SELECT name FROM sqlite_master ORDER BY name);") -ceq $schemaBefore) `
+        'Renaming a window wording changed the schema.'
+    Write-Output 'PASS Renaming the login page and the windows touches no record, account or schema object.'
+
+    # An ordinary superuser cannot reach the card at all, so the wordings stay the vendor's to set.
+    $superuserPassword = 'Su!26-' + [Guid]::NewGuid().ToString('N')
+    Assert ((Invoke-OwnedSql @'
+UPDATE Users SET PasswordHash=@hash WHERE Username COLLATE BINARY='mrhu.superuser' AND AccountStatus='Active';
+SELECT changes();
+'@ @{hash=[BCrypt.Net.BCrypt]::HashPassword($superuserPassword,12)}) -eq 1) 'The seeded superuser account must be active.'
+    Login ([pscustomobject]@{ Id=0; Name='mrhu.superuser'; Password=$superuserPassword })
+    Assert ((Find-Id 'SuperAdminTab') -eq $null) 'The wording card is offered to an account that is not super.admin.'
+    Assert ((Find-Id 'AppWording_app_name') -eq $null) 'The application wordings are reachable without super.admin.'
+    Assert ((Find-Id 'SaveAppWordingsButton') -eq $null) 'A superuser can save the workstation wordings.'
+    Write-Output 'PASS A superuser that is not the vendor account never reaches the login page wording manager.'
+    Write-Output 'APP WORDING DESKTOP SMOKE PASSED'
+} finally {
+    foreach ($owned in @($ownedApps)) {
+        try {
+            if (!$owned.Process.HasExited) { $owned.Process.Kill(); [void]$owned.Process.WaitForExit(5000) }
+        } catch { }
+    }
+    if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) {
+        Remove-Item -LiteralPath $dataDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $originalDirectory
+}

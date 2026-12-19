@@ -41,7 +41,7 @@ public sealed partial class LabEntryWindow : Window
     public LabEntryWindow(User user)
     {
         InitializeComponent();
-        WindowBranding.Apply(this, "Laboratory Entry");
+        WindowBranding.Apply(this, "entry");
         _user = user;
         _userId = user.Id;
         AdministrationButton.Visibility = user.RoleName == AccountRoles.Superuser ? Visibility.Visible : Visibility.Collapsed;
@@ -96,6 +96,7 @@ public sealed partial class LabEntryWindow : Window
         _idleMonitor.Start();
         ((FrameworkElement)Content).Loaded += async (_, _) =>
         {
+            await ApplyRequestFieldWordingAsync();
             FormScrollViewer.ChangeView(null, 0, null, true);
             await OfferDraftRestoreAsync();
         };
@@ -291,7 +292,7 @@ public sealed partial class LabEntryWindow : Window
         SpecimenTypeInput.SelectedItem = _specimens.GetValueOrDefault(selected.Code);
         _updatingSpecimen = false;
         TemplateSourceText.Text = $"Source: {selected.TemplateFile}. Every checked laboratory is submitted with its own Specimen Type, test rows and Patient ID; use \"Edit test rows for\" to switch between them.";
-        ResultColumnHeader.Text = selected.Code == "LABASSS" ? "BACTERIOLOGICAL INDEX" : "LABORATORY RESULT";
+        ResultColumnHeader.Text = selected.Code == "LABASSS" ? "BACTERIOLOGICAL INDEX" : RequestWording("column.result");
         SectionLayoutText.Text = selected.Code switch
         {
             "LABASSS" => "Edit site names under TEST and choose a site description and AFB FIELD directly below. The final RESULT is POSITIVE FOR ACID FAST BACILLI or NEGATIVE FOR ACID FAST BACILLI. Add or remove sites as needed; ONGOING TREATMENT and RESULT remain fixed.",

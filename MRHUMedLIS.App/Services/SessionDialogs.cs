@@ -30,7 +30,7 @@ public static class SessionDialogs
             }
         }
         root.Visibility = Visibility.Collapsed;
-        window.AppWindow.Title = "Malungon RHU Clinical Laboratory — Session expired; finishing sign-out";
+        window.AppWindow.Title = WindowBranding.Title("session", AppWordingSettingsService.ReadForWindow());
     }
 
     private static void HideDialogs(DependencyObject element)

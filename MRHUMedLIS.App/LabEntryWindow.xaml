@@ -96,7 +96,7 @@
         <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1" Padding="24,14">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="20">
                 <StackPanel>
-                    <TextBlock Text="Medical Laboratory Scientist(MLS)/Medical Technologist(MT)" TextWrapping="Wrap" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" FontSize="16" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="EntryRoleHeaderText" Text="Medical Laboratory Scientist(MLS)/Medical Technologist(MT)" TextWrapping="Wrap" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" FontSize="16" FontWeight="SemiBold"/>
                     <TextBlock Text="" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
@@ -119,26 +119,26 @@
                     Padding="30,24" Margin="24" MaxWidth="1400" MinWidth="1000" HorizontalAlignment="Stretch">
                 <StackPanel Spacing="20">
                     <Grid ColumnDefinitions="100,*,100" ColumnSpacing="12">
-                        <Image Source="Assets/MALUNGON.png" Width="76" Height="76" VerticalAlignment="Top" AutomationProperties.Name="Municipality of Malungon seal"/>
+                        <Image x:Name="MunicipalitySealImage" Source="Assets/MALUNGON.png" Width="76" Height="76" VerticalAlignment="Top" AutomationProperties.Name="Municipality of Malungon seal"/>
                         <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="2">
-                            <TextBlock Text="Municipality of Malungon" FontSize="13" TextAlignment="Center"/>
-                            <TextBlock Text="Municipal Health Office" FontSize="13" TextAlignment="Center"/>
-                            <TextBlock Text="MALUNGON RHU CLINICAL LABORATORY" FontWeight="Bold" FontSize="22" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextAlignment="Center" Margin="0,8,0,4"/>
-                            <TextBlock Text="Imelda St., Poblacion, Malungon, Sarangani Province" FontSize="13" TextAlignment="Center"/>
-                            <TextBlock Text="malungon.mho@gmail.com" FontSize="13" TextAlignment="Center" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
-                            <TextBlock Text="DOH Accredited (License No. 12-0016-22-PCF-1)" FontWeight="SemiBold" FontSize="13" TextAlignment="Center" Margin="0,3,0,0"/>
+                            <TextBlock x:Name="LetterheadMunicipalityText" Text="Municipality of Malungon" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock x:Name="LetterheadOfficeText" Text="Municipal Health Office" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock x:Name="LetterheadClinicText" Text="MALUNGON RHU CLINICAL LABORATORY" FontWeight="Bold" FontSize="22" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" TextAlignment="Center" Margin="0,8,0,4"/>
+                            <TextBlock x:Name="LetterheadAddressText" Text="Imelda St., Poblacion, Malungon, Sarangani Province" FontSize="13" TextAlignment="Center"/>
+                            <TextBlock x:Name="LetterheadEmailText" Text="malungon.mho@gmail.com" FontSize="13" TextAlignment="Center" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                            <TextBlock x:Name="LetterheadAccreditationText" Text="DOH Accredited (License No. 12-0016-22-PCF-1)" FontWeight="SemiBold" FontSize="13" TextAlignment="Center" Margin="0,3,0,0"/>
                         </StackPanel>
-                        <Image Grid.Column="2" Source="Assets/MRHU_Logo.png" Width="96" Height="96" VerticalAlignment="Top" AutomationProperties.Name="Malungon RHU Clinical Laboratory logo"/>
+                        <Image Grid.Column="2" x:Name="LaboratoryLogoImage" Source="Assets/MRHU_Logo.png" Width="96" Height="96" VerticalAlignment="Top" AutomationProperties.Name="Malungon RHU Clinical Laboratory logo"/>
                     </Grid>
                     <Border Height="2" Background="{ThemeResource SystemControlBackgroundAccentBrush}"/>
                     <Grid ColumnDefinitions="3*,2*" ColumnSpacing="28">
                         <StackPanel Spacing="20">
                             <StackPanel Spacing="6">
-                                <TextBlock Text="LABORATORY TYPE (select one or more)" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                <TextBlock x:Name="LaboratoryTypeBandText" Text="LABORATORY TYPE (select one or more)" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                                 <Grid x:Name="LaboratoryCodeInput" ColumnDefinitions="*,*" ColumnSpacing="12" RowSpacing="2" AutomationProperties.AutomationId="LaboratoryCodeInput"/>
                             </StackPanel>
                             <StackPanel Spacing="12">
-                                <TextBlock Text="PATIENT INFORMATION" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                <TextBlock x:Name="PatientInformationBandText" Text="PATIENT INFORMATION" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                                 <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="12">
                                     <TextBox x:Name="PatientFirstNameInput" Header="First Name" MaxLength="50" AutomationProperties.AutomationId="PatientFirstNameInput"/>
                                     <TextBox Grid.Column="1" x:Name="PatientLastNameInput" Header="Last Name" MaxLength="50" AutomationProperties.AutomationId="PatientLastNameInput"/>
@@ -214,22 +214,22 @@
                                         <ComboBoxItem Content="Divorced"/>
                                     </ComboBox>
                                 </Grid>
-                                <TextBlock Text="* Required fields. Your account ID is recorded automatically." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                <TextBlock x:Name="RequiredNoteText" Text="* Required fields. Your account ID is recorded automatically." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0"/>
                             </StackPanel>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Spacing="20" VerticalAlignment="Top">
                             <StackPanel Spacing="4">
-                                <TextBlock Text="PATIENT ID (auto generated)" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                <TextBlock x:Name="PatientIdBandText" Text="PATIENT ID (auto generated)" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                                 <TextBox x:Name="PatientIdInput" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="40" AutomationProperties.AutomationId="PatientIdInput"/>
                                 <TextBlock x:Name="PatientIdHint" Text="Tentative Number; The Final Unique ID is assigned on Submit Entry." FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-                                <TextBlock Text="REQUEST DETAILS" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Margin="0,12,0,0"/>
+                                <TextBlock x:Name="RequestDetailsBandText" Text="REQUEST DETAILS" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Margin="0,12,0,0"/>
                                 <CalendarDatePicker x:Name="ReceivedDateInput" Header="Date &amp; time received *" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceivedDateInput" Margin="0,8,0,0"/>
                             </StackPanel>
                             <StackPanel Spacing="8">
                                 <TimePicker x:Name="ReceivedTimeInput" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch" AutomationProperties.Name="Time received" AutomationProperties.AutomationId="ReceivedTimeInput"/>
-                                <TextBlock Text="The received date and time can be edited before submitting. Choose the Specimen Type of each laboratory request under &quot;Edit test rows for&quot;. The released date and time are set later under Laboratory Entries with Save Edit Released Date/Time." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="ReceivedNoteText" Text="The received date and time can be edited before submitting. Choose the Specimen Type of each laboratory request under &quot;Edit test rows for&quot;. The released date and time are set later under Laboratory Entries with Save Edit Released Date/Time." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
                                 <StackPanel Spacing="4" Margin="0,24,0,0">
-                                    <TextBlock Text="REQUESTING PHYSICIAN" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                    <TextBlock x:Name="RequestingPhysicianBandText" Text="REQUESTING PHYSICIAN" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                                     <ComboBox x:Name="PhysicianIdInput" IsEditable="True" PlaceholderText="Select or type the Requesting Physician" HorizontalAlignment="Stretch" AutomationProperties.Name="Requesting Physician" AutomationProperties.AutomationId="PhysicianIdInput">
                                         <x:String>Mari Yentl T. Divinagracia, MD</x:String>
                                         <x:String>Rialane Arriza, MD</x:String>
@@ -266,9 +266,9 @@
                             <Border BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="4">
                                 <StackPanel>
                                     <Grid ColumnDefinitions="1.4*,1.3*,1.7*" ColumnSpacing="8" Background="#F6F5FA" Padding="10,10">
-                                        <TextBlock Text="TEST DESCRIPTION" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock x:Name="TestColumnHeader" Text="TEST DESCRIPTION" FontWeight="SemiBold" FontSize="13"/>
                                         <TextBlock x:Name="ResultColumnHeader" Grid.Column="1" Text="LABORATORY RESULT" FontWeight="SemiBold" FontSize="13"/>
-                                        <TextBlock Grid.Column="2" Text="LABORATORY REFERENCE RANGE" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock x:Name="ReferenceColumnHeader" Grid.Column="2" Text="LABORATORY REFERENCE RANGE" FontWeight="SemiBold" FontSize="13"/>
                                     </Grid>
                                     <ItemsControl x:Name="ResultsTable" ItemTemplate="{StaticResource WorkbookResultRow}" AutomationProperties.AutomationId="ResultsTable"/>
                                 </StackPanel>
@@ -276,9 +276,9 @@
                             <Border x:Name="SecondaryResultsPanel" Grid.Column="1" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="4" Visibility="Collapsed">
                                 <StackPanel>
                                     <Grid ColumnDefinitions="1.4*,1.3*,1.7*" ColumnSpacing="8" Background="#F6F5FA" Padding="10,10">
-                                        <TextBlock Text="TEST DESCRIPTION" FontWeight="SemiBold" FontSize="13"/>
-                                        <TextBlock Grid.Column="1" Text="LABORATORY RESULT" FontWeight="SemiBold" FontSize="13"/>
-                                        <TextBlock Grid.Column="2" Text="LABORATORY REFERENCE RANGE" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock x:Name="SecondaryTestColumnHeader" Text="TEST DESCRIPTION" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock x:Name="SecondaryResultColumnHeader" Grid.Column="1" Text="LABORATORY RESULT" FontWeight="SemiBold" FontSize="13"/>
+                                        <TextBlock x:Name="SecondaryReferenceColumnHeader" Grid.Column="2" Text="LABORATORY REFERENCE RANGE" FontWeight="SemiBold" FontSize="13"/>
                                     </Grid>
                                     <ItemsControl x:Name="SecondaryResultsTable" ItemTemplate="{StaticResource WorkbookResultRow}" AutomationProperties.AutomationId="SecondaryResultsTable"/>
                                 </StackPanel>
@@ -290,7 +290,7 @@
                         <TextBlock Text="Reference text is copied only where supplied in the workbook. Verify current laboratory policy before use; sample results are not prefilled." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap"/>
                     </StackPanel>
                     <Border BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,0">
-                        <TextBlock Text="Draft request and findings only. This page does not issue professional signatures or authorize electronic sign-out." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"/>
+                        <TextBlock x:Name="DraftNoticeText" Text="Draft request and findings only. This page does not issue professional signatures or authorize electronic sign-out." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"/>
                     </Border>
                 </StackPanel>
             </Border>
