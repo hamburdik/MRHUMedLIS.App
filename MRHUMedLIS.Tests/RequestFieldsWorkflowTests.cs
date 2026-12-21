@@ -283,6 +283,93 @@ public static class RequestFieldsWorkflowTests
             await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
+        await runner.RunAsync("Request fields: barangay and municipality share one Sarangani catalog", () =>
+        {
+            Equal(7, SaranganiGeography.Municipalities.Length);
+            var expected = new[]
+            {
+                "Alabel, Sarangani Province 9501", "Maasim, Sarangani Province 9502", "Malungon, Sarangani Province 9503",
+                "Kiamba, Sarangani Province 9514", "Maitum, Sarangani Province 9515", "Malapatan, Sarangani Province 9516",
+                "Glan, Sarangani Province 9517"
+            };
+            Check(SaranganiGeography.Items.SequenceEqual(expected), "The municipality dropdown must keep the province and its zip code.");
+            foreach (var item in expected)
+            {
+                Check(SaranganiGeography.IsKnownMunicipality(item), "A shipped municipality entry stopped being recognised: " + item);
+                Equal(item, SaranganiGeography.Item(SaranganiGeography.NameOf(item)), "Completing a bare town must return its own entry.");
+            }
+            Equal("Malungon", SaranganiGeography.NameOf("Malungon, Sarangani Province 9503"), "A town must be read from in front of the province.");
+            Equal("Smoke Municipality", SaranganiGeography.NameOf("Smoke Municipality"), "A town outside the province keeps the text as typed.");
+            Check(!SaranganiGeography.IsKnownMunicipality("Smoke Municipality"), "A town outside the catalog must not be treated as known.");
+            Check(!SaranganiGeography.IsKnownMunicipality(string.Empty), "An empty town is not a municipality.");
+            Equal("Malungon, Sarangani Province 9503", SaranganiGeography.Item("malungon"), "A town is completed whatever case it is typed in.");
+            Equal("Kiamba", SaranganiGeography.NameOf(SaranganiGeography.Item("Kiamba, Sarangani Province 9514")));
+        });
+        await runner.RunAsync("Request fields: every barangay of the province is listed under its own town", () =>
+        {
+            var counts = new Dictionary<string, int>(StringComparer.Ordinal)
+            {
+                ["Alabel"] = 13, ["Glan"] = 31, ["Kiamba"] = 19, ["Maasim"] = 16,
+                ["Maitum"] = 19, ["Malapatan"] = 12, ["Malungon"] = 31
+            };
+            foreach (var (name, count) in counts)
+            {
+                var barangays = SaranganiGeography.BarangaysOf(name);
+                Equal(count, barangays.Count, $"{name} does not list the barangays of the reference:");
+                Check(barangays.All(barangay => SaranganiGeography.OwnersOf(barangay).Contains(name, StringComparer.Ordinal)),
+                    $"{name} offers a barangay that does not belong to it.");
+                Check(barangays.Distinct(StringComparer.OrdinalIgnoreCase).Count() == barangays.Count, $"{name} lists a barangay twice.");
+            }
+            Equal(counts.Values.Sum(), counts.Keys.SelectMany(name => SaranganiGeography.BarangaysOf(name)).Count(),
+                "The seven towns together must hold every barangay of the reference.");
+            Equal(141, counts.Values.Sum());
+            var shared = counts.Keys.SelectMany(name => SaranganiGeography.BarangaysOf(name))
+                .GroupBy(barangay => barangay, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() > 1).ToList();
+            Check(shared.Count == 1 && shared[0].Key.Equals("Poblacion", StringComparison.OrdinalIgnoreCase),
+                "Poblacion is the one barangay name the reference repeats, so it must stay the only shared entry.");
+            Equal(6, SaranganiGeography.OwnersOf("Poblacion").Count, "Six towns of the reference own a Poblacion.");
+            Equal(136, SaranganiGeography.AllBarangays().Count, "The union must count a shared name once.");
+            Check(SaranganiGeography.BarangaysOf("Malungon").Contains("Poblacion", StringComparer.OrdinalIgnoreCase),
+                "Malungon's own Poblacion must stay in its list.");
+            foreach (var spelling in new[] { "Blaan", "B'Laan", "J.P. Laurel", "J. P. Laurel" })
+                Check(SaranganiGeography.OwnersOf(spelling).SequenceEqual(new[] { "Malungon" }),
+                    $"A barangay written the older way must still answer to Malungon: {spelling}");
+        });
+        await runner.RunAsync("Request fields: a barangay names one town and a town names its barangays", () =>
+        {
+            Equal("Alabel", SaranganiGeography.ResolveMunicipality("Bagacay", "Malungon"),
+                "A barangay of one town must move the entry to that town.");
+            Equal("Glan", SaranganiGeography.ResolveMunicipality("Poblacion", "Glan, Sarangani Province 9517"),
+                "A shared barangay keeps the town that was already chosen.");
+            Check(SaranganiGeography.OwnersOf("Poblacion").Count > 1, "Poblacion must stay known as a shared barangay name.");
+            Check(SaranganiGeography.ResolveMunicipality("Poblacion", "Maitum, Sarangani Province 9515") is null,
+                "A shared barangay must not pick a town the operator never chose.");
+            Check(SaranganiGeography.ResolveMunicipality("Smoke Poblacion", "Malungon") is null,
+                "A barangay outside the catalog must not move the town.");
+            Check(SaranganiGeography.ResolveMunicipality(string.Empty, "Malungon") is null, "An empty barangay names no town.");
+            Equal(31, SaranganiGeography.BarangaysOf("Glan, Sarangani Province 9517").Count,
+                "Choosing a town must leave only its own barangays to pick from.");
+            Equal(SaranganiGeography.AllBarangays().Count, SaranganiGeography.BarangaysOf("Smoke Municipality").Count,
+                "A town outside the province must keep every barangay selectable.");
+            Equal(SaranganiGeography.AllBarangays().Count, SaranganiGeography.BarangaysOf(string.Empty).Count,
+                "An empty town must keep every barangay selectable.");
+        });
+        await runner.RunAsync("Request fields: only a barangay that provably belongs elsewhere is reported", () =>
+        {
+            var malungon = SaranganiGeography.Item("Malungon");
+            var glan = SaranganiGeography.Item("Glan");
+            Check(SaranganiGeography.IsMismatch("Bagacay", malungon), "A barangay of another town must be reported.");
+            Check(!SaranganiGeography.IsMismatch("Bagacay", SaranganiGeography.Item("Alabel")), "The owning town must be accepted.");
+            Check(!SaranganiGeography.IsMismatch("Poblacion", glan), "A shared barangay belongs to Glan as much as to Malungon.");
+            Check(SaranganiGeography.IsMismatch("Poblacion", SaranganiGeography.Item("Maitum")), "Maitum has no Poblacion of its own.");
+            Check(!SaranganiGeography.IsMismatch("Smoke Poblacion", malungon), "A name the catalog does not know must never be refused.");
+            Check(!SaranganiGeography.IsMismatch(string.Empty, malungon), "An empty barangay is missing, not misplaced.");
+            Check(!SaranganiGeography.IsMismatch("Bagacay", "Smoke Municipality"), "A town outside the province cannot be contradicted.");
+            Check(!SaranganiGeography.IsMismatch("B'Laan", malungon), "The apostrophe spelling must not be sent away.");
+            Check(SaranganiGeography.IsMismatch("Blaan", glan), "The older spelling still belongs to Malungon alone.");
+            Check(SaranganiGeography.IsMismatch("Upper Mainit", SaranganiGeography.Item("Kiamba")), "A Malungon barangay must not pass in Kiamba.");
+            Check(!SaranganiGeography.IsMismatch("Upper Mainit", malungon), "The same barangay must pass in its own town.");
+        });
         Console.WriteLine($"Request fields workflow: {runner.Passed} passed, {runner.Failed} failed, {runner.Skipped} skipped.");
         return runner.Failed == 0 ? 0 : 1;
     }

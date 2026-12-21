@@ -10,6 +10,15 @@ packages/
 AppPackages/
 Generated Files/
 
+# A published output copied out of bin/ keeps its files under a folder named after wherever it was
+# expanded, so the rules above miss it. This repository tracks no binaries of its own.
+*.exe
+*.dll
+*.pdb
+*.winmd
+*.so
+*.dylib
+
 # IDE / tooling
 .vs/
 *.user

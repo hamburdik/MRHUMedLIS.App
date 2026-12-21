@@ -436,7 +436,8 @@ public static class BackupWorkflowTests
         }
         command.Parameters.Clear();
         command.CommandText = """
-            INSERT INTO LaboratoryRequestSerial (LaboratoryCode, CreatedByUserId, LastSerial) VALUES ('LABHEMA', @creator, @id);
+            INSERT INTO LaboratoryRequestSerial (LaboratoryCode, CreatedByUserId, LastSerial) VALUES ('LABHEMA', @creator, @id)
+            ON CONFLICT (LaboratoryCode, CreatedByUserId) DO UPDATE SET LastSerial = excluded.LastSerial;
             INSERT INTO LaboratoryRequestSignatory (EntryId, Role, Name, Signature, UpdatedByUserId, UserId)
             VALUES (@id, 'Examiner', '=Saved signed name 雪', @signature, @verifier, @creator),
                    (@id, 'Verifier', 'Empty signature', X'', @verifier, @verifier),

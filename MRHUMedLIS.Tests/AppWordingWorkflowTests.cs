@@ -3,14 +3,27 @@ using MRHUMedLIS.App.Models;
 using MRHUMedLIS.App.Services;
 
 /// <summary>
-/// The wording of the face of the application: the login page, the header and app bar of the windows, and the name
-/// every title bar prints. It is renamed by the vendor super.admin account alone, stored apart from the Patient
-/// Laboratory Request page so neither reset reaches the other, and read by a window that has no signed in account
-/// yet, because the login page has to name the clinic before anyone may sign in.
+/// The wording of the face of the application: the clinic name on the login page, the header of the laboratory entry
+/// page, and the name every title bar prints. It is renamed by the vendor super.admin account alone, stored apart from
+/// the Patient Laboratory Request page so neither reset reaches the other, and read by a window that has no signed in
+/// account yet, because the login page has to name the clinic before anyone may sign in. The standing controls of the
+/// face — a label, a button, a tab, a link — are deliberately absent: they print the text the application ships with.
 /// </summary>
 public static class AppWordingWorkflowTests
 {
     private static readonly int PrefixLength = AppWordingCatalog.StoragePrefix.Length;
+
+    /// <summary>
+    /// Wordings an earlier build offered for the standing controls of the face — its labels, buttons, tabs and links —
+    /// which the manager no longer renames. A workstation that renamed one keeps that settings row, so the read must
+    /// ignore it rather than paint a wording over text the vendor was never offered.
+    /// </summary>
+    private static readonly string[] RetiredControlWordings =
+    [
+        "login.username", "login.password", "login.showPassword", "login.forgotPassword", "login.captcha",
+        "login.captchaHint", "login.signIn", "login.clear", "login.noAccount", "login.createAccount",
+        "tab.laboratoryEntries", "button.administration", "button.signOut", "header.administrator", "button.adminSignOut"
+    ];
 
     public static async Task<int> RunAsync()
     {
@@ -40,7 +53,7 @@ public static class AppWordingWorkflowTests
 
         await runner.RunAsync("App wording: the catalog names every wording of the face once", () =>
         {
-            Check(AppWordingCatalog.All.Count >= 24, "The catalog must reach the login page, the headers and the title bars.");
+            Check(AppWordingCatalog.All.Count >= 11, "The catalog must reach the clinic name, the entry header and the title bars.");
             Equal(AppWordingCatalog.All.Count, AppWordingCatalog.All.Select(wording => wording.Key).Distinct(StringComparer.Ordinal).Count(),
                 "Two wordings cannot share one key.");
             Equal(AppWordingCatalog.All.Count, AppWordingCatalog.Groups.Sum(group => AppWordingCatalog.InGroup(group.Key).Count()),
@@ -62,9 +75,14 @@ public static class AppWordingWorkflowTests
             Equal("Malungon RHU Clinical Laboratory", AppWordingCatalog.Designed(AppWordingCatalog.ApplicationNameKey));
             Equal("Malungon", AppWordingCatalog.Designed("login.brandFirst"));
             Equal("RHU Clinical Laboratory", AppWordingCatalog.Designed("login.brandSecond"));
-            Equal("LOGIN", AppWordingCatalog.Designed("login.signIn"));
             Equal("Medical Laboratory Scientist(MLS)/Medical Technologist(MT)", AppWordingCatalog.Designed("header.entryRole"));
-            Equal("Laboratory Administrator", AppWordingCatalog.Designed("header.administrator"));
+            foreach (var key in RetiredControlWordings)
+            {
+                Check(AppWordingCatalog.Find(key) is null, $"{key} names a standing control, so the manager must not print it.");
+                Check(!AppWordingCatalog.IsStyleable(key), $"{key} has no typography to choose once it leaves the catalog.");
+                Check(AppWordingCatalog.Validate(key, "Anything") is not null, $"{key} cannot be renamed any more.");
+                Check(AppWordingCatalog.Set.ValidateStyleKey(key) is not null, $"{key} cannot be restyled any more.");
+            }
         });
 
         await runner.RunAsync("App wording: every window the application brands has a title wording", () =>
@@ -79,6 +97,17 @@ public static class AppWordingWorkflowTests
             Equal("Session expired; finishing sign-out", AppWordingCatalog.ModuleTitle("session", none));
             Equal("Somewhere New", AppWordingCatalog.ModuleTitle("Somewhere New", none),
                 "A window nobody catalogued still prints the text it was handed.");
+            // The entry window is renamed beside the header it prints above, not among the other title bars.
+            Equal(AppWordingCatalog.HeaderGroup, AppWordingCatalog.Find("title.entry")!.Group,
+                "The laboratory entry title bar belongs with the header of that page.");
+            Equal("Title bar of the laboratory entry window", AppWordingCatalog.Row("title.entry"));
+            Check(!AppWordingCatalog.IsStyleable("title.entry"), "A native title bar is renamed but never restyled.");
+            Equal(AppWordingCatalog.HeaderGroup, AppWordingCatalog.Find(AppWordingCatalog.ApplicationNameKey)!.Group,
+                "The application name is renamed beside the title bar it prints in.");
+            Check(AppWordingCatalog.IsStyleable(AppWordingCatalog.ApplicationNameKey),
+                "The application name prints as text the application owns, so it is restyled too.");
+            Check(AppWordingCatalog.InGroup(AppWordingCatalog.TitleGroup).All(field => !field.Styleable),
+                "The remaining group holds only native title bars, which no chosen typography can reach.");
             var stored = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [AppWordingCatalog.ApplicationNameKey] = "RHU Laboratory",
@@ -99,7 +128,7 @@ public static class AppWordingWorkflowTests
                 "An overlong wording must be refused.");
             Check(AppWordingCatalog.Validate("app.name", new string('A', AppWordingCatalog.MaxWordingLength)) is null,
                 "The longest wording a title bar holds must be allowed.");
-            Check(AppWordingCatalog.Validate("login.signIn", "LOG\tIN") is not null, "A wording must not carry a control character.");
+            Check(AppWordingCatalog.Validate("login.brandFirst", "MAL\tUNGNON") is not null, "A wording must not carry a control character.");
             var error = AppWordingCatalog.Validate("login.nope", "Anything");
             Check(error is not null, "Text the application never prints cannot be renamed.");
             Check(error!.Contains("application wording", StringComparison.Ordinal), $"An unknown wording names what it is: {error}");
@@ -151,12 +180,12 @@ public static class AppWordingWorkflowTests
             foreach (var actor in denied)
             {
                 var error = await RejectAsync<InvalidOperationException>(() =>
-                    AppWordingSettingsService.SaveAsync(actor, new Dictionary<string, string?> { ["login.username"] = "Account" }));
+                    AppWordingSettingsService.SaveAsync(actor, new Dictionary<string, string?> { ["header.entryRole"] = "Laboratory Officer" }));
                 Check(error.Message.Length > 0, $"A refusal must say why account {actor} was blocked.");
             }
             // The superuser role opens the administrator dashboard, so only the vendor identity itself is turned away by name.
             var vendorGate = await RejectAsync<InvalidOperationException>(() =>
-                AppWordingSettingsService.SaveAsync(permanent, new Dictionary<string, string?> { ["login.username"] = "Account" }));
+                AppWordingSettingsService.SaveAsync(permanent, new Dictionary<string, string?> { ["header.entryRole"] = "Laboratory Officer" }));
             Check(vendorGate.Message.Contains("login page", StringComparison.Ordinal),
                 $"A refusal must name what was blocked: {vendorGate.Message}");
             Equal(4, (await AppWordingSettingsService.ReadWorkstationAsync()).Count, "A refused rename stores nothing.");
@@ -170,7 +199,7 @@ public static class AppWordingWorkflowTests
             Equal(0, await AppWordingSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
             {
                 [AppWordingCatalog.ApplicationNameKey] = "RHU Clinical Laboratory",
-                ["login.password"] = "Password"
+                ["login.brandSecond"] = "RHU Clinical Laboratory"
             }));
             Equal(before, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"),
                 "Saving the wording a window already prints is not an activity.");
@@ -237,8 +266,8 @@ public static class AppWordingWorkflowTests
             Equal(3, await AppWordingSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
             {
                 ["app.name"] = "Barangay Laboratory",
-                ["login.signIn"] = "ENTER",
-                ["button.signOut"] = "Log Out"
+                ["login.brandFirst"] = "Malungon Town",
+                ["title.report"] = "Report Sheet"
             }));
             Equal(0L, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM laboratoryrequest;")),
                 "Renaming a window wrote a laboratory record.");
@@ -265,6 +294,253 @@ public static class AppWordingWorkflowTests
             Equal(AppWordingCatalog.All.Count, await AppWordingSettingsService.ResetAllAsync(superAdmin),
                 "Resetting every wording must remove the row of each renamed one.");
             Equal(0, (await AppWordingSettingsService.ReadWorkstationAsync()).Count);
+        });
+
+        var stylePrefixFilter =
+            $"substr(SettingKey, 1, {AppWordingCatalog.StyleStoragePrefix.Length}) = '{AppWordingCatalog.StyleStoragePrefix}'";
+
+        await runner.RunAsync("App wording: a typography round trips and an unreadable one is dropped", () =>
+        {
+            Check(!AppWordingCatalog.StoragePrefix.StartsWith(AppWordingCatalog.StyleStoragePrefix, StringComparison.Ordinal)
+                && !AppWordingCatalog.StyleStoragePrefix.StartsWith(AppWordingCatalog.StoragePrefix, StringComparison.Ordinal),
+                "A typography reset must not be able to reach the wording rows, nor a wording reset the typography.");
+            Check(AppWordingCatalog.Set.CarriesStyles, "The face of the application offers a chosen typography.");
+            Check(!RequestFieldCatalog.Set.CarriesStyles, "The request page ships without a typography of its own.");
+            Check(RequestFieldCatalog.Set.ValidateStyleKey("field.firstName")!.Contains("carries no chosen typography", StringComparison.Ordinal),
+                "A set without typography says so.");
+            var chosen = new ReportFieldStyle
+            {
+                FontFamily = "Georgia", FontSizePt = 9.5, Bold = true, Italic = true, ColorHex = "#111111"
+            };
+            var encoded = WordingStyle.Encode(chosen);
+            Equal("font=Georgia;size=9.5;bold=1;italic=1;colour=#111111", encoded);
+            var read = WordingStyle.Decode(encoded)!;
+            Equal("Georgia", read.FontFamily);
+            Equal(9.5, read.FontSizePt);
+            Equal(true, read.Bold);
+            Equal(true, read.Italic);
+            Equal("#111111", read.ColorHex);
+            Equal("Georgia, 9.5pt, bold, italic, Black", WordingStyle.Describe(chosen));
+            Equal("plain weight, upright", WordingStyle.Describe(new ReportFieldStyle { Bold = false, Italic = false }));
+            Equal(string.Empty, WordingStyle.Encode(new ReportFieldStyle()), "A wording printed as designed carries no style text.");
+            Equal("colour=#D11A1A", WordingStyle.Encode(new ReportFieldStyle { ColorHex = "#d11a1a" }),
+                "A stored colour is written the way the palette holds it.");
+            Check(WordingStyle.Describe(new ReportFieldStyle()).Length == 0, "The designed typography has nothing to name.");
+            var junk = new[]
+            {
+                null, string.Empty, ";", "font", "=Georgia", "font=", "weight=1", "font=Comic Sans MS", "colour=#FFFFFF",
+                "size=40", "size=4", "size=wide", "bold=2", "italic=yes", "font=Georgia;colour=#123456"
+            };
+            foreach (var row in junk)
+                Check(WordingStyle.Decode(row) is null, $"A row the sheet cannot print must be dropped, not guessed at: {row}");
+            var forced = WordingStyle.Decode("font=Arial;size=12;bold=0;italic=0")!;
+            Equal("Arial", forced.FontFamily);
+            Equal(false, forced.Bold);
+            Equal(false, forced.Italic);
+            Equal(null, forced.ColorHex);
+        });
+
+        await runner.RunAsync("App wording: a chosen typography is stored beside the wording and audited once", async () =>
+        {
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
+            Equal(0, AppWordingSettingsService.ReadStylesForWindow().Count);
+            var chosen = new ReportFieldStyle { FontFamily = "Georgia", FontSizePt = 9.5, Bold = true, ColorHex = "#111111" };
+            var before = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
+            Equal(true, await AppWordingSettingsService.SaveStyleAsync(superAdmin, "login.brandFirst", chosen));
+            var stored = Convert.ToString(await ScalarAsync(connection, """
+                SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;
+                """, ("@key", AppWordingSettingsService.StyleSettingKey("login.brandFirst"))));
+            Equal("font=Georgia;size=9.5;bold=1;colour=#111111", stored);
+            var window = AppWordingSettingsService.ReadStylesForWindow();
+            Equal(1, window.Count, "The login page reads the typography chosen for its own wording.");
+            Equal("Georgia", window["login.brandFirst"].FontFamily);
+            Equal(9.5, window["login.brandFirst"].FontSizePt);
+            Equal(true, window["login.brandFirst"].Bold);
+            Equal(null, window["login.brandFirst"].Italic);
+            Equal("#111111", window["login.brandFirst"].ColorHex);
+            Equal(0L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")),
+                "A chosen typography is not a renamed wording.");
+            var details = Convert.ToString(await ScalarAsync(connection, """
+                SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingStyled' ORDER BY Id DESC LIMIT 1;
+                """)) ?? string.Empty;
+            Check(details.StartsWith("First line of the clinic name: ", StringComparison.Ordinal),
+                $"The audit line names the wording it styled: {details}");
+            Check(details.Contains("Georgia", StringComparison.Ordinal) && details.Contains("9.5pt", StringComparison.Ordinal),
+                $"The audit line says what was chosen: {details}");
+            Check(details.Contains("(was the typography the application was built with)", StringComparison.Ordinal),
+                $"The audit line says what stood before: {details}");
+            Equal(before + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "Choosing a typography is one activity.");
+            // A window reads the same typography without a signed in account, and a staff read is not an activity.
+            Equal(1, (await AppWordingSettingsService.ReadStylesAsync(staff)).Count);
+            Equal(before + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "Reading the typography is not an activity.");
+            Equal(false, await AppWordingSettingsService.SaveStyleAsync(superAdmin, "login.brandFirst", chosen),
+                "Applying the typography that already stands changes nothing.");
+            Equal(1L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};")));
+            Equal(before + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "Applying the typography that already stands is not an activity.");
+        });
+
+        await runner.RunAsync("App wording: a typography that cannot print is refused before it is stored", async () =>
+        {
+            var rows = await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};");
+            var audits = await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;");
+            var broken = new (string Why, ReportFieldStyle Style)[]
+            {
+                ("an unlisted font", new ReportFieldStyle { FontFamily = "Comic Sans MS" }),
+                ("a size over the sheet's largest", new ReportFieldStyle { FontSizePt = 40 }),
+                ("a size under the sheet's smallest", new ReportFieldStyle { FontSizePt = 4 }),
+                ("an unlisted colour", new ReportFieldStyle { ColorHex = "#ABCDEF" })
+            };
+            foreach (var (why, style) in broken)
+            {
+                var error = await RejectAsync<InvalidOperationException>(() =>
+                    AppWordingSettingsService.SaveStyleAsync(superAdmin, "app.name", style));
+                Check(error.Message.Length > 0, $"A refusal must say why {why} cannot print.");
+            }
+            foreach (var key in new[] { "title.entry", "title.dashboard", "title.license" })
+            {
+                Check(!AppWordingCatalog.IsStyleable(key), $"{key} prints where the chosen typography cannot reach.");
+                var error = await RejectAsync<InvalidOperationException>(() =>
+                    AppWordingSettingsService.SaveStyleAsync(superAdmin, key, new ReportFieldStyle { FontFamily = "Georgia" }));
+                Check(error.Message.Contains("prints where the typeface", StringComparison.Ordinal),
+                        $"A refusal must name the text that cannot be restyled: {error.Message}");
+            }
+            var unknown = await RejectAsync<InvalidOperationException>(() =>
+                AppWordingSettingsService.SaveStyleAsync(superAdmin, "login.nope", new ReportFieldStyle { FontFamily = "Georgia" }));
+            Check(unknown.Message.Contains("application wording", StringComparison.Ordinal),
+                $"A refusal must name what has no typography to choose: {unknown.Message}");
+            Equal(rows, await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};"),
+                "A refused typography stores nothing.");
+            Equal(audits, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "A refused typography audits nothing.");
+        });
+
+        await runner.RunAsync("App wording: only the vendor super.admin account may restyle the face", async () =>
+        {
+            var rows = await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};");
+            var audits = await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;");
+            foreach (var actor in denied)
+            {
+                var error = await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveStyleAsync(actor,
+                    "login.brandFirst", new ReportFieldStyle { FontFamily = "Times New Roman" }));
+                Check(error.Message.Length > 0, $"A refusal must say why account {actor} was blocked.");
+            }
+            var vendorGate = await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveStyleAsync(permanent,
+                "login.brandFirst", new ReportFieldStyle { FontFamily = "Times New Roman" }));
+            Check(vendorGate.Message.Contains("login page", StringComparison.Ordinal),
+                $"A refusal must name what was blocked: {vendorGate.Message}");
+            Equal(rows, await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};"),
+                "A refused typography stores nothing.");
+            Equal(audits, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "A refused typography audits nothing.");
+        });
+
+        await runner.RunAsync("App wording: a name and its typography are put back apart", async () =>
+        {
+            Equal(2, await AppWordingSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
+            {
+                ["login.brandFirst"] = "Malungon Town",
+                [AppWordingCatalog.ApplicationNameKey] = "RHU Town Laboratory"
+            }));
+            Equal(true, await AppWordingSettingsService.SaveStyleAsync(superAdmin, "login.brandFirst",
+                new ReportFieldStyle { FontFamily = "Verdana", Bold = true }));
+            Equal(true, await AppWordingSettingsService.SaveStyleAsync(superAdmin, AppWordingCatalog.ApplicationNameKey,
+                new ReportFieldStyle { ColorHex = "#004ED6" }));
+            Equal(true, await AppWordingSettingsService.ResetAsync(superAdmin, "login.brandFirst"));
+            Equal(2, AppWordingSettingsService.ReadStylesForWindow().Count,
+                "Putting a wording back leaves the chosen typography standing.");
+            Equal("Verdana", AppWordingSettingsService.ReadStylesForWindow()["login.brandFirst"].FontFamily);
+            Equal(2L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};")));
+            Equal(1L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")));
+            Equal(true, await AppWordingSettingsService.SaveStyleAsync(superAdmin, "login.brandFirst", new ReportFieldStyle()));
+            Equal(1, AppWordingSettingsService.ReadStylesForWindow().Count,
+                "Clearing one typography leaves the others chosen.");
+            Equal(1L, Convert.ToInt64(await ScalarAsync(connection, """
+                SELECT COUNT(*) FROM ActivityLog WHERE Action = 'ApplicationWordingStyleCleared';
+                """)));
+            var cleared = Convert.ToString(await ScalarAsync(connection, """
+                SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingStyleCleared' ORDER BY Id DESC LIMIT 1;
+                """)) ?? string.Empty;
+            Check(cleared.Contains("the typography the application was built with", StringComparison.Ordinal),
+                $"The audit line says what the wording went back to: {cleared}");
+            Check(cleared.Contains("(was Verdana, bold)", StringComparison.Ordinal),
+                $"The audit line says what stood before: {cleared}");
+            Equal(1L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")),
+                "Clearing a typography leaves the renamed wording standing.");
+            Equal(1, await AppWordingSettingsService.ResetAllAsync(superAdmin),
+                "Resetting the names counts only the names, not the chosen typography.");
+            Equal(1, AppWordingSettingsService.ReadStylesForWindow().Count,
+                "Resetting the names leaves the chosen typography for the windows to print.");
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
+        });
+
+        await runner.RunAsync("App wording: a stored typography the face cannot print is ignored", async () =>
+        {
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
+            foreach (var (key, value) in new (string, string)[]
+                     {
+                         ("login.brandFirst", "font=Comic Sans MS"),
+                         ("login.nope", "font=Arial"),
+                         ("title.entry", "font=Arial"),
+                         (AppWordingCatalog.ApplicationNameKey, string.Empty)
+                     })
+            {
+                await ExecuteAsync(connection, """
+                    INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @value)
+                    ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+                    """, ("@key", AppWordingSettingsService.StyleSettingKey(key)), ("@value", value));
+            }
+            Equal(0, AppWordingSettingsService.ReadStylesForWindow().Count,
+                "A typography the application cannot print is dropped rather than guessed at.");
+            Equal(0, (await AppWordingSettingsService.ReadStylesAsync(staff)).Count);
+            Equal(4L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};")),
+                "Ignoring a row is not removing one.");
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
+            var style = new ReportFieldStyle { FontFamily = "Georgia", FontSizePt = 11, Italic = true };
+            Equal(true, await AppWordingSettingsService.SaveStyleAsync(superAdmin, "login.brandFirst", style));
+            var read = AppWordingSettingsService.ReadStylesForWindow()["login.brandFirst"];
+            Equal("Georgia", read.FontFamily);
+            Equal(11.0, read.FontSizePt);
+            Equal(null, read.Bold, "A typography that was never touched stays the application's own design.");
+            Equal(true, read.Italic);
+            Equal(0L, Convert.ToInt64(await ScalarAsync(connection,
+                "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';")),
+                "Choosing a typography of the face cannot reach the request page.");
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
+        });
+
+        await runner.RunAsync("App wording: a row for a control the catalog no longer names is ignored", async () =>
+        {
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
+            foreach (var key in new[] { "login.signIn", "button.signOut", "header.administrator" })
+            {
+                await ExecuteAsync(connection, """
+                    INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @value)
+                    ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+                    """, ("@key", AppWordingSettingsService.SettingKey(key)), ("@value", "Renamed control"));
+                await ExecuteAsync(connection, """
+                    INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @value)
+                    ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+                    """, ("@key", AppWordingSettingsService.StyleSettingKey(key)), ("@value", "font=Verdana"));
+            }
+            Equal(0, (await AppWordingSettingsService.ReadWorkstationAsync()).Count,
+                "A leftover name for text the manager no longer offers cannot reach a window.");
+            Equal(0, (await AppWordingSettingsService.ReadAsync(staff)).Count);
+            Equal(0, AppWordingSettingsService.ReadStylesForWindow().Count,
+                "A leftover typography for text the manager no longer offers cannot reach a window.");
+            Equal(3L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")),
+                "Ignoring a leftover row is not removing one.");
+            Equal(3L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};")));
+            // The manager cannot stage one of these keys either, so a rename of the face cannot revive a retired row.
+            await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveAsync(superAdmin,
+                new Dictionary<string, string?> { ["login.signIn"] = "ENTER" }));
+            await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetAsync(superAdmin, "login.signIn"));
+            await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveStyleAsync(superAdmin,
+                "button.signOut", new ReportFieldStyle { FontFamily = "Verdana" }));
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
+            await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
         });
 
         Console.WriteLine($"App wording workflow: {runner.Passed} passed, {runner.Failed} failed, {runner.Skipped} skipped.");

@@ -32,7 +32,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         AccountSession.End();
         WindowBranding.Apply(this, "login");
-        ApplyLoginWording(AppWordingSettingsService.ReadForWindow());
+        ApplyLoginWording(AppWordingSettingsService.ReadForWindow(), AppWordingSettingsService.ReadStylesForWindow());
         SetWindowSize(460, 750);
         CenterOnScreen();
         RegenerateCaptcha();
@@ -68,24 +68,17 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Paints the wordings this workstation chose over the login page. A wording that was never renamed prints the text
-    /// the page ships with, and an unreadable settings row leaves that text standing, because this page is the only
-    /// way into the clinic's records and it always has to open.
+    /// Paints the clinic name this workstation chose over the login page, and the typography chosen with it. The
+    /// standing controls of the page — its labels, buttons and links — print the text the application ships with. A
+    /// wording that was never renamed prints the designed name, and an unreadable settings row leaves that name
+    /// standing, because this page is the only way into the clinic's records and it always has to open.
     /// </summary>
-    private void ApplyLoginWording(IReadOnlyDictionary<string, string> stored)
+    private void ApplyLoginWording(IReadOnlyDictionary<string, string> stored, IReadOnlyDictionary<string, ReportFieldStyle> styles)
     {
         LoginBrandFirstText.Text = AppWordingCatalog.Effective("login.brandFirst", stored);
         LoginBrandSecondText.Text = AppWordingCatalog.Effective("login.brandSecond", stored);
-        UsernameLabelText.Text = AppWordingCatalog.Effective("login.username", stored);
-        PasswordLabelText.Text = AppWordingCatalog.Effective("login.password", stored);
-        CaptchaLabelText.Text = AppWordingCatalog.Effective("login.captcha", stored);
-        ShowPasswordCheck.Content = AppWordingCatalog.Effective("login.showPassword", stored);
-        ForgotPasswordLink.Content = AppWordingCatalog.Effective("login.forgotPassword", stored);
-        CaptchaInput.PlaceholderText = AppWordingCatalog.Effective("login.captchaHint", stored);
-        LoginButton.Content = AppWordingCatalog.Effective("login.signIn", stored);
-        ClearButton.Content = AppWordingCatalog.Effective("login.clear", stored);
-        NoAccountText.Text = AppWordingCatalog.Effective("login.noAccount", stored);
-        CreateAccountLink.Content = AppWordingCatalog.Effective("login.createAccount", stored);
+        WordingStyleApply.To(LoginBrandFirstText, "login.brandFirst", styles);
+        WordingStyleApply.To(LoginBrandSecondText, "login.brandSecond", styles);
     }
 
     /// <summary>Reads the workstation wording again for a login page that was hidden rather than closed.</summary>
@@ -93,7 +86,7 @@ public sealed partial class MainWindow : Window
     {
         var stored = AppWordingSettingsService.ReadForWindow();
         AppWindow.Title = WindowBranding.Title("login", stored);
-        ApplyLoginWording(stored);
+        ApplyLoginWording(stored, AppWordingSettingsService.ReadStylesForWindow());
     }
 
     // The license notice needs a realized XamlRoot, which the window does not have while it is still activating.

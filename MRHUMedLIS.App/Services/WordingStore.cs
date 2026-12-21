@@ -139,6 +139,111 @@ public static class WordingStore
         });
     }
 
+    /// <summary>The typography this workstation chose for one set of wordings. A wording printed as designed is absent.</summary>
+    public static async Task<Dictionary<string, ReportFieldStyle>> ReadStylesAsync(WordingSet set, int actorId)
+    {
+        using var connection = new SqliteConnection(AppConfig.ConnectionString);
+        await connection.OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
+        var styles = await ReadStylesStoredAsync(connection, transaction, set);
+        await transaction.CommitAsync();
+        return styles;
+    }
+
+    /// <summary>
+    /// The same read for a window that is being built and cannot await, which answers with the designed typography
+    /// whenever the database is not reachable yet, because a window always has to open.
+    /// </summary>
+    public static Dictionary<string, ReportFieldStyle> ReadStylesWorkstation(WordingSet set)
+    {
+        try
+        {
+            using var connection = new SqliteConnection(AppConfig.ConnectionString);
+            connection.Open();
+            using var command = StyleSelectCommand(connection, null, set);
+            using var reader = command.ExecuteReader();
+            return ReadStyles(reader, set);
+        }
+        catch (Exception) { return new Dictionary<string, ReportFieldStyle>(StringComparer.Ordinal); }
+    }
+
+    /// <summary>
+    /// Stores the typography of one wording. An empty style removes the row so the wording prints as the application
+    /// designed it, and a choice that already stands is left alone, so applying the same style twice audits nothing.
+    /// </summary>
+    public static async Task<bool> SaveStyleAsync(WordingSet set, int actorId, string key, ReportFieldStyle style,
+        string operation, string action)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        var keyError = set.ValidateStyleKey(key);
+        if (keyError is not null) throw new InvalidOperationException(keyError);
+        var error = style.Validate();
+        if (error is not null) throw new InvalidOperationException(error);
+        var stored = WordingStyle.Encode(style);
+        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        {
+            await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
+            var previous = await ReadStyleAsync(connection, transaction, set, key);
+            if (string.Equals(previous ?? string.Empty, stored, StringComparison.Ordinal)) return false;
+            using var command = new SqliteCommand(
+                stored.Length == 0 ? "DELETE FROM ApplicationSettings WHERE SettingKey = @key;"
+                    : """
+                    INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @style)
+                    ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+                    """, connection, transaction);
+            command.Parameters.Add("@key", SqliteType.Text).Value = set.StyleSettingKey(key);
+            if (stored.Length > 0) command.Parameters.Add("@style", SqliteType.Text).Value = stored;
+            await command.ExecuteNonQueryAsync();
+            await AuditService.RecordAsync(connection, transaction, actorId, action, details:
+                set.Row(key) + ": " + (stored.Length == 0 ? "the typography the application was built with" : WordingStyle.Describe(style)) +
+                " (was " + (WordingStyle.Decode(previous) is { } before ? WordingStyle.Describe(before) : "the typography the application was built with") + ")");
+            return true;
+        });
+    }
+
+    private static async Task<Dictionary<string, ReportFieldStyle>> ReadStylesStoredAsync(
+        SqliteConnection connection, SqliteTransaction transaction, WordingSet set)
+    {
+        using var command = StyleSelectCommand(connection, transaction, set);
+        using var reader = await command.ExecuteReaderAsync();
+        return ReadStyles(reader, set);
+    }
+
+    private static async Task<string?> ReadStyleAsync(
+        SqliteConnection connection, SqliteTransaction transaction, WordingSet set, string key)
+    {
+        using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;",
+            connection, transaction);
+        command.Parameters.Add("@key", SqliteType.Text).Value = set.StyleSettingKey(key);
+        var found = await command.ExecuteScalarAsync();
+        return found as string;
+    }
+
+    private static Dictionary<string, ReportFieldStyle> ReadStyles(SqliteDataReader reader, WordingSet set)
+    {
+        var styles = new Dictionary<string, ReportFieldStyle>(StringComparer.Ordinal);
+        while (reader.Read())
+        {
+            var key = reader.GetString(0)[set.StylePrefixLength..];
+            // A style left behind for text the application no longer prints or cannot restyle, or one that cannot be
+            // read back whole, is dropped instead of guessed at, so the wording keeps the typography it ships with.
+            if (set.IsStyleable(key) is false || WordingStyle.Decode(reader.GetString(1)) is not { } style) continue;
+            styles[key] = style;
+        }
+        return styles;
+    }
+
+    private static SqliteCommand StyleSelectCommand(SqliteConnection connection, SqliteTransaction? transaction, WordingSet set)
+    {
+        var command = new SqliteCommand(
+            "SELECT SettingKey, SettingValue FROM ApplicationSettings WHERE substr(SettingKey, 1, @length) = @prefix;",
+            connection, transaction);
+        command.Parameters.Add("@length", SqliteType.Integer).Value = set.StylePrefixLength;
+        command.Parameters.Add("@prefix", SqliteType.Text).Value = set.StylePrefix;
+        return command;
+    }
+
     private static async Task<Dictionary<string, string>> ReadStoredAsync(
         SqliteConnection connection, SqliteTransaction transaction, WordingSet set)
     {

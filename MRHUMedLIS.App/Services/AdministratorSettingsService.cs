@@ -34,7 +34,7 @@ public static class AdministratorSettingsService
         return await AuditService.IsPermanentSuperuserAsync(connection, null, actorId);
     }
 
-    /// <summary>The super.admin page carries the license key generator, so it opens for that one account alone.</summary>
+    /// <summary>Both vendor tabs carry the license generator and the workstation wordings, so they open for that account alone.</summary>
     public static async Task<bool> IsSuperAdminAsync(int actorId)
     {
         using var connection = new SqliteConnection(AppConfig.ConnectionString);

@@ -44,9 +44,11 @@ internal static class WorkbookModelTests
                     {
                         // Serology rows 18-22 and every panel's remarks line are printed by the renderer itself, so
                         // their coordinates may be absent from the paper form they otherwise mirror. Urinalysis
-                        // mucus threads and epithelial cells reuse blank left-half rows whose labels the renderer writes.
+                        // mucus threads and epithelial cells reuse blank left-half rows whose labels the renderer
+                        // writes. Fecal occult blood is a newer assay with no line on the bundled stool form.
                         var synthetic = category.Code == "LABIMSER" || LaboratoryCategory.IsRemarks(field.Test)
-                            || category.Code == "LABURIA" && field.Test is "Mucus Threads" or "Epithelial Cells";
+                            || category.Code == "LABURIA" && field.Test is "Mucus Threads" or "Epithelial Cells"
+                            || category.Code == "LABSTOE" && field.Test == LaboratoryCategory.FecalOccultBloodTest;
                         Check(category.Worksheet.Cells.ContainsKey(field.ResultCell) || synthetic, $"Missing result coordinate {field.ResultCell}.");
                         Check(category.Worksheet.Cell(field.LabelCell).Length > 0 || synthetic, $"Missing label {field.LabelCell}.");
                     }
@@ -456,6 +458,14 @@ internal static class WorkbookModelTests
             Equal(11, Find(stool, "DIRECT FECAL SMEAR").ResultChoices.Count);
             Equal(11, Find(stool, "DIRECT FECAL SMEAR (additional)").ResultChoices.Count);
             Equal("/lpf", Find(stool, "DIRECT FECAL SMEAR").Unit);
+            var occult = Find(stool, LaboratoryCategory.FecalOccultBloodTest);
+            Equal(2, occult.ResultChoices.Count);
+            Check(occult.ResultChoices.SequenceEqual(new[] { "POSITIVE", "NEGATIVE" }),
+                "Fecal occult blood offers only POSITIVE and NEGATIVE.");
+            Equal("/lpf", occult.Unit);
+            // The new assay prints between the primary smear and its optional extra line.
+            Equal(FindIndex(stool, LaboratoryCategory.FecalOccultBloodTest) + 1,
+                FindIndex(stool, LaboratoryCategory.AdditionalFecalSmearTest));
             var cells = Find(stool, "CELL STRUCTURE");
             Check(cells.HasDescription && cells.HasSeparateDescription && !cells.HasInlineDescription, "Cell structure keeps its separate cell-type dropdown.");
             Equal(5, cells.DescriptionChoices.Count);
@@ -471,13 +481,15 @@ internal static class WorkbookModelTests
             foreach (var category in LaboratoryCategory.All)
                 foreach (var row in category.CreateRows())
                 {
-                    var fecal = category.Code == "LABSTOE" && row.Test == "DIRECT FECAL SMEAR (additional)";
+                    var fecal = category.Code == "LABSTOE" && row.Test == LaboratoryCategory.AdditionalFecalSmearTest;
+                    // Fecal occult blood keeps its fixed name but is dropped when the assay was not performed.
+                    var occult = category.Code == "LABSTOE" && row.Test == LaboratoryCategory.FecalOccultBloodTest;
                     // The closing remarks line, like the ongoing-treatment and RESULT lines, keeps a fixed name.
                     var skin = category.Code == "LABASSS" && row.Test is not ("ONGOING TREATMENT" or "RESULT")
                         && !LaboratoryCategory.IsRemarks(row.Test);
                     Equal(fecal || skin, row.IsTestEditable);
                     Equal(!(fecal || skin), row.IsTestReadOnly);
-                    Equal(fecal, row.IsRemovableFecalSmear);
+                    Equal(fecal || occult, row.IsRemovableFecalSmear);
                     Equal(skin, row.IsSkinSlitSmearSite);
                     Equal(skin, row.HasInlineDescription);
                 }
@@ -486,19 +498,24 @@ internal static class WorkbookModelTests
             Equal("Custom parasite ova", optional.Test);
             Check(optional.IsRemovableFecalSmear && optional.Validate() is null, "The predefined optional smear can be renamed and removed.");
         });
-        await runner.RunAsync("Workbook: only direct fecal smear units are editable and clearing them keeps input visible", () =>
+        await runner.RunAsync("Workbook: only the fecal smear and occult blood units are editable and clearing them keeps input visible", () =>
         {
             var defaultRow = new LabTestRow();
             Check(!defaultRow.IsUnitEditable && defaultRow.IsUnitReadOnly && !defaultRow.HasUnit, "Default rows do not gain editable units.");
             foreach (var category in LaboratoryCategory.All)
                 foreach (var row in category.CreateRows())
                 {
-                    var editable = category.Code == "LABSTOE" && row.Test is "DIRECT FECAL SMEAR" or "DIRECT FECAL SMEAR (additional)";
+                    var editable = category.Code == "LABSTOE" && row.Test is "DIRECT FECAL SMEAR"
+                        or LaboratoryCategory.AdditionalFecalSmearTest or LaboratoryCategory.FecalOccultBloodTest;
                     Equal(editable, row.IsUnitEditable);
                     Equal(!editable, row.IsUnitReadOnly);
                 }
             var stool = Rows("LABSTOE");
-            foreach (var row in new[] { Find(stool, "DIRECT FECAL SMEAR"), Find(stool, "DIRECT FECAL SMEAR (additional)"), LaboratoryCategory.CreateAdditionalFecalSmearRow() })
+            foreach (var row in new[]
+            {
+                Find(stool, "DIRECT FECAL SMEAR"), Find(stool, LaboratoryCategory.FecalOccultBloodTest),
+                Find(stool, LaboratoryCategory.AdditionalFecalSmearTest), LaboratoryCategory.CreateAdditionalFecalSmearRow()
+            })
             {
                 var changes = new List<string?>();
                 row.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
@@ -652,6 +669,28 @@ internal static class WorkbookModelTests
             foreach (var row in rows.Where(LabResultCompleteness.IsRequired)) row.Result = "entered";
             Equal(0, LabResultCompleteness.FindMissing(new[] { ("URINALYSIS", (IEnumerable<LabTestRow>)rows) }).Count);
         });
+        await runner.RunAsync("Workbook: an untouched /lpf unit never blocks the additional smear but stays editable", () =>
+        {
+            var rows = Rows("LABSTOE");
+            foreach (var row in rows.Where(LabResultCompleteness.IsRequired)) row.Result = "entered";
+            Equal(0, LabResultCompleteness.FindMissing(new[] { ("FECALYSIS", (IEnumerable<LabTestRow>)rows) }).Count);
+            var smear = Find(rows, LaboratoryCategory.AdditionalFecalSmearTest);
+            Check(LaboratoryCategory.FecalSmearUnit == smear.Unit, "Leaving the unit alone must not be reported as a missing result.");
+            Check(smear.IsUnitEditable && !smear.IsUnitReadOnly, "The pre-filled /lpf unit is still open for editing.");
+            smear.Unit = "/hpf";
+            Equal(0, LabResultCompleteness.FindMissing(new[] { ("FECALYSIS", (IEnumerable<LabTestRow>)rows) }).Count);
+            // Rows added with the Add Entry button, and the occult blood assay, keep /lpf without prompting.
+            var added = LaboratoryCategory.CreateAdditionalFecalSmearRow();
+            added.Test = "Added parasite smear";
+            added.Result = "entered";
+            Equal(0, LabResultCompleteness.FindMissing(new[] { ("FECALYSIS", rows.Append(added)) }).Count);
+            smear.Result = "";
+            var lines = LabResultCompleteness.FormatMessage(
+                LabResultCompleteness.FindMissing(new[] { ("FECALYSIS", (IEnumerable<LabTestRow>)rows) }))
+                .Split('\n').Select(line => line.Trim()).ToList();
+            Check(lines.Contains($"- {LaboratoryCategory.AdditionalFecalSmearTest}"),
+                "A blank result is still listed by its plain name, with no unit annotation.");
+        });
         await runner.RunAsync("Workbook: differential, pregnancy test and calculated results are never required", () =>
         {
             foreach (var test in new[] { "Neutrophils", "Segmenters", "Stabs", "Juveniles", "Lymphocytes", "Eosinophils", "Monocytes", "Basophils", "PREGNANCY TEST", "segmenters" })
@@ -729,6 +768,7 @@ internal static class WorkbookModelTests
 
     private static IReadOnlyList<LabTestRow> Rows(string code) => LaboratoryCategory.All.Single(category => category.Code == code).CreateRows();
     private static LabTestRow Find(IEnumerable<LabTestRow> rows, string test) => rows.Single(row => row.Test == test);
+    private static int FindIndex(IEnumerable<LabTestRow> rows, string test) => rows.Select(row => row.Test).ToList().IndexOf(test);
     private static void Check(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);

@@ -156,15 +156,17 @@ public static class LicenseWorkflowTests
             Equal(null, license.IssuedAt);
             Equal(null, license.ExpiresAt);
         });
-        await runner.RunAsync("License: the demo clock runs 180 days from the day this workstation first launched", () =>
+        await runner.RunAsync("License: the demo clock runs seven months from the day this workstation first launched", () =>
         {
-            Equal(180, DemoLicense.TermDays);
+            Equal(213, DemoLicense.TermDays);
             // The anchor lives beside the database, so removing and reinstalling the program cannot restart it.
             var marker = Path.Combine(AppConfig.DataDirectory, "license-trial.txt");
             Check(File.Exists(marker), "The first launch date must be recorded on this workstation.");
             var stamped = DateTime.ParseExact(File.ReadAllText(marker).Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture);
             Equal(stamped, DemoLicense.IssueDate.Date);
             Equal(DemoLicense.IssueDate.Date.AddDays(DemoLicense.TermDays), DemoLicense.ExpiryDate.Date);
+            // A workstation whose clock would start before this build shipped still gets only this build's term.
+            Check(DemoLicense.IssueDate.Date >= new DateTime(2026, 12, 21), "The trial cannot be anchored before the release date.");
             Check(DemoLicense.IssueDate.Date <= DateTime.Today, "A trial cannot start in the future.");
             var remaining = DemoLicense.DaysRemaining();
             Equal(DemoLicense.TermDays, DemoLicense.DaysRemaining(DemoLicense.IssueDate));

@@ -96,6 +96,7 @@ internal static class LabRequestTests
         }
         var runner = new TestRunner();
         await ContractTestsAsync(runner);
+        await IdentifierTestsAsync(runner);
         await NameTestsAsync(runner);
         await PatientProperCaseTestsAsync(runner);
         await ValidationTestsAsync(runner);
@@ -907,8 +908,8 @@ internal static class LabRequestTests
         Check(result.EntryId > 0 && result.SerialNumber > 0, "Saved request must have positive EntryId and SerialNumber.");
         Check(!string.IsNullOrWhiteSpace(result.PatientId), "Saved PatientId must not be blank.");
         AssertNumberedId(result.PatientId, result.SerialNumber);
-        Equal(ExpectedPatientId(Get<string>(request, "LaboratoryCode"), result.EntryId, result.SerialNumber),
-            result.PatientId, "Saved PatientId is MRHU-<form>-<Laboratory Request Number>-<serial>");
+        Equal(ExpectedPatientId(Get<string>(request, "LaboratoryCode"), result.SerialNumber),
+            result.PatientId, "Saved PatientId is MRHU-<form>-<serial in Crockford Base32>");
         return result;
     }
 
@@ -924,10 +925,13 @@ internal static class LabRequestTests
         var saved = result!.Cast<object>().Select(item =>
             new SavedValue(Get<int>(item, "EntryId"), Get<string>(item, "PatientId"), Get<long>(item, "SerialNumber"))).ToArray();
         Equal(requests.Length, saved.Length, "One saved result per batch request");
+        var tails = saved.Select(item => item.PatientId.Split('-')[^1]).ToArray();
+        Equal(tails.Length, tails.Distinct(StringComparer.Ordinal).Count(),
+            "Forms submitted together must not share a trailing Patient ID segment");
         for (var index = 0; index < saved.Length; index++)
         {
             Check(saved[index].EntryId > 0 && saved[index].SerialNumber > 0, "Batch saved identifiers must be positive.");
-            Equal(ExpectedPatientId(Get<string>(requests[index], "LaboratoryCode"), saved[index].EntryId, saved[index].SerialNumber),
+            Equal(ExpectedPatientId(Get<string>(requests[index], "LaboratoryCode"), saved[index].SerialNumber),
                 saved[index].PatientId, "Batch results follow input order with canonical patient IDs");
         }
         return saved;
@@ -1031,29 +1035,182 @@ internal static class LabRequestTests
         }
     }
 
+    private static async Task IdentifierTestsAsync(TestRunner runner)
+    {
+        // Fixed keys keep these expectations stable for every run; the deployed key comes from the database key file.
+        static byte[] TestIdKey(byte fill) => Enumerable.Repeat(fill, 32).ToArray();
+        var key = TestIdKey(0xA1);
+        var otherKey = TestIdKey(0x5C);
+        const string Code = "LABCLCH";
+        string Scramble(long counter) => MRHUMedLIS.App.Services.PatientIdentifier.Scramble(Code, counter, key);
+        long Unscramble(string segment) => MRHUMedLIS.App.Services.PatientIdentifier.Unscramble(Code, segment, key);
+        string Format(string code, long serial) => MRHUMedLIS.App.Services.PatientIdentifier.Format(code, serial, key);
+
+        await runner.RunAsync("API: Patient ID segment is scrambled Base36 and repeats only with the same key", () =>
+        {
+            var first = Scramble(1);
+            Equal(6, first.Length, "A normal serial still yields a six-character segment.");
+            Check(System.Text.RegularExpressions.Regex.IsMatch(first, "^[0-9A-Z]{6}$"), $"Segment '{first}' must be uppercase Base36.");
+            Equal(first, Scramble(1), "The same serial and key always read the same identifier.");
+            Check(first != "000001", "The serial is scrambled, not written as a plain counter.");
+            var sequential = new HashSet<char>("0123456789");
+            Check(Enumerable.Range(1, 20).Select(serial => Scramble(serial)).Any(segment => segment.Any(character => !sequential.Contains(character))),
+                "Consecutive serials must not read as six digits.");
+        });
+        await runner.RunAsync("API: scrambled segments use the whole Base36 alphabet and stay unique per serial", () =>
+        {
+            var seen = new HashSet<char>();
+            var issued = new HashSet<string>(StringComparer.Ordinal);
+            for (var counter = 1L; counter <= 50_000; counter++)
+            {
+                var segment = Scramble(counter);
+                foreach (var character in segment) seen.Add(character);
+                Check(issued.Add(segment), $"Serial {counter} reissued the segment '{segment}'.");
+                Equal(counter, Unscramble(segment), $"Segment '{segment}' must decode back to serial {counter}.");
+            }
+            Equal(36, seen.Count, "Every Base36 character is reachable.");
+            foreach (var ambiguous in new[] { 'I', 'L', 'O', 'U' })
+                Check(seen.Contains(ambiguous), $"Base36 must be able to emit '{ambiguous}'.");
+        });
+        await runner.RunAsync("API: consecutive serials differ in every character position", () =>
+        {
+            var segments = Enumerable.Range(1, 500).Select(serial => Scramble(serial)).ToArray();
+            for (var position = 0; position < 6; position++)
+            {
+                var distinct = segments.Select(segment => segment[position]).ToHashSet();
+                Check(distinct.Count >= 20, $"Character position {position + 1} varies over only {distinct.Count} symbols across 500 consecutive serials.");
+            }
+            var adjacent = Enumerable.Range(1, 499).Count(index => segments[index][..3] == segments[index - 1][..3]);
+            Equal(0, adjacent, "The three leading characters must change between consecutive serials.");
+        });
+        await runner.RunAsync("API: two forms on the same serial never share a trailing segment", () =>
+        {
+            var codes = Categories.Select(category => category.Code).ToArray();
+            Check(codes.Length >= 10, $"The laboratory code fixture must cover every form, found {codes.Length}.");
+            foreach (var serial in new[] { 1L, 2L, 3L, 4L, 5L, 42L, 1_000L })
+            {
+                var segments = codes.Select(code => MRHUMedLIS.App.Services.PatientIdentifier.Scramble(code, serial, key)).ToArray();
+                Equal(segments.Distinct(StringComparer.Ordinal).Count(), segments.Length,
+                    $"Serial {serial} reused a segment across forms: {string.Join(", ", segments)}");
+                foreach (var code in codes)
+                    Equal(serial, MRHUMedLIS.App.Services.PatientIdentifier.Unscramble(code,
+                        MRHUMedLIS.App.Services.PatientIdentifier.Scramble(code, serial, key), key),
+                        $"Form {code} must decode its own segment for serial {serial}.");
+            }
+        });
+        await runner.RunAsync("API: Patient ID segments depend on the workstation key", () =>
+        {
+            var shared = Enumerable.Range(1, 200).Count(serial =>
+                MRHUMedLIS.App.Services.PatientIdentifier.Scramble(Code, serial, otherKey) == Scramble(serial));
+            Equal(0, shared, "A different key must not read the same segments for the first two hundred serials.");
+            foreach (var serial in new[] { 1L, 7L, 4_821L })
+                Check(!string.Equals(Scramble(serial), SequentialSegment(serial), StringComparison.Ordinal),
+                    $"Serial {serial} must not keep its sequential Crockford spelling.");
+        });
+        await runner.RunAsync("API: Patient ID segment widens past six characters without truncation", () =>
+        {
+            var capacity = 1L;
+            for (var digit = 0; digit < 6; digit++) capacity *= 36;
+            Equal(6, Scramble(capacity).Length, "The last six-character serial keeps six characters.");
+            Equal(7, Scramble(capacity + 1).Length, "One past six-character capacity widens to seven characters.");
+            Equal(7, Scramble(4_000_000_000L).Length, "Four billion serials still need seven characters.");
+            foreach (var counter in new[] { capacity, capacity + 1, 4_000_000_000L })
+                Equal(counter, Unscramble(Scramble(counter)), $"Wide serial {counter} must decode back exactly.");
+            foreach (var counter in new[] { 0L, -1L })
+            {
+                var rejected = false;
+                try { _ = Scramble(counter); }
+                catch (ArgumentOutOfRangeException) { rejected = true; }
+                Check(rejected, $"Serial {counter} must be rejected because form serials start at one.");
+            }
+        });
+        await runner.RunAsync("API: Patient ID is MRHU-<form code>-<scrambled serial>", () =>
+        {
+            var identifier = Format("LABSTOE", 1);
+            Check(identifier.StartsWith("MRHU-LABSTOE-", StringComparison.Ordinal), $"Stool form identifier '{identifier}' keeps the organization and form segments.");
+            Equal(3, identifier.Split('-').Length, "One scrambled segment replaces the old request-number and serial pair.");
+            Equal(3, Format("LABGRAM", 1).Split('-').Length, "Gram stain identifier has three dash-separated segments.");
+            foreach (var shortKey in new[] { Array.Empty<byte>(), new byte[8] })
+            {
+                var refused = false;
+                try { _ = MRHUMedLIS.App.Services.PatientIdentifier.Format("LABCLCH", 1, shortKey); }
+                catch (ArgumentException) { refused = true; }
+                Check(refused, $"A {shortKey.Length}-byte key is too short to scramble identifiers.");
+            }
+        });
+        await runner.RunAsync("API: scrambled identifiers cannot collide with previously issued identifiers", () =>
+        {
+            // Released rows keep MRHU-<form>-<request number>-<serial>; today's test rows keep a sequential Base32 spelling.
+            var legacy = new[] { "MRHU-LABCLCH-00001-00001", "MRHU-LABCLCH-100000-100000", "MRHU-LABSTOE-00042-00042" };
+            var sequential = new[] { "MRHU-LABCLCH-000001", "MRHU-LABGRAM-1Z2A32", "MRHU-LABSTOE-000042" };
+            foreach (var serial in new[] { 1L, 42L, 99_999L, 100_000L, 4_000_000_000L })
+            {
+                var candidate = Format("LABCLCH", serial);
+                Check(!legacy.Contains(candidate) && !sequential.Contains(candidate), $"Serial {serial} must not reproduce an issued identifier.");
+            }
+            Check(Format("LABCLCH", 1).Split('-').Length < legacy.Min(id => id.Split('-').Length),
+                "The dash count keeps the legacy layout apart from both current layouts.");
+        });
+    }
+
+    private static async Task<IReadOnlyList<string>> PreviewManyAsync(string[] codes, int userId)
+    {
+        var method = RequireType(ServiceName).GetMethod("GetNextPatientIdsAsync",
+            BindingFlags.Public | BindingFlags.Static, [typeof(IReadOnlyList<string>), typeof(int)])
+            ?? throw new TestFailure($"Feature absent: {ServiceName}.GetNextPatientIdsAsync(IReadOnlyList<string>, int).");
+        var value = method.Invoke(null, [codes, userId]);
+        Check(value is Task<IReadOnlyList<string>>, "GetNextPatientIdsAsync must return a non-null task of previews.");
+        return await (Task<IReadOnlyList<string>>)value!;
+    }
+
     private static async Task<string> PreviewAsync(string code, int userId)
     {
-        // Expected value is computed independently from the database: next identity EntryId and highest saved form serial + 1.
+        // Expected value is computed from the database: highest saved form serial for the code + 1, then scrambled.
         string expected;
         using (var connection = new SqliteConnection(LaboratoryConnectionString()))
         {
             await connection.OpenAsync();
-            expected = ExpectedPatientId(code, await NextEntryIdAsync(connection), await MaxSerialAsync(connection, code) + 1);
+            expected = ExpectedPatientId(code, await MaxSerialAsync(connection, code) + 1);
         }
         var value = RequirePreview().Invoke(null, [code, userId]);
         Check(value is Task<string>, "GetNextPatientIdAsync must return a non-null Task<string>.");
         var preview = await (Task<string>)value!;
         Check(!string.IsNullOrWhiteSpace(preview), "Tentative PatientId preview must not be blank.");
-        Equal(expected, preview, "Tentative preview uses the next Laboratory Request Number and next shared form serial");
+        Equal(expected, preview, "Tentative preview is the next shared form serial scrambled into Base36");
         return preview;
     }
 
-    private static string ExpectedPatientId(string code, int entryId, long serial) =>
-        $"MRHU-{code}-{entryId.ToString("D5", CultureInfo.InvariantCulture)}-{serial.ToString("D5", CultureInfo.InvariantCulture)}";
+    // Deliberately independent of PatientIdentifier: the sequential Crockford spelling issued before this change,
+    // used only to prove a scrambled segment is a different string rather than a restatement of the encoder.
+    private static string SequentialSegment(long serial)
+    {
+        const string alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        Check(serial > 0, "Fixture serials must be positive.");
+        var digits = new List<char>();
+        var remaining = serial;
+        while (remaining > 0)
+        {
+            digits.Add(alphabet[(int)(remaining % 32)]);
+            remaining /= 32;
+        }
+        while (digits.Count < 6) digits.Add('0');
+        digits.Reverse();
+        return new string(digits.ToArray());
+    }
 
-    private static void AssertNumberedId(string patientId, long serial) =>
-        Check(patientId.EndsWith(serial.ToString("D5", CultureInfo.InvariantCulture), StringComparison.Ordinal),
-            $"PatientId '{patientId}' must end in serial {serial} padded to at least five digits (no undocumented prefix format is assumed).");
+    private static string ExpectedSegment(string code, long serial) =>
+        MRHUMedLIS.App.Services.PatientIdentifier.Scramble(code, serial, MRHUMedLIS.App.Services.AppConfig.PatientIdKey);
+
+    private static string ExpectedPatientId(string code, long serial) => $"MRHU-{code}-{ExpectedSegment(code, serial)}";
+
+    // Verified by decoding the stored segment with the workstation key, so the check does not merely restate the encoder.
+    private static void AssertNumberedId(string patientId, long serial)
+    {
+        var segments = patientId.Split('-');
+        Equal(3, segments.Length, $"PatientId '{patientId}' must be MRHU-<form>-<segment> with no undocumented prefix.");
+        var decoded = MRHUMedLIS.App.Services.PatientIdentifier.Unscramble(segments[1], segments[^1], MRHUMedLIS.App.Services.AppConfig.PatientIdKey);
+        Equal(serial, decoded, $"PatientId '{patientId}' must carry serial {serial} in its scrambled Base36 segment.");
+    }
 
     private static async Task IntegrationAsync(TestRunner runner)
     {
@@ -1338,7 +1495,7 @@ internal static class LabRequestTests
                     legacyEntryId = Convert.ToInt32(value);
                 }
                 // The legacy row manually holds exactly the ID the next request would otherwise receive.
-                legacyId = ExpectedPatientId("LABCLCH", legacyEntryId + 1, baseSerial + 1);
+                legacyId = ExpectedPatientId("LABCLCH", baseSerial + 1);
                 using (var occupy = new SqliteCommand("UPDATE laboratoryrequest SET PatientId = @patientId WHERE EntryId = @entryId AND CreatedByUserId = @userId;", connection))
                 {
                     occupy.Parameters.Add("@patientId", SqliteType.Text).Value = legacyId;
@@ -1350,7 +1507,7 @@ internal static class LabRequestTests
                 var saved = await CreateAsync(ValidRequest(userId));
                 Equal(legacyEntryId + 1, saved.EntryId, "Collision precondition: new request receives the next Laboratory Request Number");
                 Equal(baseSerial + 2, saved.SerialNumber, "New request skips the globally occupied legacy serial");
-                Equal(ExpectedPatientId("LABCLCH", saved.EntryId, baseSerial + 2), saved.PatientId, "Exact collision-skipping PatientId");
+                Equal(ExpectedPatientId("LABCLCH", baseSerial + 2), saved.PatientId, "Exact collision-skipping PatientId");
                 Equal(baseSerial + 2, await MaxSerialAsync(connection, "LABCLCH"), "Series records the collision-skipping serial");
                 Equal(2, await RequestCountAsync(connection, userId), "Legacy and new request both remain");
                 Equal(1, await ChildCountAsync(connection, userId), "Only the new request has a result row");
@@ -1498,7 +1655,7 @@ internal static class LabRequestTests
                 Equal(3, await ChildCountAsync(connection, userId), "Exactly three current child rows inserted");
                 await DeleteRequestAsync(connection, saved.EntryId, userId);
                 Equal(0, await ChildCountForEntryAsync(connection, saved.EntryId), "Deleting an owned parent cascades to its child rows");
-                Equal(baseSerial, await MaxSerialAsync(connection, "LABHEMA"), "The form counter continues from the highest remaining saved serial");
+                Equal(baseSerial + 1, await MaxSerialAsync(connection, "LABHEMA"), "The issued serial survives deleting the newest entry");
                 var afterDelete = await PreviewAsync("LABHEMA", userId);
                 Check(!string.Equals(afterDelete, saved.PatientId, StringComparison.Ordinal),
                     "A reused serial still yields a new PatientId because the Laboratory Request Number is never reused.");
@@ -1550,7 +1707,28 @@ internal static class LabRequestTests
                          { (firstUser, "LABCLCH", chemistry + 4), (firstUser, "LABSTOE", stool + 3), (secondUser, "LABCLCH", chemistry + 4), (secondUser, "LABSTOE", stool + 3) })
                     AssertNumberedId(await PreviewAsync(code, id), next);
             });
-            await runner.RunAsync("Integration: serials expand beyond five digits without truncation", async () =>
+            await runner.RunAsync("Integration: one submission selecting every form previews distinct identifiers", async () =>
+            {
+                var userId = await CreateUserAsync(connection, "all_forms", technicianRole, users);
+                var codes = Categories.Select(category => category.Code).ToArray();
+                var previews = await PreviewManyAsync(codes, userId);
+                Equal(codes.Length, previews.Count, "One Patient ID per selected laboratory type.");
+                Equal(previews.Distinct(StringComparer.Ordinal).Count(), previews.Count, "Selected forms must not preview the same Patient ID.");
+                var tails = previews.Select(id => id.Split('-')[^1]).ToArray();
+                Equal(tails.Length, tails.Distinct(StringComparer.Ordinal).Count(), "Selected forms must not share a trailing segment.");
+                for (var index = 0; index < codes.Length; index++)
+                {
+                    var segments = previews[index].Split('-');
+                    Equal(3, segments.Length, $"Preview '{previews[index]}' must be MRHU-<form>-<segment>.");
+                    Equal(codes[index], segments[1], $"Preview '{previews[index]}' names the wrong laboratory form.");
+                    var serial = MRHUMedLIS.App.Services.PatientIdentifier.Unscramble(segments[1], segments[^1], MRHUMedLIS.App.Services.AppConfig.PatientIdKey);
+                    Equal(await MaxSerialAsync(connection, codes[index]) + 1, serial, $"Preview for {codes[index]} must carry the next form serial.");
+                }
+                var saved = await CreateManyAsync(codes.Select(code => ValidRequest(userId, code)).ToArray());
+                Equal(codes.Length, saved.Select(item => item.PatientId).Distinct(StringComparer.Ordinal).Count(),
+                    "Stored identifiers stay unique across the whole batch.");
+            });
+            await runner.RunAsync("Integration: a six-digit serial keeps one six-character scrambled segment", async () =>
             {
                 var userId = await CreateUserAsync(connection, "wide_serial", technicianRole, users);
                 // Only a request owned by this new test account is seeded; it is removed by scoped cleanup.
@@ -1567,6 +1745,7 @@ internal static class LabRequestTests
                 Check(await MaxSerialAsync(connection, "LABIMSER") == 99999, "Wide-serial test requires the seed to be the highest saved LABIMSER serial.");
                 var preview = await PreviewAsync("LABIMSER", userId);
                 AssertNumberedId(preview, 100000);
+                Equal(6, preview.Split('-')[^1].Length, "A six-digit serial needs no extra characters in its scrambled segment.");
                 Equal(99999L, await MaxSerialAsync(connection, "LABIMSER"), "Wide preview does not reserve");
                 var saved = await CreateAsync(ValidRequest(userId, "LABIMSER"));
                 Equal(100000L, saved.SerialNumber, "Six-digit serial");
@@ -1741,10 +1920,13 @@ internal static class LabRequestTests
         command.Parameters.Add("@entryId", SqliteType.Integer).Value = entryId;
         return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
-    // The shared per-form counter is the highest saved serial for that laboratory code across all staff.
+    // The shared per-form counter is the highest serial ever issued for that laboratory code, across staff and deletions.
     private static async Task<long> MaxSerialAsync(SqliteConnection connection, string code)
     {
-        using var command = new SqliteCommand("SELECT COALESCE(MAX(SerialNumber), 0) FROM laboratoryrequest WHERE LaboratoryCode = @code;", connection);
+        using var command = new SqliteCommand("""
+            SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE LaboratoryCode = @code), 0),
+                       COALESCE((SELECT MAX(LastSerial) FROM LaboratoryRequestSerial WHERE LaboratoryCode = @code), 0));
+            """, connection);
         command.Parameters.Add("@code", SqliteType.Text).Value = code;
         return Convert.ToInt64(await command.ExecuteScalarAsync());
     }

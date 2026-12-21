@@ -15,6 +15,7 @@ public sealed partial class LabEntryWindow
 {
     private IReadOnlyDictionary<string, string> _requestWording = new Dictionary<string, string>(StringComparer.Ordinal);
     private IReadOnlyDictionary<string, string> _appWording = new Dictionary<string, string>(StringComparer.Ordinal);
+    private IReadOnlyDictionary<string, ReportFieldStyle> _appStyles = new Dictionary<string, ReportFieldStyle>(StringComparer.Ordinal);
 
     /// <summary>What one field prints on this page: the stored wording when the workstation renamed it, otherwise the designed one.</summary>
     private string RequestWording(string key) => RequestFieldCatalog.Effective(key, _requestWording);
@@ -38,24 +39,30 @@ public sealed partial class LabEntryWindow
             application = await Task.Run(() => AppWordingSettingsService.ReadAsync(actorId));
         }
         catch (Exception) { /* The header prints the name the application ships with. */ }
+        Dictionary<string, ReportFieldStyle>? appStyles = null;
+        try
+        {
+            appStyles = await Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
+        }
+        catch (Exception) { /* The header prints the typeface the application ships with. */ }
         if (_isClosed) return;
         _requestWording = stored ?? new Dictionary<string, string>(StringComparer.Ordinal);
         _appWording = application ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        _appStyles = appStyles ?? new Dictionary<string, ReportFieldStyle>(StringComparer.Ordinal);
         ApplyRequestFieldWording();
         ApplyAppWording();
         await ApplyRequestLogosAsync();
     }
 
     /// <summary>
-    /// The header and the app bar of this window, which name the role and the clinic the way this workstation reads
-    /// them. The title bar already carries the same wording, because it was read while the window was built.
+    /// The header of this window, which names the role the way this workstation reads it. The tabs and buttons of the
+    /// app bar print the text the application ships with. The title bar already carries the same wording, because it
+    /// was read while the window was built.
     /// </summary>
     private void ApplyAppWording()
     {
         EntryRoleHeaderText.Text = AppWordingCatalog.Effective("header.entryRole", _appWording);
-        LaboratoryEntriesTab.Content = AppWordingCatalog.Effective("tab.laboratoryEntries", _appWording);
-        AdministrationButton.Content = AppWordingCatalog.Effective("button.administration", _appWording);
-        SignOutButton.Content = AppWordingCatalog.Effective("button.signOut", _appWording);
+        WordingStyleApply.To(EntryRoleHeaderText, "header.entryRole", _appStyles);
     }
 
     private void ApplyRequestFieldWording()

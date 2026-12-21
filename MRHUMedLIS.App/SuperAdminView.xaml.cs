@@ -3,10 +3,14 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using MRHUMedLIS.App.Models;
 using MRHUMedLIS.App.Services;
-using Windows.ApplicationModel.DataTransfer;
 
 namespace MRHUMedLIS.App;
 
+/// <summary>
+/// The vendor's wording desk: what this workstation reads on its own face and on the Patient Laboratory Request page,
+/// plus the two letterhead images every report embeds. Both cards are built from their catalogs, so a wording gains a
+/// rename by adding one catalog line. Licensing this workstation stands on its own tab.
+/// </summary>
 public sealed partial class SuperAdminView : UserControl
 {
     public SuperAdminView() => InitializeComponent();
@@ -19,7 +23,6 @@ public sealed partial class SuperAdminView : UserControl
     public async Task LoadAsync()
     {
         await AuthorizeAsync();
-        await LoadLicenseInfoAsync();
         await LoadAppWordingsAsync();
         await LoadRequestFieldsAsync();
     }
@@ -39,144 +42,6 @@ public sealed partial class SuperAdminView : UserControl
         }
     }
 
-    private Task PerformAsync(Func<Task> action) => Run(async () =>
-    {
-        LicenseResultText.Text = string.Empty;
-        try
-        {
-            await AuthorizeAsync();
-            if (SessionDialogs.IsExpired(XamlRoot)) return;
-            await action();
-        }
-        catch (Exception ex)
-        {
-            LicenseResultText.Text = ex.Message;
-            throw;
-        }
-    });
-
-    private async Task LoadLicenseInfoAsync()
-    {
-        AboutVersionText.Text = GetType().Assembly.GetName().Version?.ToString(4) ?? "—";
-        AboutComputerNameText.Text = LicenseService.ComputerName;
-        AboutProductIdText.Text = LicenseService.ProductId;
-        AboutDeviceIdText.Text = LicenseService.DeviceId;
-        var license = await Task.Run(LicenseService.ReadAsync);
-        AboutLicenseStatusText.Text = license.Status switch
-        {
-            LicenseStatus.Active => "Active",
-            LicenseStatus.Trial => "Trial Period",
-            LicenseStatus.Expired => "Expired",
-            _ => "Invalid License",
-        };
-        AboutRemainingDaysText.Text = license.Status == LicenseStatus.Invalid
-            ? "—" : $"{license.RemainingDays} {(license.RemainingDays == 1 ? "day" : "days")}";
-        AboutLicenseTermText.Text = license.IssuedAt is { } issued && license.ExpiresAt is { } expires
-            ? $"{issued:yyyy-MM-dd} → {expires:yyyy-MM-dd}"
-            : $"Trial ends {DemoLicense.ExpiryDate:yyyy-MM-dd}";
-        if (string.IsNullOrWhiteSpace(LicenseDeviceIdInput.Text)) LicenseDeviceIdInput.Text = LicenseService.DeviceId;
-        if (string.IsNullOrWhiteSpace(LicenseProductIdInput.Text)) LicenseProductIdInput.Text = LicenseService.ProductId;
-        if (string.IsNullOrWhiteSpace(LicenseDaysInput.Text)) LicenseDaysInput.Text = LicenseService.LicenseTermDays.ToString();
-        RefreshLicenseHashText();
-    }
-
-    private static void CopyToClipboard(string value)
-    {
-        var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-        package.SetText(value);
-        Clipboard.SetContent(package);
-    }
-
-    private async void GenerateLicenseKeyButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(() =>
-    {
-        var days = ReadLicenseDays();
-        var deviceId = LicenseDeviceIdInput.Text.Trim().ToUpperInvariant();
-        var key = LicenseService.GenerateKey(LicenseDeviceIdInput.Text, LicenseProductIdInput.Text, days);
-        GeneratedLicenseKeyText.Text = key;
-        CopyLicenseKeyButton.IsEnabled = true;
-        LicenseResultText.Text = $"Key for {deviceId}: {key}. It activates that workstation only, for {days} days from activation.";
-        return Task.CompletedTask;
-    });
-
-    // The in-app generator mirrors the website so the two cannot drift apart on the same identifiers.
-    private void LicenseDaysInput_TextChanged(object sender, TextChangedEventArgs e) => RefreshLicenseHashText();
-
-    private int ReadLicenseDays() =>
-        int.TryParse(LicenseDaysInput.Text.Trim(), out var days) ? days : LicenseService.LicenseTermDays;
-
-    private void RefreshLicenseHashText()
-    {
-        try
-        {
-            LicenseHashTextPreview.Text = LicenseService.HashText(LicenseDeviceIdInput.Text, LicenseProductIdInput.Text, ReadLicenseDays());
-        }
-        catch (ArgumentException error) { LicenseHashTextPreview.Text = error.Message; }
-    }
-
-    private async void UseThisWorkstationButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(() =>
-    {
-        LicenseDeviceIdInput.Text = LicenseService.DeviceId;
-        LicenseProductIdInput.Text = LicenseService.ProductId;
-        GeneratedLicenseKeyText.Text = string.Empty;
-        CopyLicenseKeyButton.IsEnabled = false;
-        RefreshLicenseHashText();
-        return Task.CompletedTask;
-    });
-
-    private async void CopyLicenseKeyButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(() =>
-    {
-        var key = GeneratedLicenseKeyText.Text.Trim();
-        if (key.Length == 0) throw new InvalidOperationException("Generate a license key before copying it.");
-        CopyToClipboard(key);
-        LicenseResultText.Text = $"License key {key} copied.";
-        return Task.CompletedTask;
-    });
-
-    private async void CopyDeviceIdButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(() =>
-    {
-        CopyToClipboard(LicenseService.DeviceId);
-        LicenseResultText.Text = $"Device ID {LicenseService.DeviceId} copied.";
-        return Task.CompletedTask;
-    });
-
-    private void OpenActivationButton_Click(object sender, RoutedEventArgs e) => LicenseActivationWindow.Show();
-
-    private async void RemoveLicenseButton_Click(object sender, RoutedEventArgs e) => await PerformAsync(async () =>
-    {
-        var deviceId = LicenseService.DeviceId;
-        var confirmed = await ConfirmRemovalAsync(deviceId);
-        if (!confirmed)
-        {
-            LicenseResultText.Text = "Removal Cancelled. The stored license is unchanged.";
-            return;
-        }
-        var actorId = Actor.Id;
-        await Task.Run(() => LicenseService.DeactivateAsync(actorId));
-        await LoadLicenseInfoAsync();
-        LicenseResultText.Text = "License removed. This workstation is back on the trial period.";
-    });
-
-    private async Task<bool> ConfirmRemovalAsync(string deviceId)
-    {
-        var input = new TextBox { Header = $"Type {deviceId} to Confirm", MaxLength = 100 };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(input, "DeletionConfirmInput");
-        var content = new StackPanel { Spacing = 14 };
-        content.Children.Add(new TextBlock
-        {
-            Text = $"Remove the license seal stored for {deviceId}?\n\nThis workstation returns to the trial clock until a valid key is entered again. The key for this Device ID, Product ID and validity does not change.",
-            TextWrapping = TextWrapping.Wrap
-        });
-        content.Children.Add(input);
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot, Title = "Remove Workstation License?", Content = content,
-            PrimaryButtonText = "Remove License", CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close, IsPrimaryButtonEnabled = false
-        };
-        input.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = input.Text == deviceId;
-        return await SessionDialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
-    }
-
     #region Workstation Wordings
     /// <summary>
     /// One renameable set as the manager sees it: its catalog, the panel it is painted into, the rows it currently
@@ -188,6 +53,7 @@ public sealed partial class SuperAdminView : UserControl
         StackPanel Host,
         Dictionary<string, string> Stored,
         Dictionary<string, TextBox> Inputs,
+        Dictionary<string, ReportFieldStyle> Styles,
         string IdPrefix,
         string ScopeName,
         string Noun,
@@ -196,20 +62,24 @@ public sealed partial class SuperAdminView : UserControl
         Button SaveButton,
         TextBlock ResultText);
 
+    /// <summary>A set that is renamed but never restyled reads its typography from here, which stays empty.</summary>
+    private static readonly Dictionary<string, ReportFieldStyle> NoStyles = new(StringComparer.Ordinal);
+
     private Dictionary<string, string> _requestStored = new(StringComparer.Ordinal);
     private Dictionary<string, bool> _requestLogos = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBox> _requestInputs = new(StringComparer.Ordinal);
     private Dictionary<string, string> _appStored = new(StringComparer.Ordinal);
+    private Dictionary<string, ReportFieldStyle> _appStyles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBox> _appInputs = new(StringComparer.Ordinal);
     private bool _loadingWordings;
 
     private WordingCard RequestCard => new(
-        RequestFieldCatalog.Set, RequestFieldGroups, _requestStored, _requestInputs, "RequestField",
+        RequestFieldCatalog.Set, RequestFieldGroups, _requestStored, _requestInputs, NoStyles, "RequestField",
         "the Patient Laboratory Request page", "page", "The page",
         "A Patient Laboratory Request page that opens after this", SaveRequestFieldsButton, RequestFieldsResultText);
 
     private WordingCard AppCard => new(
-        AppWordingCatalog.Set, AppWordingGroups, _appStored, _appInputs, "AppWording",
+        AppWordingCatalog.Set, AppWordingGroups, _appStored, _appInputs, _appStyles, "AppWording",
         "this workstation", "application", "The application",
         "A window that opens after this", SaveAppWordingsButton, AppWordingsResultText);
 
@@ -226,6 +96,7 @@ public sealed partial class SuperAdminView : UserControl
     {
         var actorId = Actor.Id;
         _appStored = await Task.Run(() => AppWordingSettingsService.ReadAsync(actorId));
+        _appStyles = await Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
         BuildWordingGroups(AppCard, key => ResetAppWordingAsync(key));
         UpdateWordingActions(AppCard, SaveAppWordingsButton);
     }
@@ -255,6 +126,19 @@ public sealed partial class SuperAdminView : UserControl
             if (fields.Count == 0) continue;
             var group = new StackPanel { Spacing = 10 };
             group.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            if (card.Set.CarriesStyles && fields.Any(field => !field.Styleable))
+            {
+                var note = new TextBlock
+                {
+                    Text = "A wording that prints in a window title bar keeps the typeface "
+                        + "the application was built with, so it is renamed here but never restyled.",
+                    FontSize = 12,
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5A, 0x5A, 0x5A))
+                };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(note, card.IdPrefix + "StyleNote_" + key);
+                group.Children.Add(note);
+            }
             foreach (var field in fields) group.Children.Add(BuildWordingRow(card, field, reset));
             card.Host.Children.Add(group);
         }
@@ -291,17 +175,72 @@ public sealed partial class SuperAdminView : UserControl
             UpdateWordingActions(card, card.SaveButton);
         };
         resetButton.Click += async (_, _) => await RunWordingsAsync(card.ResultText, () => reset(field.Key));
+        // A wording that prints on text this application owns may also be given the sheet's own typography.
+        var styleButton = card.Set.CarriesStyles && field.Styleable ? BuildStyleButton(card, field, suffix) : null;
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(input, 0);
-        Grid.SetColumn(resetButton, 1);
+        if (styleButton is not null)
+        {
+            Grid.SetColumn(styleButton, 1);
+            Grid.SetColumn(resetButton, 2);
+            grid.Children.Add(styleButton);
+        }
+        else
+        {
+            // The room a style button would take, so the reset buttons of the rows line up in one column.
+            var placeholder = new Border { Width = StyleButtonWidth };
+            Grid.SetColumn(placeholder, 1);
+            grid.Children.Add(placeholder);
+            Grid.SetColumn(resetButton, 2);
+        }
         grid.Children.Add(input);
         grid.Children.Add(resetButton);
         var row = new StackPanel { Spacing = 2 };
         row.Children.Add(caption);
         row.Children.Add(grid);
         return row;
+    }
+
+    private const double StyleButtonWidth = 56;
+
+    private Button BuildStyleButton(WordingCard card, WordingDescriptor field, string suffix)
+    {
+        var styled = card.Styles.ContainsKey(field.Key);
+        var button = new Button
+        {
+            Content = styled ? "Aa \u2713" : "Aa",
+            MinWidth = StyleButtonWidth,
+            Padding = new Thickness(8, 2, 8, 2)
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, card.IdPrefix + "Style" + suffix);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "Text style of " + field.Row + " of " + card.ScopeName);
+        var key = field.Key;
+        button.Click += async (_, _) => await RunWordingsAsync(card.ResultText, () => StyleWordingAsync(card, key));
+        return button;
+    }
+
+    /// <summary>
+    /// Offers the typography of one wording and stores what was chosen. A style is kept apart from the wording, so
+    /// clearing it leaves a rename standing and resetting a rename leaves the chosen typeface behind.
+    /// </summary>
+    private async Task StyleWordingAsync(WordingCard card, string key)
+    {
+        var actorId = Actor.Id;
+        var field = AppWordingCatalog.Find(key)!;
+        var current = card.Styles.TryGetValue(key, out var stored) ? stored.Copy() : new ReportFieldStyle();
+        var sample = AppWordingCatalog.Effective(key, card.Stored);
+        var chosen = await WordingStyleDialog.ShowAsync(XamlRoot, field.Row, sample, current);
+        if (chosen is null) return;
+        var applied = await Task.Run(() => AppWordingSettingsService.SaveStyleAsync(actorId, key, chosen.Style));
+        await LoadAppWordingsAsync();
+        card.ResultText.Text = chosen.Cleared
+            ? $"{field.Row} prints with the typography the application was built with."
+            : applied
+                ? $"{field.Row} prints in its chosen typography. {card.OpenedTarget} shows it."
+                : $"{field.Row} already prints in that typography.";
     }
 
     private async Task ResetRequestFieldAsync(string fieldKey)

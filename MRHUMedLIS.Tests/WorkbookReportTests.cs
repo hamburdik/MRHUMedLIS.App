@@ -445,6 +445,26 @@ public static class WorkbookReportTests
                     "Rendering does not mutate saved units or order.");
             }
         });
+        await runner.RunAsync("Structured report: fecal occult blood prints only when a finding is saved", () =>
+        {
+            var entry = Entry("LABSTOE");
+            foreach (var row in entry.Results) row.Result = "Saved " + row.Test;
+            var occult = entry.Results.Single(row => row.Test == LaboratoryCategory.FecalOccultBloodTest);
+            occult.Result = "POSITIVE";
+            var dom = Dom(Html(entry));
+            var printed = Findings(dom).Select(row => (string?)row.Elements("td").First().Attribute("data-test")).ToList();
+            Equal("POSITIVE", ResultText(Finding(dom, occult.Test)), "The occult blood finding prints beside its own label");
+            Equal("/lpf", Cell(Finding(dom, occult.Test), "unit")!.Value, "The occult blood unit prints exactly as saved");
+            Equal("Microscopic Examination", BandFor(dom, occult.Test), "Occult blood reads inside the microscopy band");
+            Equal(printed.IndexOf(occult.Test) + 1, printed.IndexOf(LaboratoryCategory.AdditionalFecalSmearTest),
+                "Occult blood prints directly above the additional smear");
+            occult.Result = " ";
+            Check(!Html(entry).Contains("FECAL OCCULT BLOOD", StringComparison.Ordinal),
+                "An occult blood assay left blank after Proceed is omitted from the sheet.");
+            entry.Results.Remove(occult);
+            Check(!Html(entry).Contains("FECAL OCCULT BLOOD", StringComparison.Ordinal),
+                "A removed occult blood row is omitted from the sheet.");
+        });
         await runner.RunAsync("Structured report: blank units hide the unit column without inventing /lpf", () =>
         {
             var entry = Entry("LABSTOE");
@@ -857,8 +877,9 @@ public static class WorkbookReportTests
             foreach (var code in new[] { "LABCLCH", "LABHEMA", "LABURIA" })
             {
                 var html = Html(Entry(code));
-                Contains(html, "<div class=\"title\"><h2>Laboratory Test Report</h2><h3>" + WebUtility.HtmlEncode(Category(code).Name) +
-                    "</h3></div><table class=\"patient\"", "Laboratory type is the only text on the centered line below the title");
+                Contains(html, "<div class=\"title\" data-unit=\"title.1\"><h2>Laboratory Test Report</h2><h3>" +
+                    WebUtility.HtmlEncode(Category(code).Name) + "</h3></div><table class=\"patient\"",
+                    "Laboratory type is the only text on the centered line below the title");
                 Contains(html, "h3 { font-size: 10pt; margin: 0; display: block;", "Laboratory type line is a centered block");
                 var entry = Entry(code);
                 entry.Results[0].Result = "5.2";
@@ -873,7 +894,7 @@ public static class WorkbookReportTests
             var blank = Entry("LABCLCH");
             blank.Results = [];
             Contains(Html(blank), "<div class=\"result-divider\" role=\"separator\"></div><div class=\"results\">" +
-                "<p class=\"empty-results\">No test results entered.</p></div><section class=\"signatures\"",
+                "<p class=\"empty-results\" data-unit=\"results.1\">No test results entered.</p></div><section class=\"signatures\"",
                 "Empty report message stays inside the spaced results region");
         });
         Console.WriteLine($"Workbook report results: {runner.Passed} passed, {runner.Failed} failed, {runner.Skipped} skipped.");

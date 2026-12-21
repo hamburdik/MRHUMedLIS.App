@@ -6,9 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- This harness compiles the application sources directly, so it carries the product version from
          MRHUMedLIS.App/MRHUMedLIS.App.csproj to keep the report's version stamp truthful in previews. -->
-    <Version>2.2.0</Version>
-    <AssemblyVersion>2.2.0.1</AssemblyVersion>
-    <FileVersion>2.2.0.1</FileVersion>
+    <Version>2.3.5</Version>
+    <AssemblyVersion>2.3.5.1</AssemblyVersion>
+    <FileVersion>2.3.5.1</FileVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
@@ -38,6 +38,7 @@
     <Compile Include="../MRHUMedLIS.App/Services/AppWordingSettingsService.cs" Link="Services/AppWordingSettingsService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/RequestFieldSettingsService.cs" Link="Services/RequestFieldSettingsService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/LabRequestService.cs" Link="Services/LabRequestService.cs" Condition="Exists('../MRHUMedLIS.App/Services/LabRequestService.cs')" />
+    <Compile Include="../MRHUMedLIS.App/Services/PatientIdentifier.cs" Link="Services/PatientIdentifier.cs" />
     <None Include="../MRHUMedLIS.App/appsettings.json" Link="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../MRHUMedLIS.App/Assets/*.xlsx" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../MRHUMedLIS.App/Assets/*.png" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

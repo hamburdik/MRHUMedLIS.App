@@ -142,11 +142,15 @@ function Get-CategoryNames {
         Wait-ForRepaint
     }
 }
-function Get-ExpectedPatientId($code) {
-    # Mirrors the app: next laboratory request number plus the next shared serial for the form.
+# The Patient ID segment is a Base36 scramble of the stored serial keyed by the database, so a script cannot predict
+# its text. It can check the layout, that identifiers are never repeated, and that the form's high-water serial advances.
+function Get-PatientIdPattern($code) { "^MRHU-$code-[0-9A-Z]{6,}$" }
+function Get-PatientIdSegment($patientId) { @($patientId -split '-')[-1] }
+function Get-AllocatedSerial($code) {
+    # Mirrors the app: the highest serial ever issued for the form, live rows or counter table, plus one.
     Invoke-SqliteScalar @'
-SELECT 'MRHU-' || @code || '-' || printf('%05d', COALESCE((SELECT seq + 1 FROM sqlite_sequence WHERE name = 'laboratoryrequest'), 1))
-    || '-' || printf('%05d', (SELECT COALESCE(MAX(SerialNumber), 0) + 1 FROM laboratoryrequest WHERE LaboratoryCode = @code));
+SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE LaboratoryCode = @code), 0),
+           COALESCE((SELECT MAX(LastSerial) FROM LaboratoryRequestSerial WHERE LaboratoryCode = @code), 0)) + 1;
 '@ @{ code = $code }
 }
 function Assert-Preview($category) {
@@ -156,7 +160,7 @@ function Assert-Preview($category) {
         throw 'The generated Patient ID must be read-only.'
     }
     # Preview generation is asynchronous; do not require text immediately after selection/reset.
-    [void](Wait-For { (Get-Text 'PatientIdInput') -ceq (Get-ExpectedPatientId $categoryCodes[$category]) })
+    [void](Wait-For { (Get-Text 'PatientIdInput') -cmatch (Get-PatientIdPattern $categoryCodes[$category]) })
 }
 function Assert-SingleCategory($category) {
     if (@(Find-Ids 'LaboratorySectionTitle').Count -ne 1) { throw "Expected one active laboratory section for $category." }
@@ -255,14 +259,18 @@ function Assert-AllDraftsReset {
     Assert-EmptyPatientFields
 }
 
-$creatorText = (Find-Id 'UserIdText').Current.Name
-if ($creatorText -notmatch '^Username:\s*(\S+)$') { throw 'Signed-in username was not displayed.' }
-$creatorUsername = $Matches[1]
-$creatorId = Invoke-SqliteScalar 'SELECT Id FROM Users WHERE Username = @name;' @{ name = $creatorUsername }
-if (!$creatorId) { throw "Signed-in user was not found: $creatorUsername" }
-$creatorId = [int]$creatorId
-$creatorName = Invoke-SqliteScalar "SELECT trim(trim(FirstName) || ' ' || CASE WHEN trim(COALESCE(MiddleName, '')) = '' THEN '' ELSE trim(MiddleName) || ' ' END || trim(LastName)) FROM Users WHERE Id = @id;" @{ id = $creatorId }
-if ((Find-Id 'EnteredByText').Current.Name -cne "Entered by $creatorName") { throw 'The header does not show the complete name of the person entering the request.' }
+# The header names the person entering the request by complete name only, so the account is resolved back from the directory.
+$headerText = (Wait-For { Find-Id 'EnteredByText' }).Current.Name
+if ($headerText -notmatch ':\s*(\S.*?)\s*$') { throw "The person entering the request was not named: $headerText" }
+$creatorName = $Matches[1]
+$creatorRow = Invoke-SqliteScalar @'
+SELECT Id || '|' || Username FROM Users
+WHERE trim(trim(FirstName) || ' ' || CASE WHEN trim(COALESCE(MiddleName, '')) = '' THEN '' ELSE trim(MiddleName) || ' ' END || trim(LastName)) = @name;
+'@ @{ name = $creatorName }
+if (!$creatorRow) { throw "Signed-in name was not found in the directory: $creatorName" }
+$creatorParts = "$creatorRow".Split('|')
+$creatorId = [int]$creatorParts[0]
+$creatorUsername = $creatorParts[1]
 if ($window.FindFirst([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, "USER ID: $creatorId"))) {
     throw 'The laboratory entry page still shows the numeric USER ID.'
 }
@@ -390,6 +398,7 @@ Capture 'lab-entry-chemistry.png'
 Assert-SingleCategory 'CLINICAL CHEMISTRY'
 Assert-Preview 'CLINICAL CHEMISTRY'
 $previewPatientId = Get-Text 'PatientIdInput'
+$allocatedSerial = [long](Get-AllocatedSerial 'LABCLCH')
 if ((Get-RowsSnapshot) -ne $chemistryDraft) { throw 'Chemistry draft changed before submission.' }
 $submittedResultRowCount = @(Get-ResultRows).Count
 
@@ -425,13 +434,12 @@ $successText = $confirmation.Current.Name
 Write-Output $successText
 if ($successText -notmatch 'Laboratory Request Number:\s*(?<RequestId>\d+)\b') { throw 'Success confirmation did not contain the laboratory request number.' }
 $savedRequestId = [long]$Matches['RequestId']
-if ($successText -notmatch '(?i)Patient ID\s*:\s*(?<PatientId>MRHU-LABCLCH-\d+-\d{5})\b') { throw 'Success confirmation did not contain the finalized Patient ID.' }
+if ($successText -notmatch '(?i)Patient ID\s*:\s*(?<PatientId>MRHU-LABCLCH-[0-9A-Z]{6,})\b') { throw 'Success confirmation did not contain the finalized Patient ID.' }
 $savedPatientId = $Matches['PatientId']
 if ($successText -cnotmatch "Entered by:\s*$([regex]::Escape($creatorName))\b") { throw 'Success confirmation did not name the person who entered the request.' }
-if ($savedPatientId -notmatch "^MRHU-LABCLCH-$($savedRequestId.ToString('D5',[Globalization.CultureInfo]::InvariantCulture))-\d{5}$") { throw "Saved Patient ID does not use the laboratory request number: $savedPatientId" }
-$savedSerial = [int]($savedPatientId -split '-')[-1]
+if (@($savedPatientId -split '-').Count -ne 3) { throw "Saved Patient ID is not one scrambled serial segment: $savedPatientId" }
 $storedSerial = Invoke-SqliteScalar 'SELECT SerialNumber FROM laboratoryrequest WHERE EntryId = @id AND PatientId = @patient AND CreatedByUserId = @user AND DateTimeReleased IS NULL;' @{ id = $savedRequestId; patient = $savedPatientId; user = $creatorId }
-if ($storedSerial -ne $savedSerial) { throw 'The saved request is missing, has the wrong serial, or was released at entry time.' }
+if ([long]$storedSerial -ne $allocatedSerial) { throw "The saved request is missing, stored serial $storedSerial instead of the allocated $allocatedSerial, or was released at entry time." }
 if ($savedPatientId -cne $previewPatientId) { throw "The saved Patient ID $savedPatientId does not match the previewed $previewPatientId." }
 Write-Output "SAVED_REQUEST_ID=$savedRequestId"
 Write-Output "SAVED_PATIENT_ID=$savedPatientId"
@@ -446,10 +454,10 @@ Assert-EmptyPatientFields
 if ((Get-SelectedCategory) -ne 'CLINICAL CHEMISTRY') { throw 'Submission did not reset the selected category.' }
 Assert-Preview 'CLINICAL CHEMISTRY'
 $nextPatientId = Get-Text 'PatientIdInput'
-$nextParts = $nextPatientId -split '-'
-if ([long]$nextParts[2] -le $savedRequestId -or [int]$nextParts[3] -ne $savedSerial + 1) { throw "The next preview did not advance the request number and form serial: $nextPatientId" }
+if ((Get-PatientIdSegment $nextPatientId) -ceq (Get-PatientIdSegment $savedPatientId)) { throw "The next preview repeated the issued segment: $nextPatientId" }
+if ([long](Get-AllocatedSerial 'LABCLCH') -ne $allocatedSerial + 1) { throw "The next preview did not advance the form serial past $allocatedSerial." }
 Assert-AllDraftsReset
-Write-Output 'PASS real current-category submission, request-number Patient ID, entered-by name, unreleased save, incremented preview, cleared split names, and reset of all eight drafts'
+Write-Output 'PASS real current-category submission, scrambled Base36 Patient ID, entered-by name, unreleased save, incremented preview, cleared split names, and reset of all eight drafts'
 
 Scroll-Form 0
 foreach ($id in $patientFields) { Set-Text $id 'CLEAR-ME' }

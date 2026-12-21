@@ -102,15 +102,15 @@ try {
     Invoke-Id 'OpenLaboratoryButton'
     $window = Wait-For { Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry') }
     [void](Wait-For { Find-Id 'LaboratoryCodeInput' })
-    $creator = (Wait-For { Find-Id 'UserIdText' }).Current.Name
-    if ($creator -cne "Username: $Username") { throw 'The logged-in Superuser account was not retained.' }
-    if ((Wait-For { Find-Id 'EnteredByText' }).Current.Name -notmatch '^Entered by \S') { throw 'The complete name of the person entering requests is not shown.' }
+    # The laboratory header names the person entering requests by complete name, not by username.
+    $creator = (Wait-For { Find-Id 'EnteredByText' }).Current.Name
+    if ($creator -notmatch ':\s*\S') { throw 'The complete name of the person entering requests is not shown.' }
     $previewText = Wait-For {
         $preview = Find-Id 'PatientIdInput'
-        if ($preview) { $value = $preview.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value; if ($value -cmatch '^MRHU-LABCLCH-\d+-\d{5}$') { $value } }
+        if ($preview) { $value = $preview.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value; if ($value -cmatch '^MRHU-LABCLCH-[0-9A-Z]{6,}$') { $value } }
     }
     $success = $true
-    Write-Output "PASS seeded Superuser login opens the laboratory page with its name and request-number Patient ID preview $previewText."
+    Write-Output "PASS seeded Superuser login opens the laboratory page with its name and scrambled Base36 Patient ID preview $previewText."
     Write-Output "TEST_PROCESS=$($process.Id) TEST_USERNAME=$Username"
 } finally {
     if (!$success -and !$process.HasExited) { [void]$process.CloseMainWindow() }

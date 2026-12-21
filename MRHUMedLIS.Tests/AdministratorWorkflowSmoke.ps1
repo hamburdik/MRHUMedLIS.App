@@ -125,6 +125,11 @@ function Entries-Ready {
 function Get-Released($id) {
     Invoke-SqliteScalar "SELECT COALESCE(strftime('%Y-%m-%dT%H:%M:%S',DateTimeReleased),'NULL') FROM laboratoryrequest WHERE EntryId=@id" @{id=$id}
 }
+function Get-PatientIdPattern($code) { "^MRHU-$code-[0-9A-Z]{6,}$" }
+function Assert-PatientIdShape($patientId, $code) {
+    if ($patientId -cnotmatch "^MRHU-$code-[0-9A-Z]{6,}$") { throw "Patient ID '$patientId' is not MRHU-$code-<scrambled Base36>." }
+    if (@($patientId.Split('-')).Count -ne 3) { throw "Patient ID '$patientId' must carry exactly three dash-separated segments." }
+}
 try {
     foreach ($label in @('admin','mls','super')) {
         $role = if ($label -eq 'admin') { 'Laboratory Administrator' } elseif ($label -eq 'super') { 'Superuser' } else { 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' }
@@ -198,6 +203,8 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
 
     Login $users.admin.Name $password
     Use-Window 'UsersTab'
+    # The administrator window opens on the dashboard, so the Users section must be selected before it can be searched.
+    Tab 'UsersTab'
     Ready
     Search-User $users.pending.Name
     Invoke-Id 'ApproveUserButton'
@@ -266,13 +273,14 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     if ((Find-Id 'SaveReleasedButton').Current.Name -ne 'Save Edit Released Date/Time') { throw 'Release save button has the wrong label.' }
     Set-Text 'LabSearchInput' $patientId
     Invoke-Id 'RefreshEntriesButton'; Ready
-    [void](Wait-For { Find-Name 'Not yet released' (Find-Id 'LaboratoryEntriesList') } 'unreleased entry shown as Not yet released in the list')
+    [void](Wait-For { Find-Name 'Not Yet Released' (Find-Id 'LaboratoryEntriesList') } 'unreleased entry shown as Not Yet Released in the list')
     Select-Row 'LaboratoryEntriesList' $patientId
     [void](Wait-For { (Find-Id 'SaveReleasedButton').Current.IsEnabled })
     $details=(Find-Id 'LabDetailsText').Current.Name
-    foreach ($expected in @("Laboratory Request Number: $entryId", "Patient ID: $patientId", 'Released: Not yet released', 'Entered by: EditedDesktop Verification')) {
+    foreach ($expected in @("Patient ID: $patientId", 'Patient Laboratory Request Type:', 'Specimen Type:')) {
         if (!$details.Contains($expected)) { throw "Laboratory entry details are missing '$expected': $details" }
     }
+    if (!(Find-Name 'EditedDesktop Verification' (Find-Id 'LaboratoryEntriesList'))) { throw 'The laboratory entry row does not name the person who entered the request.' }
     Invoke-Id 'SaveReleasedButton'
     [void](Wait-For { (Find-Id 'AdminStatusText').Current.Name -eq 'Select the release date and release time.' } 'missing release validation')
     Select-Day6 'ReleaseDateInput'
@@ -287,13 +295,13 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     if ((Invoke-SqliteScalar "SELECT strftime('%Y-%m-%dT%H:%M:%S',DateTimeReceived) FROM laboratoryrequest WHERE EntryId=@id" @{id=$entryId}) -ne $fixtureReceived.ToString('yyyy-MM-ddTHH:mm:ss')) { throw 'Saving the release changed the received date/time.' }
     if ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryReleasedUpdated'" @{user=$users.admin.Id;entry=$entryId}) -ne 1) { throw 'Release edit was not audited exactly once.' }
     Select-Row 'LaboratoryEntriesList' $patientId
-    [void](Wait-For { (Find-Id 'LabDetailsText').Current.Name.Contains('Released: ' + $adminReleased.ToString('yyyy-MM-dd HH:mm')) } 'released details')
-    Write-Output 'PASS administrator Laboratory Entries shows request number/entered-by name, rejects missing or early releases, and saves an audited release.'
+    [void](Wait-For { Find-Name $adminReleased.ToString('yyyy-MM-dd HH:mm') (Find-Id 'LaboratoryEntriesList') } 'released details')
+    Write-Output 'PASS administrator Laboratory Entries shows the Patient ID and entered-by name, rejects missing or early releases, and saves an audited release.'
     Capture 'administrator-laboratory-entries.png'
     $exportDate=Get-Date
     $pdfRoot=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)) 'MRHUMedLIS'
     $dailyPath=Join-Path (Join-Path $pdfRoot $exportDate.ToString('MMMM yyyy',[Globalization.CultureInfo]::InvariantCulture)) $exportDate.ToString('MMddyyyy',[Globalization.CultureInfo]::InvariantCulture)
-    $pdfPath=Join-Path $dailyPath ($patientId+'.pdf')
+    $pdfPath=Join-Path $dailyPath ('Verification,Desktop,M._CLINICAL CHEMISTRY' + '.pdf')
     if (Test-Path -LiteralPath $pdfPath) { throw 'Unique fixture unexpectedly has an existing PDF; refusing to overwrite it.' }
     $fixtureFolders = @($dailyPath, (Split-Path $dailyPath) | Where-Object { !(Test-Path -LiteralPath $_) })
     $fixturePdfs.Add($pdfPath)
@@ -303,7 +311,7 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     [void](Wait-For { (Find-Id 'SavePdfButton').Current.IsEnabled } 'report ready after automatic save')
     $firstPdfHash=(Get-FileHash $pdfPath -Algorithm SHA256).Hash
     Capture 'administrator-pdf-preview.png'
-    $secondPdfPath=Join-Path $dailyPath ($patientId+' (2).pdf')
+    $secondPdfPath=Join-Path $dailyPath ('Verification,Desktop,M._CLINICAL CHEMISTRY (2)' + '.pdf')
     if (Test-Path -LiteralPath $secondPdfPath) { throw 'Unique fixture unexpectedly has a second PDF.' }
     $fixturePdfs.Add($secondPdfPath)
     Invoke-Id 'SavePdfButton'
@@ -335,12 +343,13 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     [void](Wait-For { !(Find-Id 'RecoveryUsernameInput') })
     Login $users.mls.Name $newPassword
     Use-Window 'LaboratoryCodeInput'
-    $expectedPreview=Invoke-SqliteScalar @'
-SELECT 'MRHU-LABCLCH-' || printf('%05d', COALESCE((SELECT seq + 1 FROM sqlite_sequence WHERE name = 'laboratoryrequest'), 1))
-    || '-' || printf('%05d', (SELECT COALESCE(MAX(SerialNumber), 0) + 1 FROM laboratoryrequest WHERE LaboratoryCode = 'LABCLCH'));
+    $serial = Invoke-SqliteScalar @'
+SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE LaboratoryCode = 'LABCLCH'), 0),
+           COALESCE((SELECT MAX(LastSerial) FROM LaboratoryRequestSerial WHERE LaboratoryCode = 'LABCLCH'), 0)) + 1;
 '@
-    $preview=Wait-For { $text=Get-Text 'PatientIdInput'; if($text -ceq $expectedPreview){$text} } 'MLS laboratory access with request-number preview'
-    if ((Find-Id 'EnteredByText').Current.Name -ne 'Entered by EditedDesktop Verification') { throw 'MLS header does not show the complete name.' }
+    $preview=Wait-For { $text=Get-Text 'PatientIdInput'; if($text -cmatch (Get-PatientIdPattern 'LABCLCH')){$text} } 'MLS laboratory access with scrambled Base36 preview'
+    Assert-PatientIdShape $preview 'LABCLCH'
+    if ((Find-Id 'EnteredByText').Current.Name -notmatch 'EditedDesktop Verification$') { throw 'MLS header does not show the complete name.' }
     if ((Find-Id 'ReleasedDateInput') -or (Find-Id 'ReleasedTimeInput')) { throw 'MLS entry form still accepts a release date/time.' }
     Write-Output 'PASS reset code changes the password and MLS opens the existing laboratory page with the new Patient ID preview.'
 
@@ -352,9 +361,10 @@ SELECT 'MRHU-LABCLCH-' || printf('%05d', COALESCE((SELECT seq + 1 FROM sqlite_se
     Select-Row 'LaboratoryEntriesList' $mlsEntry.PatientId
     [void](Wait-For { (Find-Id 'SaveReleasedButton').Current.IsEnabled } 'MLS release editing')
     $details=(Find-Id 'LabDetailsText').Current.Name
-    foreach ($expected in @("Laboratory Request Number: $($mlsEntry.Id)", 'Released: Not yet released', 'Entered by: Desktop Verification')) {
+    foreach ($expected in @("Patient ID: $($mlsEntry.PatientId)", 'Patient Laboratory Request Type:', 'Specimen Type:')) {
         if (!$details.Contains($expected)) { throw "MLS entry details are missing '$expected': $details" }
     }
+    if (!(Find-Name 'Desktop Verification' (Find-Id 'LaboratoryEntriesList'))) { throw 'The MLS laboratory entry row does not name the person who entered the request.' }
     Select-Day6 'ReleaseDateInput'
     Set-Time 'ReleaseTimeInput' '14' '30'
     Invoke-Id 'SaveReleasedButton'; Entries-Ready
@@ -364,7 +374,7 @@ SELECT 'MRHU-LABCLCH-' || printf('%05d', COALESCE((SELECT seq + 1 FROM sqlite_se
     Select-Row 'LaboratoryEntriesList' $mlsEntry.PatientId
     [void](Wait-For { (Find-Id 'ReprintPdfButton').Current.IsEnabled } 'MLS PDF preview')
     Capture 'mls-laboratory-entries.png'
-    $mlsPdfPath=Join-Path $dailyPath ($mlsEntry.PatientId+'.pdf')
+    $mlsPdfPath=Join-Path $dailyPath ('Verification,Desktop,M._IMMUNOSEROLOGY' + '.pdf')
     if (Test-Path -LiteralPath $mlsPdfPath) { throw 'Unique MLS fixture unexpectedly has an existing PDF.' }
     $fixturePdfs.Add($mlsPdfPath)
     Invoke-Id 'ReprintPdfButton'
@@ -392,6 +402,8 @@ SELECT 'MRHU-LABCLCH-' || printf('%05d', COALESCE((SELECT seq + 1 FROM sqlite_se
     Use-Window 'LoginButton'
     Write-Output 'PASS complete administrator desktop workflow.'
 } catch {
+    # The cleanup below throws when the fixture app will not exit, and that would hide the real failure.
+    Write-Output ("FAILURE=" + $_.Exception.Message)
     if ($window) {
         Capture 'administrator-failure.png'
         $texts=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text))

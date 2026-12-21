@@ -109,10 +109,12 @@
             </Grid>
         </Border>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="24,16,24,0">
-            <ToggleButton x:Name="RequestEntryTab" Content="Patient Laboratory Request" Tag="Entry" IsChecked="True" Click="Tab_Click" AutomationProperties.AutomationId="RequestEntryTab"/>
-            <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Entries" Click="Tab_Click" AutomationProperties.AutomationId="LaboratoryEntriesTab"/>
-        </StackPanel>
+        <Border Grid.Row="1" Margin="24,16,24,0" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <ToggleButton x:Name="RequestEntryTab" Content="Patient Laboratory Request" Tag="Entry" IsChecked="True" Click="Tab_Click" AutomationProperties.AutomationId="RequestEntryTab" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Entries" Click="Tab_Click" AutomationProperties.AutomationId="LaboratoryEntriesTab" Style="{StaticResource SectionTabStyle}"/>
+            </StackPanel>
+        </Border>
         <local:LaboratoryEntriesView x:Name="LaboratoryEntriesSection" Grid.Row="2" Margin="24,16,24,12" Visibility="Collapsed"/>
         <ScrollViewer x:Name="FormScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
             <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="6"
@@ -147,48 +149,8 @@
                                 </Grid>
                                 <TextBox x:Name="PatientAddressInput" Header="Patient Address (Lot, Block, Street / Sitio)" PlaceholderText="Lot, Block, Street / Sitio (optional)" MaxLength="400" TextWrapping="Wrap" AutomationProperties.AutomationId="PatientAddressInput"/>
                                 <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-                                    <ComboBox x:Name="BarangayInput" Header="Barangay" IsEditable="True" PlaceholderText="Select or Type Barangay" MaxDropDownHeight="320" AutomationProperties.AutomationId="BarangayInput">
-                                        <x:String>Alkikan</x:String>
-                                        <x:String>Ampon</x:String>
-                                        <x:String>Atlae</x:String>
-                                        <x:String>Banahaw</x:String>
-                                        <x:String>Banate</x:String>
-                                        <x:String>Blaan</x:String>
-                                        <x:String>Datal Batong</x:String>
-                                        <x:String>Datal Bila</x:String>
-                                        <x:String>Datal Tampal</x:String>
-                                        <x:String>J.P. Laurel</x:String>
-                                        <x:String>Kawayan</x:String>
-                                        <x:String>Kibala</x:String>
-                                        <x:String>Kiblat</x:String>
-                                        <x:String>Kinabalan</x:String>
-                                        <x:String>Lower Mainit</x:String>
-                                        <x:String>Lutay</x:String>
-                                        <x:String>Malabod</x:String>
-                                        <x:String>Malalag Cogon</x:String>
-                                        <x:String>Malandag</x:String>
-                                        <x:String>Malungon Gamay</x:String>
-                                        <x:String>Nagpan</x:String>
-                                        <x:String>Panamin</x:String>
-                                        <x:String>Poblacion</x:String>
-                                        <x:String>San Juan</x:String>
-                                        <x:String>San Miguel</x:String>
-                                        <x:String>San Roque</x:String>
-                                        <x:String>Talus</x:String>
-                                        <x:String>Tamban</x:String>
-                                        <x:String>Upper Biangan</x:String>
-                                        <x:String>Upper Lumabat</x:String>
-                                        <x:String>Upper Mainit</x:String>
-                                    </ComboBox>
-                                    <ComboBox Grid.Column="1" x:Name="MunicipalityInput" Header="Municipality with Province" IsEditable="True" PlaceholderText="Select or Type Municipality" AutomationProperties.AutomationId="MunicipalityInput">
-                                        <x:String>Alabel, Sarangani Province 9501</x:String>
-                                        <x:String>Maasim, Sarangani Province 9502</x:String>
-                                        <x:String>Malungon, Sarangani Province 9503</x:String>
-                                        <x:String>Kiamba, Sarangani Province 9514</x:String>
-                                        <x:String>Maitum, Sarangani Province 9515</x:String>
-                                        <x:String>Malapatan, Sarangani Province 9516</x:String>
-                                        <x:String>Glan, Sarangani Province 9517</x:String>
-                                    </ComboBox>
+                                    <ComboBox x:Name="BarangayInput" Header="Barangay" IsEditable="True" PlaceholderText="Select or Type Barangay" MaxDropDownHeight="320" AutomationProperties.AutomationId="BarangayInput"/>
+                                    <ComboBox Grid.Column="1" x:Name="MunicipalityInput" Header="Municipality with Province" IsEditable="True" PlaceholderText="Select or Type Municipality" MaxDropDownHeight="320" AutomationProperties.AutomationId="MunicipalityInput"/>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                     <CalendarDatePicker x:Name="DateOfBirthInput" Header="Date of Birth" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" DateChanged="DateOfBirthInput_DateChanged" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="DateOfBirthInput"/>

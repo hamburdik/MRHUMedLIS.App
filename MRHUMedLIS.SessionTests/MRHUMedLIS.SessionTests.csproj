@@ -16,6 +16,7 @@
     <Compile Include="../MRHUMedLIS.App/Services/AuditService.cs" Link="Services/AuditService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/DatabaseService.cs" Link="Services/DatabaseService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/LabRequestService.cs" Link="Services/LabRequestService.cs" />
+    <Compile Include="../MRHUMedLIS.App/Services/PatientIdentifier.cs" Link="Services/PatientIdentifier.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/EntryDraftService.cs" Link="Services/EntryDraftService.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/AccountSession.cs" Link="Services/AccountSession.cs" />
     <Compile Include="../MRHUMedLIS.App/Services/AccountAdminService.cs" Link="Services/AccountAdminService.cs" />

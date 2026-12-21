@@ -714,13 +714,13 @@ internal static class SessionTests
     private static void FecalRemovalRestore()
     {
         var rows = Category("LABSTOE").CreateRows();
-        rows.Remove(rows.Single(row => row.IsRemovableFecalSmear));
+        rows.Remove(rows.Single(row => row.IsTestEditable));
         Find(rows, "DIRECT FECAL SMEAR").Result = "Custom parasite";
         var cell = Find(rows, "CELL STRUCTURE");
         cell.Result = "12-15";
         cell.Description = "Custom cell description";
         var restored = RestoreAndAssert("LABSTOE", rows);
-        Equal(5, restored.Count, "Removed extra fecal row stays deleted");
+        Equal(6, restored.Count, "Removed extra fecal row stays deleted");
         var actual = Find(restored, "CELL STRUCTURE");
         Equal("12-15", actual.Result, "CELL STRUCTURE is not overwritten by shifted indices");
         Equal("Custom cell description", actual.Description, "Cell description retained");
@@ -731,7 +731,7 @@ internal static class SessionTests
     private static void FecalAdditionRestore()
     {
         var rows = Category("LABSTOE").CreateRows();
-        var extra = rows.Single(row => row.IsRemovableFecalSmear);
+        var extra = rows.Single(row => row.IsTestEditable);
         extra.Test = "Renamed parasite";
         extra.Result = "Custom observation";
         extra.Unit = "/custom";
@@ -743,8 +743,12 @@ internal static class SessionTests
             rows.Insert(rows.IndexOf(Find(rows, "CELL STRUCTURE")), row);
         }
         var restored = RestoreAndAssert("LABSTOE", rows);
-        Check(restored.Where(row => row.IsRemovableFecalSmear).All(row => row.IsTestEditable && row.IsUnitEditable
+        Check(restored.Where(row => row.IsRemovableFecalSmear && row.IsTestEditable).All(row => row.IsUnitEditable
             && row.ResultChoices.Count > 0), "Dynamic fecal rows preserve editable units/names and dropdowns");
+        var fixedRemovable = restored.Where(row => row.IsRemovableFecalSmear && !row.IsTestEditable).ToList();
+        Check(fixedRemovable.Count == 1 && fixedRemovable[0].Test == LaboratoryCategory.FecalOccultBloodTest
+            && fixedRemovable[0].Unit == LaboratoryCategory.FecalSmearUnit && fixedRemovable[0].IsUnitEditable,
+            "Occult blood restores as the only fixed-name removable fecal row, with its editable /lpf unit.");
     }
 
     private static void HematologyRestore()

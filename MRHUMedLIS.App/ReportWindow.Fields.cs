@@ -543,13 +543,19 @@ public sealed partial class ReportWindow
         return DrawerSection("Letterhead Logos", body, expanded: false, "DrawerSection_Letterhead");
     }
 
+    /// <summary>
+    /// The width every reset button of the panel keeps. A row without a reset of its own leaves the same room,
+    /// so the buttons of the rows line up in one column instead of crowding the edge the scroll bar is drawn on.
+    /// </summary>
+    private const double DrawerResetWidth = 66;
+
     private FrameworkElement BuildLogoRow(string slot)
     {
         var replaced = _logoStates.TryGetValue(slot, out var stored) && stored;
         var pick = new Button { Content = "Pick Image", MinWidth = 96 };
         AutomationProperties.SetAutomationId(pick, "PickLogo_" + slot);
         pick.Click += async (_, _) => await RunAsync(async () => await PickLogoAsync(slot));
-        var reset = new Button { Content = "Reset", MinWidth = 66, IsEnabled = replaced };
+        var reset = new Button { Content = "Reset", MinWidth = DrawerResetWidth, IsEnabled = replaced };
         AutomationProperties.SetAutomationId(reset, "ResetLogo_" + slot);
         reset.Click += async (_, _) => await RunAsync(async () => await ResetLogoAsync(slot));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -648,7 +654,7 @@ public sealed partial class ReportWindow
     {
         var input = new TextBox { Text = _document.Value(field.Key), IsSpellCheckEnabled = false };
         AutomationProperties.SetAutomationId(input, "Field_" + field.Key.Replace('.', '_'));
-        var reset = new Button { Content = "Reset", IsEnabled = _document.HasOverride(field.Key), MinWidth = 66 };
+        var reset = new Button { Content = "Reset", IsEnabled = _document.HasOverride(field.Key), MinWidth = DrawerResetWidth };
         AutomationProperties.SetAutomationId(reset, "Reset_" + field.Key.Replace('.', '_'));
         input.TextChanged += (_, _) =>
         {
@@ -760,7 +766,7 @@ public sealed partial class ReportWindow
         var reset = new Button
         {
             Content = "Reset",
-            MinWidth = 66,
+            MinWidth = DrawerResetWidth,
             IsEnabled = _document.CaptionTexts.ContainsKey(key),
             VerticalAlignment = VerticalAlignment.Bottom
         };
@@ -798,8 +804,11 @@ public sealed partial class ReportWindow
 
     private FrameworkElement LabelStyleRow(string key, string caption)
     {
+        // Three columns, as in a row that can also be reworded, so the style button of a whole group lines up
+        // with the buttons of the captions under it instead of standing against the edge of the panel.
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var text = new TextBlock
         {
@@ -809,10 +818,14 @@ public sealed partial class ReportWindow
             Style = DrawerStyle("DrawerFieldLabelStyle")
         };
         var styling = StyleButton(key, caption);
+        // The room a reset would take, so the style button of a group ends where the others do.
+        var room = new Border { Width = DrawerResetWidth, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(text, 0);
         Grid.SetColumn(styling, 1);
+        Grid.SetColumn(room, 2);
         grid.Children.Add(text);
         grid.Children.Add(styling);
+        grid.Children.Add(room);
         return grid;
     }
 

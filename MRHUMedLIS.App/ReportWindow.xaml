@@ -50,10 +50,11 @@
                     AutomationProperties.AutomationId="FieldDrawer">
                 <Grid RowDefinitions="*,Auto">
                     <ScrollViewer AutomationProperties.AutomationId="FieldDrawerScrollViewer">
-                        <StackPanel x:Name="DrawerContent" Padding="16,12" Spacing="12"/>
+                        <!-- The right gutter is the width the scroll bar is drawn over, so no button hides under it. -->
+                        <StackPanel x:Name="DrawerContent" Padding="16,12,40,12" Spacing="12"/>
                     </ScrollViewer>
                     <Border Grid.Row="1" Background="#FAFAFD" BorderBrush="{ThemeResource TextControlBorderBrush}"
-                            BorderThickness="0,1,0,0" Padding="16,4,16,10">
+                            BorderThickness="0,1,0,0" Padding="16,4,40,10">
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                             <TextBlock Text="Panel width" Style="{StaticResource DrawerFieldLabelStyle}" VerticalAlignment="Center"/>
                             <Slider Grid.Column="1" x:Name="DrawerWidthSlider" Minimum="320" Maximum="720"

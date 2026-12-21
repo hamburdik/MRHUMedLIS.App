@@ -35,6 +35,12 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
     public static bool IsRemarks(string test) =>
         test.Trim().Equals(RemarksTest, StringComparison.OrdinalIgnoreCase);
 
+    // The FECALYSIS lines whose unit arrives pre-filled from the paper form rather than chosen by the
+    // operator, and the optional extra smear whose name they may rename.
+    public const string AdditionalFecalSmearTest = "DIRECT FECAL SMEAR (additional)";
+    public const string FecalOccultBloodTest = "FECAL OCCULT BLOOD";
+    public const string FecalSmearUnit = "/lpf";
+
     public bool HasTwoColumns => Code is "LABHEMA" or "LABHGB" or "LABURIA";
     public string SheetName => Code switch
     {
@@ -105,8 +111,10 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         [
             new("Color", "C15", "A15", [], Section: "PHYSICAL EXAMINATION"),
             new("Consistency", "C16", "A16", [], Section: "PHYSICAL EXAMINATION"),
-            new("DIRECT FECAL SMEAR", "C17", "A17", [], Unit: "/lpf"),
-            new("DIRECT FECAL SMEAR (additional)", "C18", "A17", [], Unit: "/lpf"),
+            new("DIRECT FECAL SMEAR", "C17", "A17", [], Unit: FecalSmearUnit),
+            // The bundled stool examination form predates this assay, so it has no paper coordinate.
+            new(FecalOccultBloodTest, "", "", [], Unit: FecalSmearUnit),
+            new(AdditionalFecalSmearTest, "C18", "A17", [], Unit: FecalSmearUnit),
             new("CELL STRUCTURE", "C20", "A19", [], Unit: "/hpf", DescriptionCell: "C19"),
             new("REMARKS", "C21", "A21", [])
         ],
@@ -159,7 +167,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
     public static LabTestRow CreateAdditionalFecalSmearRow() => new()
     {
         Section = "DIRECT FECAL SMEAR",
-        Unit = "/lpf",
+        Unit = FecalSmearUnit,
         ResultChoices = LaboratoryReferenceData.List("G", 22, 32),
         IsTestEditable = true,
         IsUnitEditable = true
@@ -189,9 +197,10 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         {
             Test = field.Test, Section = field.Section, Unit = field.Unit, TemplateColumn = field.Column,
             IsBoldResult = HasBoldRemarks(Code, field.Test),
-            IsTestEditable = isSkinSlitSmearSite || Code == "LABSTOE" && field.Test == "DIRECT FECAL SMEAR (additional)",
+            IsTestEditable = isSkinSlitSmearSite || Code == "LABSTOE" && field.Test == AdditionalFecalSmearTest,
+            IsRemovableRow = Code == "LABSTOE" && field.Test == FecalOccultBloodTest,
             IsSkinSlitSmearSite = isSkinSlitSmearSite,
-            IsUnitEditable = Code == "LABSTOE" && field.Unit == "/lpf",
+            IsUnitEditable = Code == "LABSTOE" && field.Unit == FecalSmearUnit,
             ReferenceRange = string.Join("\n", references),
             MaleLimits = male is null && female is null ? common : Limits(male ?? string.Empty),
             FemaleLimits = male is null && female is null ? common : Limits(female ?? string.Empty),
@@ -224,7 +233,8 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         if (Code == "LABSTOE") return field.Test switch
         {
             "Color" => LaboratoryReferenceData.List("D", 22, 26), "Consistency" => LaboratoryReferenceData.List("E", 22, 25),
-            "DIRECT FECAL SMEAR" or "DIRECT FECAL SMEAR (additional)" => LaboratoryReferenceData.List("G", 22, 32), "CELL STRUCTURE" => LaboratoryReferenceData.List("H", 22, 26), _ => []
+            FecalOccultBloodTest => new[] { "POSITIVE", "NEGATIVE" },
+            "DIRECT FECAL SMEAR" or AdditionalFecalSmearTest => LaboratoryReferenceData.List("G", 22, 32), "CELL STRUCTURE" => LaboratoryReferenceData.List("H", 22, 26), _ => []
         };
         if (Code != "LABURIA") return [];
         return field.Test switch

@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App Workspace</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="desktop" id="desktop">
+  <div class="app-shell" id="appShell">
+
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-left">
+        <span class="app-icon" aria-hidden="true"></span>
+        <span class="app-title">App Workspace</span>
+      </div>
+      <div class="window-controls">
+        <button type="button" class="wc-btn" data-window="minimize" title="Minimize" aria-label="Minimize">&minus;</button>
+        <button type="button" class="wc-btn" data-window="maximize" title="Restore down" aria-label="Restore down" aria-pressed="true">&#9633;</button>
+        <button type="button" class="wc-btn wc-close" data-window="close" title="Close" aria-label="Close">&times;</button>
+      </div>
+    </header>
+
+    <div class="chrome" id="chrome">
+      <div class="tabbar-row">
+        <div class="tabbar" id="tabbar" role="tablist" aria-label="Workspace layers"></div>
+        <button type="button" class="tab tab-add" id="addLayer" title="Add a layer" aria-label="Add a layer">+</button>
+      </div>
+
+      <main class="workspace">
+        <section class="pane pane-main" role="tabpanel" id="panel" aria-labelledby="layerTitle">
+          <h1 class="pane-title" id="layerTitle">Overview</h1>
+
+          <div class="layer-surface" id="layerSurface">
+            <article class="card summary-card">
+              <dl class="kv">
+                <div class="kv-row">
+                  <dt>Layer Status</dt>
+                  <dd class="kv-status" id="layerStatus"></dd>
+                </div>
+                <div class="kv-row">
+                  <dt>Current Z-Index</dt>
+                  <dd class="num" id="layerZ">10</dd>
+                </div>
+                <div class="kv-row">
+                  <dt>Total Layers</dt>
+                  <dd class="num" id="layerCount">3</dd>
+                </div>
+              </dl>
+            </article>
+
+            <section class="card table-card">
+              <table class="layer-table">
+                <thead>
+                  <tr>
+                    <th scope="col" class="col-name">Layer Name</th>
+                    <th scope="col" class="col-type">Type</th>
+                    <th scope="col" class="col-num">Z-Index</th>
+                    <th scope="col" class="col-status">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="layerRows"></tbody>
+              </table>
+            </section>
+          </div>
+        </section>
+
+        <aside class="pane pane-inspector">
+          <div class="card inspector">
+            <button type="button" class="btn" id="bringFront">Bring to Front</button>
+            <button type="button" class="btn" id="sendBack">Send to Back</button>
+
+            <label class="check" for="keepMounted">
+              <input type="checkbox" id="keepMounted">
+              <span class="check-box" aria-hidden="true"></span>
+              <span class="check-label">Keep layer mounted in background</span>
+            </label>
+
+            <div class="slider-block">
+              <label class="slider-label" for="opacity">Layer Opacity: <span class="num" id="opacityValue">100%</span></label>
+              <input type="range" id="opacity" min="0" max="100" step="1" value="100" aria-label="Layer opacity">
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <footer class="statusbar" id="statusbar">
+      <span class="status-cell" id="statusMessage">Ready</span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span class="status-cell" id="statusLayer">Layer 1 of 3 active</span>
+      <span class="status-sep" aria-hidden="true"></span>
+      <span class="status-cell num" id="statusHost">Localhost:3000</span>
+    </footer>
+
+    <div class="closed-note" id="closedNote" hidden>
+      <p class="closed-title">Window closed</p>
+      <button type="button" class="btn" id="reopen">Reopen window</button>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

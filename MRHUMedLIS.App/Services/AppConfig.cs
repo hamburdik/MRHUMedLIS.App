@@ -11,6 +11,9 @@ public static class AppConfig
     public static string LaboratoryEntryConnectionString { get; }
     public static string DataDirectory { get; private set; } = string.Empty;
 
+    /// <summary>Scrambles Patient ID serials. Derived from, but never equal to, the database encryption key.</summary>
+    public static byte[] PatientIdKey { get; private set; } = [];
+
     static AppConfig()
     {
         if (!OperatingSystem.IsWindows())
@@ -43,6 +46,7 @@ public static class AppConfig
             }
             ConnectionString = BuildConnectionString("Default");
             LaboratoryEntryConnectionString = BuildConnectionString("LaboratoryEntry");
+            PatientIdKey = PatientIdentifier.DeriveKey(key);
             if (!string.Equals(new SqliteConnectionStringBuilder(ConnectionString).DataSource,
                 new SqliteConnectionStringBuilder(LaboratoryEntryConnectionString).DataSource, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("User and laboratory connections must use the same encrypted database file.");

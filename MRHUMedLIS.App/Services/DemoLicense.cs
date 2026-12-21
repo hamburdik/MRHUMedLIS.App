@@ -3,7 +3,7 @@ using System.Globalization;
 namespace MRHUMedLIS.App.Services;
 
 /// <summary>
-/// Time-limited demonstration licence: 180 days counted from the first launch recorded on this workstation,
+/// Time-limited demonstration licence: seven months counted from the first launch recorded on this workstation,
 /// checked on the login page for every role. The anchor is a marker file beside the database, so reinstalling
 /// the program does not restart the count, and a directory that cannot be written falls back to the release
 /// date — which can only shorten the trial, never extend it. An activated workstation keeps its own, longer
@@ -13,13 +13,13 @@ public static class DemoLicense
 {
     public const string ContactEmail = "business.michaelehidio@gmail.com";
 
-    public const int TermDays = 180;
+    public const int TermDays = 213;
     private const int NoticeDays = 30;
 
     private const string MarkerFile = "license-trial.txt";
-    private static readonly DateTime ReleaseDate = new(2026, 12, 11);
+    private static readonly DateTime ReleaseDate = new(2026, 12, 21);
 
-    /// <summary>The day this workstation first ran the program, which starts the 180-day demonstration clock.</summary>
+    /// <summary>The day this workstation first ran the program, which starts the seven-month demonstration clock.</summary>
     public static DateTime IssueDate { get; } = ReadOrStampFirstRun();
 
     public static DateTime ExpiryDate => IssueDate.Date.AddDays(TermDays);

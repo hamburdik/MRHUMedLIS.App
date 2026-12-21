@@ -27,20 +27,23 @@ public sealed partial class AdministratorWindow : Window
         InitializeComponent();
         WindowBranding.Apply(this, "dashboard");
         _actor = user;
-        // The dashboard names this clinic in its header and its identity line, so a workstation that renamed the
-        // application reads its own name the moment an administrator opens it.
+        // The dashboard names this clinic in its identity line, so a workstation that renamed the application reads
+        // its own name the moment an administrator opens it. The standing controls of the page print the text the
+        // application ships with.
         var wording = AppWordingSettingsService.ReadForWindow();
-        AdminHeaderText.Text = AppWordingCatalog.Effective("header.administrator", wording);
-        AdminSignOutButton.Content = AppWordingCatalog.Effective("button.adminSignOut", wording);
+        var styles = AppWordingSettingsService.ReadStylesForWindow();
         AdminIdentityText.Text = $"{AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, wording)} • {user.Username} • USER ID {user.Id} • {user.RoleName}";
+        WordingStyleApply.To(AdminIdentityText, AppWordingCatalog.ApplicationNameKey, styles);
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = Math.Min(1280, area.WorkArea.Width), Height = Math.Min(900, area.WorkArea.Height) });
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
         {
+            presenter.IsMinimizable = true;
+            presenter.IsMaximizable = true;
             presenter.PreferredMinimumWidth = Math.Min(1060, area.WorkArea.Width);
             presenter.PreferredMinimumHeight = Math.Min(700, area.WorkArea.Height);
+            // The signed-in dashboard opens filling the screen, and the caption keeps its minimize and restore buttons.
+            presenter.Maximize();
         }
-        AppWindow.Move(new Windows.Graphics.PointInt32 { X = area.WorkArea.X + (area.WorkArea.Width - AppWindow.Size.Width) / 2, Y = area.WorkArea.Y + (area.WorkArea.Height - AppWindow.Size.Height) / 2 });
         LaboratorySection.ActorId = user.Id;
         LaboratorySection.Run = RunAsync;
         SettingsSection.Actor = user;
@@ -54,11 +57,10 @@ public sealed partial class AdministratorWindow : Window
         SuperAdminSection.Actor = user;
         SuperAdminSection.WindowId = AppWindow.Id;
         SuperAdminSection.Run = RunAsync;
-        SuperAdminSection.AccessDenied += (_, _) =>
-        {
-            SuperAdminTab.Visibility = Visibility.Collapsed;
-            SelectSection(_section == "SuperAdmin" ? "Status" : _section);
-        };
+        SuperAdminSection.AccessDenied += (_, _) => HideVendorTabs("SuperAdmin");
+        WorkstationLicenseSection.Actor = user;
+        WorkstationLicenseSection.Run = RunAsync;
+        WorkstationLicenseSection.AccessDenied += (_, _) => HideVendorTabs("WorkstationLicense");
         LaboratorySection.ReportStateChanged += (_, _) => AdminRoot.IsEnabled = !_busy && !LaboratorySection.HasOpenReport;
         UsersActivityChart.SliceInvoked += UsersActivityChart_SliceInvoked;
         LaboratoryEntriesChart.SliceInvoked += async (_, slice) => await OpenLaboratoryFilterAsync(_displayedGrouping, slice);
@@ -99,12 +101,24 @@ public sealed partial class AdministratorWindow : Window
             if (!canAccessSettings && _section == "Settings") SelectSection("Status");
             var canOpenSuperAdmin = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(_actor.Id));
             SuperAdminTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
-            if (!canOpenSuperAdmin && _section == "SuperAdmin") SelectSection("Status");
+            WorkstationLicenseTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
+            if (!canOpenSuperAdmin && _section is "SuperAdmin" or "WorkstationLicense") SelectSection("Status");
             var roles = await Task.Run(() => DatabaseService.GetRegistrationRolesAsync());
             AdminRoleInput.ItemsSource = roles.Where(role => _actor.RoleName == AccountRoles.Superuser || role.Name == AccountRoles.Mls).ToList();
             NewUser();
             await LoadStatusAsync();
         });
+    }
+
+    /// <summary>
+    /// Both vendor tabs stand or fall on the same account, so a refusal hides them together and leaves the dashboard on
+    /// a section this actor may actually read.
+    /// </summary>
+    private void HideVendorTabs(string section)
+    {
+        SuperAdminTab.Visibility = Visibility.Collapsed;
+        WorkstationLicenseTab.Visibility = Visibility.Collapsed;
+        if (_section == section) SelectSection("Status");
     }
 
     private Task RunAsync(Func<Task> action) => RunAsync(action, signingOut: false);
@@ -132,7 +146,7 @@ public sealed partial class AdministratorWindow : Window
     private async void Section_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
     {
         var section = (string)((ToggleButton)sender).Tag;
-        if (section is "Settings" or "SuperAdmin")
+        if (section is "Settings" or "SuperAdmin" or "WorkstationLicense")
         {
             try
             {
@@ -141,10 +155,15 @@ public sealed partial class AdministratorWindow : Window
                     await SettingsSection.LoadAsync();
                     SettingsTab.Visibility = Visibility.Visible;
                 }
-                else
+                else if (section == "SuperAdmin")
                 {
                     await SuperAdminSection.LoadAsync();
                     SuperAdminTab.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    await WorkstationLicenseSection.LoadAsync();
+                    WorkstationLicenseTab.Visibility = Visibility.Visible;
                 }
                 SelectSection(section);
             }
@@ -176,8 +195,10 @@ public sealed partial class AdministratorWindow : Window
         ActivityLogTab.IsChecked = _section == "Activity";
         SettingsTab.IsChecked = _section == "Settings";
         SuperAdminTab.IsChecked = _section == "SuperAdmin";
+        WorkstationLicenseTab.IsChecked = _section == "WorkstationLicense";
         SettingsSection.Visibility = _section == "Settings" ? Visibility.Visible : Visibility.Collapsed;
         SuperAdminSection.Visibility = _section == "SuperAdmin" ? Visibility.Visible : Visibility.Collapsed;
+        WorkstationLicenseSection.Visibility = _section == "WorkstationLicense" ? Visibility.Visible : Visibility.Collapsed;
         LaboratoryStatusSection.Visibility = _section == "Status" ? Visibility.Visible : Visibility.Collapsed;
         UsersSection.Visibility = _section == "Users" ? Visibility.Visible : Visibility.Collapsed;
         PasswordsSection.Visibility = _section == "Passwords" ? Visibility.Visible : Visibility.Collapsed;

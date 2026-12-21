@@ -32,7 +32,10 @@ public sealed class LabTestRow : INotifyPropertyChanged
     public bool IsTestEditable { get; init; }
     public bool IsTestReadOnly => !IsTestEditable;
     public bool IsSkinSlitSmearSite { get; init; }
-    public bool IsRemovableFecalSmear => IsTestEditable && !IsSkinSlitSmearSite;
+    // Set on a fixed-name row the operator may still delete when the test was not performed.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsRemovableRow { get; init; }
+    public bool IsRemovableFecalSmear => (IsTestEditable || IsRemovableRow) && !IsSkinSlitSmearSite;
     public bool IsUnitEditable { get; init; }
     public bool IsUnitReadOnly => !IsUnitEditable;
     public bool HasUnit => IsUnitEditable || !string.IsNullOrWhiteSpace(Unit);

@@ -6,9 +6,12 @@ param(
 # Drives the login page and the windows of this workstation on an isolated database. Laboratory staff read every
 # fixed wording as it was built and cannot reach a manager. The vendor super.admin account opens the wording card on
 # its own tab, above the Patient Laboratory Request card, and renames the login brand line, the application name of
-# every title bar, the header of the entry page, one of its tabs and one window title. The next window that opens
-# prints the renames, the request page rename made in the same card survives, one title is reset on its own, and
-# Reset All returns the application wordings without emptying the request page. No laboratory record, account row or
+# every title bar, the header of the entry page and one window title. The same card gives the brand line and that
+# header a font, a size, a weight and a colour of the printed sheet, which the login page and the entry page then
+# print, while a window title is offered no typography at all, and the labels, buttons and tabs of the face are not
+# offered a row either. Reset All puts every name back and leaves both chosen typography rows standing, and each
+# typography is cleared on its own from its own dialog. The next window that opens prints the renames, the request
+# page rename made in the same card survives, one title is reset on its own. No laboratory record, account row or
 # schema object is touched by any of it.
 $ErrorActionPreference = 'Stop'
 $AppPath = [IO.Path]::GetFullPath($AppPath)
@@ -54,26 +57,33 @@ $process = $window = $secret = $null
 $ownsDirectory = $false
 $staff = $null
 $appPrefix = 'application_wording.'
+$stylePrefix = 'application_style.'
 $requestPrefix = 'patient_request_field.'
 # The separator every title bar prints between the application name and its module. Windows PowerShell decodes this
 # file as ANSI, so the dash is built from its code point instead of written as a literal.
 $dash = [string][char]0x2014
 
 $appNameKey = 'app.name'; $brandKey = 'login.brandFirst'; $roleKey = 'header.entryRole'
-$entriesTabKey = 'tab.laboratoryEntries'; $entryTitleKey = 'title.entry'
+$entryTitleKey = 'title.entry'
 $designedApp = 'Malungon RHU Clinical Laboratory'
 $designedBrand = 'Malungon'
 $designedRole = 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)'
 $designedEntriesTab = 'Laboratory Entries'
 $designedEntryTitle = 'Laboratory Entry'
-$designedAdminHeader = 'Laboratory Administrator'
 $renamedApp = 'SMOKE RHU LABORATORY'
 $renamedBrand = 'SMOKE TOWN'
 $renamedRole = 'SMOKE LABORATORY SCIENTIST'
-$renamedEntriesTab = 'Saved Requests'
 $renamedEntryTitle = 'Encoding Desk'
 $designedClinic = 'MALUNGON RHU CLINICAL LABORATORY'
 $renamedClinicTab = 'Laboratory Request Form'
+# The typography of the brand line: the sheet's own family, size and colour, chosen the way a report chooses them.
+$styledFont = 'Georgia'; $styledSize = '9.5'; $styledColour = 'Black'
+$styledRow = 'font=Georgia;size=9.5;bold=1;colour=#111111'
+$brandRow = 'First line of the clinic name'
+$roleRow = 'Laboratory entry header'
+# Wordings an earlier build offered for the standing controls of the face, which the manager no longer names.
+$retiredWordings = @('login.username', 'login.signIn', 'tab.laboratoryEntries', 'button.signOut', 'header.administrator')
+$retiredRows = @('Username label', 'Login button', 'Laboratory entries tab', 'Sign out button', 'Administrator header')
 
 function Assert([bool]$ok, [string]$message) { if (!$ok) { throw $message } }
 function Wait-For([scriptblock]$condition, [string]$description, [int]$seconds = 30, [int]$intervalMs = 100) {
@@ -140,6 +150,24 @@ function Card-Order {
     Walk-Order $window
     [pscustomobject]@{ App=$script:orderApp; Request=$script:orderRequest }
 }
+# Where the rows of one card stand in the page, so a wording can be shown to print under another rather than merely
+# to exist somewhere in the window.
+function Walk-Indices($node) {
+    while ($node) {
+        $id = $node.Current.AutomationId
+        if ($id -and $script:indexIds.ContainsKey($id) -and $script:indexIds[$id] -lt 0) { $script:indexIds[$id] = $script:indexOrder }
+        $script:indexOrder = $script:indexOrder + 1
+        Walk-Indices ($script:rawWalker.GetFirstChild($node))
+        $node = $script:rawWalker.GetNextSibling($node)
+    }
+}
+function Row-Order([string[]]$ids) {
+    $script:indexOrder = 0
+    $script:indexIds = @{}
+    foreach ($id in $ids) { $script:indexIds[$id] = -1 }
+    Walk-Indices $window
+    $script:indexIds
+}
 function App-Windows($app = $script:process) {
     [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id))
@@ -170,8 +198,14 @@ function Focus-Control($control) {
     $control.SetFocus()
 }
 function Get-Value($control) { $control.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
-function Show-Control($control) {
+function Show-Control($control, [switch]$InDialog) {
     if (!$control.Current.IsOffscreen) { return }
+    # A dialog of its own has no long page to walk; the element is asked to bring itself into view.
+    if ($InDialog) {
+        try { $control.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
+        Start-Sleep -Milliseconds 120
+        return
+    }
     try { $control.GetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern).ScrollIntoView() } catch { }
     Start-Sleep -Milliseconds 120
     if (!$control.Current.IsOffscreen) { return }
@@ -315,6 +349,76 @@ function Wait-RequestStatus([string]$pattern, [string]$description, [int]$second
     Request-Status
 }
 function Element-Text([string]$id) { (Wait-For { $c = Find-Id $id; if ($c) { $c } } "window element $id" 20).Current.Name }
+function Style-Stored-Count { [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 18) = @prefix;" @{prefix=$stylePrefix}) }
+# A combo of a dialog drops its choices in a popup that is not part of the window it belongs to, so the choices are
+# looked for among every window of this process, and the reading of a combo is what it currently holds selected.
+function Find-Choice([string]$text) {
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $text)
+    foreach ($candidate in @(App-Windows)) {
+        try {
+            $found = $candidate.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($found) { return $found }
+        } catch [Windows.Automation.ElementNotAvailableException] { }
+    }
+    $null
+}
+function Combo-Choice([string]$id) {
+    $combo = Wait-For { $c = Find-Id $id; if ($c) { $c } } "combo $id" 20
+    try {
+        $chosen = $combo.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
+        if ($chosen.Count -gt 0) { return $chosen[0].Current.Name }
+    } catch { }
+    ''
+}
+function Select-Combo([string]$id, [string]$text) {
+    $combo = Wait-For { $c = Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "enabled combo $id" 20
+    Show-Control $combo -InDialog
+    $expand = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) { $expand.Expand() }
+    $item = Wait-For { Find-Choice $text } "the $text choice of $id" 20
+    $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    [void](Wait-For { (Combo-Choice $id) -ceq $text } "combo $id to read $text" 20)
+    if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { $expand.Collapse() }
+}
+# The weight and slope checks of the typography dialog hold three readings, and one toggle only steps to the next of
+# them, so the box is stepped until it reads what was chosen rather than assumed to start on any one state.
+function Set-Check([string]$id, [string]$wanted) {
+    $state = [Enum]::Parse([Windows.Automation.ToggleState], $wanted)
+    for ($step = 0; $step -lt 4; $step++) {
+        $check = Wait-For { $c = Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $id" 20
+        if ((Toggle-State $check) -eq $state) { return }
+        Show-Control $check -InDialog
+        try { $check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() }
+        catch { Click-Control $check }
+        Start-Sleep -Milliseconds 150
+    }
+    throw "The $id check never read $wanted after four steps."
+}
+function Open-Style-Dialog([string]$key) {
+    $id = 'AppWordingStyle_' + ($key -replace '\.','_')
+    $button = Wait-For { $c = Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "the typography action of $key" 20
+    Show-Control $button
+    Invoke-Control $button
+    [void](Wait-For { $c = Find-Id 'WordingStyleFontCombo'; if ($c -and $c.Current.IsEnabled) { $c } } "the typography dialog of $key" 20)
+    $button
+}
+function Close-Style-Dialog([string]$label) {
+    $button = Wait-For { $c = Find-Name $label; if ($c -and $c.Current.IsEnabled) { $c } } "the $label action of the dialog" 20
+    Invoke-Control $button
+    [void](Wait-For { !(Find-Id 'WordingStyleFontCombo') } 'the typography dialog to close' 20)
+}
+# What one piece of text of this window prints in. The page is painted from the chosen typography, so the family and
+# the weight of the element itself are the readback that a rename of the text could never show.
+function Text-Font([string]$id) {
+    $element = Wait-For { $c = Find-Id $id; if ($c) { $c } } "window element $id" 20
+    [pscustomobject]@{
+        Family = $element.Current.FontFamily
+        Size = $element.Current.FontSize
+        Weight = $element.Current.FontWeight
+        Height = $element.Current.BoundingRectangle.Height
+    }
+}
+function Near([double]$actual, [double]$expected, [double]$tolerance) { [Math]::Abs($actual - $expected) -le $tolerance }
 function App-Stored-Count { [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 20) = @prefix;" @{prefix=$appPrefix}) }
 function Request-Stored-Count { [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = @prefix;" @{prefix=$requestPrefix}) }
 function Audit-Count([string]$action) { [int](Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action = @action;" @{action=$action}) }
@@ -362,6 +466,8 @@ FROM Roles WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologis
     # The login page reads exactly as it was built, and no wording manager is within reach of laboratory staff.
     Assert ((Title-Text) -ceq (Title-Of $designedApp 'Login')) 'The login window does not title itself with the built-in names.'
     Assert ((Element-Text 'LoginBrandFirstText') -ceq $designedBrand) 'The login brand line is not the designed one.'
+    $brandDesigned = Text-Font 'LoginBrandFirstText'
+    Assert ($brandDesigned.Height -gt 0) 'The brand line of the login page has no visible size to compare against.'
     Assert ((Element-Text 'LoginBrandSecondText') -ceq 'RHU Clinical Laboratory') 'The second login brand line is not the designed one.'
     Assert ((Element-Text 'UsernameLabelText') -ceq 'Username') 'The username label is not the designed one.'
     Assert ((Element-Text 'CaptchaLabelText') -ceq 'Captcha') 'The captcha label is not the designed one.'
@@ -372,8 +478,8 @@ FROM Roles WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologis
     Login $staff 'SignOutButton'
     Assert ((Title-Text) -ceq (Title-Of $designedApp $designedEntryTitle)) 'The entry window does not title itself with the built-in names.'
     Assert ((Element-Text 'EntryRoleHeaderText') -ceq $designedRole) 'The entry header is not the designed wording.'
-    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'The entries tab is not the designed wording.'
-    Assert ((Element-Text 'SignOutButton') -ceq 'Sign Out') 'The sign out button is not the designed wording.'
+    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'The entries tab is not the built-in text.'
+    Assert ((Element-Text 'SignOutButton') -ceq 'Sign Out') 'The sign out button is not the built-in text.'
     Assert ((Element-Text 'RequestEntryTab') -ceq 'Patient Laboratory Request') 'The request tab does not carry its designed name.'
     Assert ((Element-Text 'LetterheadClinicText') -ceq $designedClinic) 'The letterhead does not carry its designed clinic line.'
     Assert (!(Find-Id 'AppWording_app_name') -and !(Find-Id 'SuperAdminTab')) 'Laboratory staff can reach the vendor wordings.'
@@ -392,7 +498,7 @@ SELECT changes();
     $superAdmin = [pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword }
     Login $superAdmin
     Assert ((Title-Text) -ceq (Title-Of $designedApp 'Dashboard')) 'The dashboard does not title itself with the built-in names.'
-    Assert ((Element-Text 'AdminHeaderText') -ceq $designedAdminHeader) 'The administrator header is not the designed wording.'
+    Assert ((Element-Text 'AdminHeaderText') -ceq 'Laboratory Administrator') 'The administrator header is not the built-in text.'
     Assert ((Element-Text 'AdminIdentityText').Contains($designedApp)) 'The dashboard identity line does not print the built-in application name.'
     Enter-SuperAdminPage
 
@@ -405,8 +511,23 @@ SELECT changes();
     Assert ($heading -ne $null) 'The wording card has no heading of its own.'
     Show-Control $heading
     Assert ($heading.Current.BoundingRectangle.Height -gt 0) 'The heading of the wording card never comes into view.'
-    Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and app bar') -and (Find-Name 'Application name and window titles')) `
+    Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and title bar of the laboratory entry page') -and (Find-Name 'Window titles')) `
         'The wording card is missing one of its three groups.'
+    # Both halves of the title bar of the entry window stand under the header of that page, before the other titles.
+    $rows = Row-Order @('AppWording_login_brandFirst', 'AppWording_header_entryRole', 'AppWording_title_entry', 'AppWording_app_name', 'AppWording_title_login')
+    Assert ($rows['AppWording_header_entryRole'] -gt $rows['AppWording_login_brandFirst'] -and
+        $rows['AppWording_title_entry'] -gt $rows['AppWording_header_entryRole'] -and
+        $rows['AppWording_app_name'] -gt $rows['AppWording_title_entry'] -and
+        $rows['AppWording_title_login'] -gt $rows['AppWording_app_name']) `
+        "The title bar wordings of the entry window do not print under its header: $($rows['AppWording_header_entryRole']) $($rows['AppWording_title_entry']) $($rows['AppWording_app_name']) $($rows['AppWording_title_login'])"
+    # The standing controls of the face are not wordings the vendor may rename, so the card offers them no row at all.
+    foreach ($retired in $retiredWordings) {
+        Assert (!(Find-Id ('AppWording_' + ($retired -replace '\.', '_')))) "The manager renames a standing control: $retired"
+        Assert (!(Find-Id ('AppWordingStyle_' + ($retired -replace '\.', '_')))) "The manager restyles a standing control: $retired"
+    }
+    foreach ($row in $retiredRows) {
+        Assert (!(Find-NameLike ($row + '*'))) "The manager still names a standing control: $row"
+    }
     Assert ((Get-AppWording $appNameKey) -ceq $designedApp) 'The manager does not start from the name the application was built with.'
     Assert ((Get-AppWording $brandKey) -ceq $designedBrand) 'A login wording is missing from the manager.'
     Assert ((Get-AppWording $roleKey) -ceq $designedRole) 'A header wording is missing from the manager.'
@@ -424,20 +545,19 @@ SELECT changes();
     Assert ((App-Stored-Count) -eq 0) 'Saving the request card renamed an application wording.'
     Write-Output 'PASS The request card saves and reports on its own while the wording card stays silent.'
 
-    # Five wordings of the workstation are renamed at once, and the card says what it saved.
+    # Four wordings of the workstation are renamed at once, and the card says what it saved.
     Set-AppWording $brandKey $renamedBrand
     Set-AppWording $appNameKey $renamedApp
     Set-AppWording $roleKey $renamedRole
-    Set-AppWording $entriesTabKey $renamedEntriesTab
     Set-AppWording $entryTitleKey $renamedEntryTitle
     [void](Wait-For { (Find-Id 'SaveAppWordingsButton').Current.IsEnabled } 'the save action to wake' 20)
     Assert ((Find-Id 'AppWordingReset_app_name').Current.IsEnabled) 'A staged rename cannot be reset.'
     Assert ((Request-Stored-Count) -eq 1) 'Staging an application rename changed a request page row.'
     Invoke-Id 'SaveAppWordingsButton'
-    $saved = Wait-AppStatus '5 wordings were saved*' 'the card to report five saved wordings'
+    $saved = Wait-AppStatus '4 wordings were saved*' 'the card to report four saved wordings'
     Assert ($saved -clike '*A window that opens after this shows them*') "The save notice does not say when the windows change: $saved"
     Assert ((Request-Status) -ceq $requestNotice) 'Saving the wordings rewrote the notice of the request card.'
-    Assert ((App-Stored-Count) -eq 5 -and (Request-Stored-Count) -eq 1) 'Each renamed wording stores its own settings row.'
+    Assert ((App-Stored-Count) -eq 4 -and (Request-Stored-Count) -eq 1) 'Each renamed wording stores its own settings row.'
     Assert ((Audit-Count 'ApplicationWordingsUpdated') -eq 1) 'A save of the wordings is not audited once.'
     $audit = [string](Invoke-OwnedSql "SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingsUpdated' ORDER BY Id DESC LIMIT 1;")
     Assert ($audit -clike ('*' + $renamedApp + '*')) "The audit line does not name the new application name: $audit"
@@ -447,7 +567,49 @@ SELECT changes();
     if (!$caption) { Dump-Names }
     Assert ($caption -ne $null) 'A renamed wording stops telling the card what it was built with.'
     Save-Shot '02-wording-card-renamed.png'
-    Write-Output 'PASS The vendor account saves five window wordings in one audited change.'
+    Write-Output 'PASS The vendor account saves four window wordings in one audited change.'
+
+    # The same card gives one wording the typography of the printed sheet. A wording that prints only in a native
+    # window title bar is offered no typography action, because no text of the application carries it.
+    Assert ((Find-Id ('AppWordingStyle_' + ($brandKey -replace '\.','_'))) -ne $null) 'A restylable wording has no typography action.'
+    Assert ((Find-Id 'AppWordingStyle_title_entry') -eq $null) 'A window title is offered a typography it cannot print.'
+    Assert ((Find-NameLike 'A wording that prints in a window title bar*') -ne $null) 'The card never says which wordings keep their own typeface.'
+    Assert ((Style-Stored-Count) -eq 0) 'A typography was chosen before anyone asked for one.'
+    Open-Style-Dialog $brandKey
+    Assert ((Combo-Choice 'WordingStyleFontCombo') -clike '*printed*' ) 'A wording with no chosen typography does not start as printed.'
+    Assert ((Toggle-State (Find-Id 'WordingStyleBoldCheck')) -eq [Windows.Automation.ToggleState]::Indeterminate) 'Bold does not start on the design of the application.'
+    Select-Combo 'WordingStyleFontCombo' $styledFont
+    Select-Combo 'WordingStyleSizeCombo' $styledSize
+    Set-Check 'WordingStyleBoldCheck' 'On'
+    Select-Combo 'WordingStyleColourCombo' $styledColour
+    $sample = Text-Font 'WordingStyleSampleText'
+    Assert ($sample.Family -ceq $styledFont) "The sample of the dialog does not print the chosen family: $($sample.Family)"
+    Assert ($sample.Weight -eq 700) "The sample of the dialog does not print the chosen weight: $($sample.Weight)"
+    Save-Shot '06-style-dialog-chosen.png'
+    Close-Style-Dialog 'Apply'
+    $styled = Wait-AppStatus ($brandRow + ' prints in its chosen typography*') 'the card to report the chosen typography'
+    Assert ($styled -clike '*A window that opens after this shows it*') "The typography notice does not say when the window changes: $styled"
+    Assert ((Style-Stored-Count) -eq 1) 'A chosen typography is not stored in its own row.'
+    Assert ((Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($stylePrefix + $brandKey)}) -ceq $styledRow) `
+        'The stored typography is not what was chosen in the dialog.'
+    Assert ((Audit-Count 'ApplicationWordingStyled') -eq 1) 'A chosen typography is not audited once.'
+    $styledAudit = [string](Invoke-OwnedSql "SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingStyled' ORDER BY Id DESC LIMIT 1;")
+    Assert ($styledAudit -clike ($brandRow + '*') -and $styledAudit -clike '*Georgia*' -and $styledAudit -clike '*9.5pt*') `
+        "The audit line does not say what was chosen: $styledAudit"
+    Assert ($styledAudit -clike '*was the typography the application was built with*') "The audit line does not say what stood before: $styledAudit"
+    Assert ((App-Stored-Count) -eq 4) 'Choosing a typography renamed a wording.'
+    Assert ((Request-Stored-Count) -eq 1) 'Choosing a typography reached the request page.'
+    # The header of the entry page is styled the same way, so the typography is not a thing of the login page alone.
+    Open-Style-Dialog $roleKey
+    Select-Combo 'WordingStyleFontCombo' 'Verdana'
+    Set-Check 'WordingStyleItalicCheck' 'On'
+    Close-Style-Dialog 'Apply'
+    [void](Wait-AppStatus ($roleRow + ' prints in its chosen typography*') 'the card to report the second typography')
+    Assert ((Style-Stored-Count) -eq 2) 'A second chosen typography did not get its own row.'
+    Assert ((Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($stylePrefix + $roleKey)}) -ceq 'font=Verdana;italic=1') `
+        'The second typography was not stored the way it was chosen.'
+    Assert ((Audit-Count 'ApplicationWordingStyled') -eq 2) 'Each chosen typography is audited on its own.'
+    Write-Output 'PASS The vendor account gives one wording the font, size, weight and colour of the printed sheet.'
 
     # A window that was already open keeps its title, because the rename reaches the windows that open after it.
     Assert ((Title-Text) -ceq (Title-Of $designedApp 'Dashboard')) 'An open dashboard retitled itself mid session.'
@@ -456,6 +618,12 @@ SELECT changes();
     Sign-Out 'AdminSignOutButton'
     Assert ((Title-Text) -ceq (Title-Of $renamedApp 'Login')) 'The reopened login window did not take the renamed application name.'
     Assert ((Element-Text 'LoginBrandFirstText') -ceq $renamedBrand) 'The login brand line kept its designed wording.'
+    $brandStyled = Text-Font 'LoginBrandFirstText'
+    Assert ($brandStyled.Family -ceq $styledFont) "The login page does not print the chosen family: $($brandStyled.Family)"
+    Assert ($brandStyled.Weight -eq 700) "The login page does not print the chosen weight: $($brandStyled.Weight)"
+    Assert ((Near $brandStyled.Size 12.6667 0.2) -or (Near $brandStyled.Size 9.5 0.2)) `
+        "The login page does not print the chosen size: $($brandStyled.Size)"
+    Assert ($brandStyled.Height -lt $brandDesigned.Height) 'The renamed brand line did not shrink to the chosen size.'
     Assert ((Element-Text 'LoginBrandSecondText') -ceq 'RHU Clinical Laboratory') 'A rename of one brand line moved the other.'
     Assert ((Element-Text 'PasswordLabelText') -ceq 'Password') 'An untouched login wording lost its designed text.'
     Save-Shot '03-login-renamed.png'
@@ -464,26 +632,29 @@ SELECT changes();
     Login $staff 'SignOutButton'
     Assert ((Title-Text) -ceq (Title-Of $renamedApp $renamedEntryTitle)) 'The entry window title did not take the renamed module.'
     Assert ((Element-Text 'EntryRoleHeaderText') -ceq $renamedRole) 'The entry header was not renamed for the staff who encodes.'
-    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $renamedEntriesTab) 'The entries tab was not renamed on the app bar.'
+    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'A standing control of the app bar was renamed.'
+    $headerFont = Text-Font 'EntryRoleHeaderText'
+    Assert ($headerFont.Family -ceq 'Verdana') "The entry header does not print the chosen family: $($headerFont.Family)"
+    Assert ((Text-Font 'LaboratoryEntriesTab').Family -cne 'Verdana') 'A chosen typography painted over a control nobody styles.'
     Assert ((Element-Text 'PatientInformationBandText') -ceq 'PATIENT INFORMATION') 'An untouched section band lost its designed wording.'
-    Assert ((Element-Text 'SignOutButton') -ceq 'Sign Out') 'A renamed app bar changed a button nobody renamed.'
+    Assert ((Element-Text 'SignOutButton') -ceq 'Sign Out') 'A renamed header changed a button nobody renamed.'
     Assert ((Element-Text 'RequestEntryTab') -ceq $renamedClinicTab) 'A renamed window took the request page rename with it.'
     Assert ((Element-Text 'LetterheadClinicText') -ceq $designedClinic) 'The request page letterhead changed without a rename.'
     Save-Shot '04-entry-renamed.png'
-    Write-Output 'PASS The renamed header, app bar and window title reach the staff session that follows.'
+    Write-Output 'PASS The renamed header and window title reach the staff session that follows.'
     Sign-Out 'SignOutButton'
 
     Login $superAdmin
     Assert ((Title-Text) -ceq (Title-Of $renamedApp 'Dashboard')) 'The reopened dashboard did not take the renamed application name.'
     Assert ((Element-Text 'AdminIdentityText').Contains($renamedApp)) 'The dashboard identity line did not follow the renamed application name.'
-    Assert ((Element-Text 'AdminHeaderText') -ceq $designedAdminHeader) 'A rename of the application name moved the administrator header.'
+    Assert ((Element-Text 'AdminHeaderText') -ceq 'Laboratory Administrator') 'A rename of the application name moved the administrator header.'
     Enter-SuperAdminPage
 
     # One title goes back on its own, and only its own row leaves the settings table.
     Invoke-Id 'AppWordingReset_title_entry'
-    $reset = Wait-AppStatus 'Laboratory entry window prints the wording the application was built with again*' 'one title to return'
-    Assert ($reset -clike '*Laboratory entry window*') "The reset notice does not name the wording: $reset"
-    Assert ((App-Stored-Count) -eq 4) 'Resetting one wording left more than one row behind.'
+    $reset = Wait-AppStatus 'Title bar of the laboratory entry window prints the wording the application was built with again*' 'one title to return'
+    Assert ($reset -clike '*Title bar of the laboratory entry window*') "The reset notice does not name the wording: $reset"
+    Assert ((App-Stored-Count) -eq 3) 'Resetting one wording left more than one row behind.'
     Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($appPrefix + $entryTitleKey)}) -eq 0) `
         'The reset wording kept its settings row.'
     Assert ((Get-AppWording $entryTitleKey) -ceq $designedEntryTitle) 'The manager still shows the reset title.'
@@ -493,8 +664,8 @@ SELECT changes();
 
     # Reset All empties the application wordings and cannot reach the request page rows.
     Invoke-Id 'ResetAppWordingsButton'
-    $all = Wait-AppStatus '4 wordings print the wording the application was built with again*' 'every wording to return'
-    Assert ($all -clike '*4 wordings*') "Reset All did not count the renamed wordings: $all"
+    $all = Wait-AppStatus '3 wordings print the wording the application was built with again*' 'every wording to return'
+    Assert ($all -clike '*3 wordings*') "Reset All did not count the renamed wordings: $all"
     Assert ((App-Stored-Count) -eq 0) 'Reset All left an application wording row behind.'
     Assert ((Request-Stored-Count) -eq 1) 'Reset All of the application wordings emptied the request page.'
     Assert ((Get-RequestWording 'page.title') -ceq $renamedClinicTab) 'The request card forgot its rename.'
@@ -503,13 +674,50 @@ SELECT changes();
     Assert ((Audit-Count 'ApplicationWordingsReset') -eq 1) 'Reset All is not audited once.'
     Write-Output 'PASS Reset All returns every application wording and leaves the request page rename standing.'
 
+    # A reset of the names puts the words back and leaves the chosen typography standing, because the two are kept in
+    # their own rows. The dialog reads back what stands, and its own button is what takes the typography away again.
+    Assert ((App-Stored-Count) -eq 0 -and (Style-Stored-Count) -eq 2) 'Reset All of the names took a chosen typography with it.'
+    Open-Style-Dialog $brandKey
+    Assert ((Combo-Choice 'WordingStyleFontCombo') -ceq $styledFont) 'The dialog forgets the family that stands.'
+    Assert ((Combo-Choice 'WordingStyleSizeCombo') -ceq $styledSize) 'The dialog forgets the size that stands.'
+    Assert ((Combo-Choice 'WordingStyleColourCombo') -ceq $styledColour) 'The dialog forgets the colour that stands.'
+    Assert ((Toggle-State (Find-Id 'WordingStyleBoldCheck')) -eq [Windows.Automation.ToggleState]::On) 'The dialog forgets the weight that stands.'
+    Assert ((Toggle-State (Find-Id 'WordingStyleItalicCheck')) -eq [Windows.Automation.ToggleState]::Indeterminate) `
+        'A property nobody chose does not read as the design of the application.'
+    Assert ((Element-Text 'WordingStyleSampleText') -clike ($designedBrand + '*') `
+        -and (Element-Text 'WordingStyleSampleText') -cnotlike ('*' + $renamedBrand + '*')) `
+        'The dialog still samples a wording that was put back.'
+    Close-Style-Dialog 'Clear style'
+    $cleared = Wait-AppStatus ($brandRow + ' prints with the typography the application was built with*') 'the card to report the cleared typography'
+    Assert ($cleared -clike ($brandRow + '*') -and $cleared -cnotlike ('*' + $renamedBrand + '*')) "The notice speaks of something else: $cleared"
+    Assert ((Style-Stored-Count) -eq 1) 'Clearing one typography took the row of another with it.'
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($stylePrefix + $roleKey)}) -eq 1) `
+        'The typography that was left standing is not the one the card kept.'
+    Assert ((Audit-Count 'ApplicationWordingStyleCleared') -eq 1) 'A cleared typography is not audited once.'
+    Assert ((Audit-Count 'ApplicationWordingsReset') -eq 1 -and (Audit-Count 'ApplicationWordingStyled') -eq 2) `
+        'Clearing a typography audited something else with it.'
+    Assert ((App-Stored-Count) -eq 0 -and (Request-Stored-Count) -eq 1) 'Clearing a typography touched a wording row.'
+    # Taking the last typography away empties its own namespace without disturbing the renamed request page.
+    Open-Style-Dialog $roleKey
+    Close-Style-Dialog 'Clear style'
+    [void](Wait-AppStatus ($roleRow + ' prints with the typography the application was built with*') 'the card to report the second clearing')
+    Assert ((Style-Stored-Count) -eq 0) 'Clearing every typography left a row behind.'
+    Assert ((Audit-Count 'ApplicationWordingStyleCleared') -eq 2) 'Each cleared typography is audited on its own.'
+    Save-Shot '07-style-cleared.png'
+    Write-Output 'PASS The typography stands on its own row and is taken away without touching a name.'
+
     Sign-Out 'AdminSignOutButton'
     Assert ((Title-Text) -ceq (Title-Of $designedApp 'Login')) 'The login page did not return to its built-in title.'
     Assert ((Element-Text 'LoginBrandFirstText') -ceq $designedBrand) 'The login page kept a renamed brand line after Reset All.'
+    $brandCleared = Text-Font 'LoginBrandFirstText'
+    Assert ($brandCleared.Family -cne $styledFont) 'A cleared typography still paints the login page.'
+    Assert ($brandCleared.Weight -eq $brandDesigned.Weight) 'A cleared typography left the chosen weight behind.'
+    Assert ($brandCleared.Height -gt $brandStyled.Height) 'A cleared typography left the chosen size behind.'
     Login $staff 'SignOutButton'
     Assert ((Title-Text) -ceq (Title-Of $designedApp $designedEntryTitle)) 'The entry window kept a renamed title after Reset All.'
     Assert ((Element-Text 'EntryRoleHeaderText') -ceq $designedRole) 'The entry header kept a rename after Reset All.'
-    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'The entries tab kept a rename after Reset All.'
+    Assert ((Text-Font 'EntryRoleHeaderText').Family -cne 'Verdana') 'A cleared typography still paints the entry header.'
+    Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'A standing control of the app bar prints a renamed text.'
     Assert ((Element-Text 'RequestEntryTab') -ceq $renamedClinicTab) 'Reset All of the wordings undid the request page rename.'
     Assert ((Element-Text 'LetterheadClinicText') -ceq $designedClinic) 'The request page letterhead changed during the resets.'
     Save-Shot '05-reset-designed.png'

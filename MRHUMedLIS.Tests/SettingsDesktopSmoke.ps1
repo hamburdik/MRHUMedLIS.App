@@ -312,7 +312,7 @@ function Check-StaffAccount($username, $loginPassword) {
     Focus-Control $entries
     $entries.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     [void](Wait-For { $c = Find-Id 'EntriesStatusText'; $c -and !$c.Current.IsOffscreen -and $c.Current.Name -eq 'Ready' } 'laboratory entries ready')
-    foreach ($id in @('SettingsTab', 'SuperAdminTab', 'AdministrationButton', 'EditEntrySearchInput', 'ExportLaboratoryButton', 'DeleteUserButton', 'RemoveLicenseButton')) {
+    foreach ($id in @('SettingsTab', 'SuperAdminTab', 'WorkstationLicenseTab', 'AdministrationButton', 'EditEntrySearchInput', 'ExportLaboratoryButton', 'DeleteUserButton', 'RemoveLicenseButton')) {
         Assert (!(Find-Id $id)) "Settings control $id reached the laboratory window for $username."
     }
     Capture ("settings-hidden-$username.png")
@@ -339,8 +339,8 @@ function Check-SharedSettings($username, $loginPassword) {
     foreach ($id in @('DeleteUserButton', 'DeleteEntryButton', 'DeleteUserSearchInput', 'DeleteEntrySearchInput')) {
         Assert (!(Find-Id $id)) "Settings control $id reached the deletion section for $username."
     }
-    # The license readouts, the key generator and the super.admin tab itself never reach another account.
-    foreach ($id in @('SuperAdminTab', 'AboutVersionText', 'AboutProductIdText', 'AboutComputerNameText', 'AboutDeviceIdText',
+    # The license readouts, the key generator and both vendor tabs never reach another account.
+    foreach ($id in @('SuperAdminTab', 'WorkstationLicenseTab', 'AboutVersionText', 'AboutProductIdText', 'AboutComputerNameText', 'AboutDeviceIdText',
         'AboutLicenseStatusText', 'AboutRemainingDaysText', 'AboutLicenseTermText', 'LicenseDeviceIdInput', 'LicenseProductIdInput',
         'LicenseDaysInput', 'LicenseHashTextPreview', 'GeneratedLicenseKeyText', 'GenerateLicenseKeyButton', 'CopyLicenseKeyButton',
         'CopyDeviceIdButton', 'OpenActivationButton', 'RemoveLicenseButton')) {
@@ -681,15 +681,17 @@ function Assert-SavedValues($expected) {
         }
     }
 }
-function Enter-SuperAdminPage {
-    # The license page belongs to super.admin alone, so the scenario signs out of whatever session is open first.
+function Enter-LicensePage {
+    # The license tab belongs to super.admin alone, so the scenario signs out of whatever session is open first.
     Invoke-Id 'AdminSignOutButton'
     Login 'super.admin' $superAdminPassword
-    [void](Wait-For { $t = Find-Id 'SuperAdminTab'; $t -and !$t.Current.IsOffscreen } 'super.admin tab')
-    Tab 'SuperAdminTab'; Ready
+    [void](Wait-For { $t = Find-Id 'WorkstationLicenseTab'; $t -and !$t.Current.IsOffscreen } 'workstation license tab')
+    Tab 'WorkstationLicenseTab'; Ready
+    # Both vendor tabs stand on the same account gate, so opening one proves the other stayed offered too.
+    Assert ([bool](Find-Id 'SuperAdminTab')) 'The wording tab is hidden from the account that sees the license tab.'
 }
 function Invoke-LicensingScenario {
-    # Workstation licensing end to end on the super.admin page: the About panel, the Device ID + Product ID + validity
+    # Workstation licensing end to end on its own vendor tab: the About panel, the Device ID + Product ID + validity
     # generator, the machine-bound activation and renewal through the license window, and the super.admin-only override.
     $deviceId = (Find-Id 'AboutDeviceIdText').Current.Name
     Assert ($deviceId -cmatch '^([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}|MRHU-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4})$') "About shows no machine Device ID: $deviceId"
@@ -716,7 +718,7 @@ function Invoke-LicensingScenario {
     Assert (!(Find-Id 'LicenseHashTextText')) 'The operator window must not show the text to hash.'
     Assert (!(Find-Id 'CopyHashTextButton')) 'The operator window must not offer to copy the text to hash.'
     Assert (!(Find-Id 'CopyDeviceIdButton')) 'The operator window must not offer to copy the Device ID.'
-    # Nothing readable in this window may teach the operator how a key is built; the recipe stays on the super.admin page.
+    # Nothing readable in this window may teach the operator how a key is built; the recipe stays on the vendor tab.
     $revealed = @(Controls ([Windows.Automation.ControlType]::Text) | Where-Object { $_.Current.Name -match 'BCrypt|cost 14|\$2[aby]\$|Rounds' } | ForEach-Object { $_.Current.Name })
     Assert ($revealed.Count -eq 0) "The operator window reveals the key recipe: $($revealed -join ' / ')"
     Capture 'license-window.png'
@@ -760,8 +762,8 @@ function Invoke-LicensingScenario {
     if (-not ($renewed.Contains($renewal) -and $renewed.Contains('"Days":45'))) { throw 'The renewal did not store its own term.' }
     $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
     Use-Window 'AdminSignOutButton'; Ready
-    Tab 'UsersTab'; Tab 'SuperAdminTab'
-    Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Active') 'The super.admin page did not reload the activated license.'
+    Tab 'UsersTab'; Tab 'WorkstationLicenseTab'
+    Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Active') 'The license tab did not reload the activated license.'
     Invoke-Id 'RemoveLicenseButton'
     [void](Wait-For { Find-Id 'DeletionConfirmInput' } 'license removal confirmation')
     if ((Find-Name 'Remove License').Current.IsEnabled) { throw 'Removal is enabled before typed confirmation.' }
@@ -775,15 +777,15 @@ function Invoke-LicensingScenario {
     Invoke-Name 'Remove License'; Ready
     if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';") -ne 0) { throw 'The super.admin override left the license sealed.' }
     if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action='Workstation license removed' AND ActorUserId=@id;" @{id=$superAdminId}) -ne 1) { throw 'The super.admin override is not audited.' }
-    Tab 'UsersTab'; Tab 'SuperAdminTab'
+    Tab 'UsersTab'; Tab 'WorkstationLicenseTab'
     Assert ((Find-Id 'AboutLicenseStatusText').Current.Name -ceq 'Trial Period') 'The override did not return this workstation to the trial clock.'
-    # The demonstration clock belongs to this workstation: 180 days from the first launch recorded beside the database.
+    # The demonstration clock belongs to this workstation: seven months from the first launch recorded beside the database.
     $marker = Join-Path $dataDirectory 'license-trial.txt'
     Assert (Test-Path -LiteralPath $marker) 'The first launch date is not recorded on this workstation.'
     $stamped = ([string](Get-Content -LiteralPath $marker -Raw)).Trim()
-    $trialEnds = ([datetime]::ParseExact($stamped, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)).Date.AddDays(180)
+    $trialEnds = ([datetime]::ParseExact($stamped, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)).Date.AddDays(213)
     $trialEndsText = 'Trial ends ' + $trialEnds.ToString('yyyy-MM-dd')
-    Assert ((Find-Id 'AboutLicenseTermText').Current.Name -ceq $trialEndsText) 'The super.admin page does not show the 180-day trial ending.'
+    Assert ((Find-Id 'AboutLicenseTermText').Current.Name -ceq $trialEndsText) 'The license tab does not show the seven-month trial ending.'
     $trialDays = ($trialEnds - [datetime]::Today).Days
     $shownTrial = (Find-Id 'AboutRemainingDaysText').Current.Name
     Assert ($shownTrial -ceq "$trialDays days") "The trial clock shows $shownTrial, not $trialDays days."
@@ -895,13 +897,13 @@ SELECT changes();
     Login 'mrhu.superuser' $superuserPassword
     $password = $superuserPassword = $hash = $null
     Assert ((Find-Id 'SettingsTab') -and !(Find-Id 'SettingsTab').Current.IsOffscreen) 'Seeded mrhu.superuser cannot see Settings.'
-    Assert (!(Find-Id 'SuperAdminTab')) 'Seeded mrhu.superuser must not see the super.admin tab.'
+    Assert (!(Find-Id 'SuperAdminTab') -and !(Find-Id 'WorkstationLicenseTab')) 'Seeded mrhu.superuser must not see a vendor tab.'
     Tab 'SettingsTab'
     Capture 'settings-overview.png'
     if ($OnlyLicensing) {
         # Licensing needs only the super.admin session and its own page, so it can be exercised without the
         # unrelated correction, report-preview and deletion phases that follow it in the full run.
-        Enter-SuperAdminPage
+        Enter-LicensePage
         Invoke-LicensingScenario
         Invoke-Id 'AdminSignOutButton'
         Use-Window 'LoginButton'
@@ -1186,7 +1188,7 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Scroll-To 'ResetPdfFolderButton'
     Invoke-Id 'ResetPdfFolderButton'; Ready
     if ((Get-Text 'PdfFolderText') -ne $oldFolder) { throw 'Desktop default was not restored.' }
-    Enter-SuperAdminPage
+    Enter-LicensePage
     Invoke-LicensingScenario
     Tab 'ActivityLogTab'
     Set-Text 'ActivitySearchInput' 'settingscreator'

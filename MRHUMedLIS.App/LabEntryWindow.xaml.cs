@@ -52,25 +52,20 @@ public sealed partial class LabEntryWindow : Window
         LaboratoryEntriesSection.ReportStateChanged += (_, _) => UpdateBusyState();
         DateOfBirthInput.MaxDate = DateTimeOffset.Now;
         ApplyPatientTextFormatting();
+        BuildGeography();
         BuildLaboratoryChoices();
         ResetEntry();
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(
             AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32
-        {
-            Width = Math.Min(1400, area.WorkArea.Width),
-            Height = Math.Min(980, area.WorkArea.Height)
-        });
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
         {
+            presenter.IsMinimizable = true;
+            presenter.IsMaximizable = true;
             presenter.PreferredMinimumWidth = Math.Min(880, area.WorkArea.Width);
             presenter.PreferredMinimumHeight = Math.Min(640, area.WorkArea.Height);
+            // The signed-in page opens filling the screen, and the caption keeps its minimize and restore buttons.
+            presenter.Maximize();
         }
-        AppWindow.Move(new Windows.Graphics.PointInt32
-        {
-            X = area.WorkArea.X + (area.WorkArea.Width - AppWindow.Size.Width) / 2,
-            Y = area.WorkArea.Y + (area.WorkArea.Height - AppWindow.Size.Height) / 2
-        });
         _idleMonitor = new IdleSignOutMonitor(this, IdleSignOutMonitor.DefaultTimeout, () =>
         {
             _idleSignOutPending = true;
@@ -431,7 +426,7 @@ public sealed partial class LabEntryWindow : Window
             PatientIdHint.Text = "Select at least one laboratory request to preview its Patient ID.";
             return;
         }
-        PatientIdInput.Text = FormatPatientIdList(labs.Select(category => $"MRHU-{category.Code}-…").ToList());
+        PatientIdInput.Text = FormatPatientIdList(labs.Select(category => $"{PatientIdentifier.OrganizationPrefix}-{category.Code}-…").ToList());
         PatientIdHint.Text = labs.Count == 1
             ? "Tentative Number; the Final Unique ID is assigned on Submit Entry."
             : "Tentative Numbers, one per laboratory request; the Final Unique IDs are assigned on Submit Entry.";
@@ -463,9 +458,7 @@ public sealed partial class LabEntryWindow : Window
         PatientLastNameInput.Text = string.Empty;
         PatientSuffixInput.Text = string.Empty;
         PatientAddressInput.Text = string.Empty;
-        BarangayInput.SelectedIndex = -1;
-        BarangayInput.Text = string.Empty;
-        MunicipalityInput.SelectedItem = "Malungon";
+        ResetGeography();
         DateOfBirthInput.Date = null;
         AgeInput.Text = "—";
         SexInput.SelectedIndex = -1;
@@ -515,6 +508,9 @@ public sealed partial class LabEntryWindow : Window
     {
         if (_isClosed || IsBusy) return;
         var labs = SelectedLabs;
+        // Complete a town the caret is still on, but never let the barangay move it, so a known barangay paired with a
+        // town that does not own it is still reported by the check below rather than quietly corrected away.
+        TownChosen(ComboText(MunicipalityInput));
         var barangay = ComboText(BarangayInput);
         var municipality = ComboText(MunicipalityInput);
         var address = string.Join(", ", new[] { PatientAddressInput.Text.Trim(), barangay, municipality }.Where(part => part.Length > 0));
@@ -551,9 +547,19 @@ public sealed partial class LabEntryWindow : Window
                 await ShowMessageAsync("Check Entry", "Select at least one Patient Laboratory Request.");
                 return;
             }
-            if (barangay.Length == 0 || municipality.Length == 0)
+            if (barangay.Length == 0)
             {
-                await ShowMessageAsync("Check Entry", "Select or type the patient's Barangay and Municipality.");
+                await ShowMessageAsync("Check Entry", "Select or type the patient's Barangay.");
+                return;
+            }
+            if (municipality.Length == 0)
+            {
+                await ShowMessageAsync("Check Entry", "Select or type the patient's Municipality.");
+                return;
+            }
+            if (GeographyProblem(barangay, municipality) is string geographyProblem)
+            {
+                await ShowMessageAsync("Check Entry", geographyProblem);
                 return;
             }
             if (labs.FindIndex(category => !_specimens.ContainsKey(category.Code)) is var missing and >= 0)
@@ -856,6 +862,7 @@ public sealed partial class LabEntryWindow : Window
         PatientAddressInput.Text = draft.Address;
         RestoreEditableCombo(BarangayInput, draft.Barangay);
         RestoreEditableCombo(MunicipalityInput, draft.Municipality);
+        PairGeography();
         DateOfBirthInput.Date = draft.DateOfBirth;
         SelectComboByContent(SexInput, draft.Sex);
         if (!IsPregnancyBelowAgeLimit) SelectComboByContent(PregnancyStatusInput, draft.PregnancyStatus);

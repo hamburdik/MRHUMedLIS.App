@@ -751,6 +751,20 @@ SELECT changes();
     Assert ($null -eq (Find-Id 'Caption_label_custom_smoke-custom-field')) 'A custom field caption can be reworded in two places.'
     Assert ((Get-Value (Find-Id 'Caption_label_patient_name')) -ceq 'Name') 'A wording editor does not start on the wording the sheet prints.'
     Assert (-not (Find-Id 'CaptionReset_label_patient_name').Current.IsEnabled) 'A caption reports a renaming it was never given.'
+    # A whole group is styled on the line of the captions it covers, so its button never stands under the bar
+    # that scrolls the panel, where nobody could reach it.
+    $groupStyle = Wait-For { $c = Find-Id 'Style_label_head'; if ($c) { $c } } 'the style button of the heading group' 20
+    Show-Control $groupStyle
+    $memberStyle = Wait-For { $c = Find-Id 'Style_label_head_test'; if ($c) { $c } } 'the style button of the test heading' 20
+    $groupEdge = $groupStyle.Current.BoundingRectangle
+    $memberEdge = $memberStyle.Current.BoundingRectangle
+    Assert ([Math]::Abs($groupEdge.Right - $memberEdge.Right) -le 2) `
+        "The group's style button does not end with the buttons of the captions it covers: $groupEdge and $memberEdge."
+    $track = (Find-Id 'FieldDrawerScrollViewer').Current.BoundingRectangle
+    foreach ($edge in @($groupStyle, $memberStyle, (Find-Id 'Caption_label_head_test'))) {
+        Assert ($edge.Current.BoundingRectangle.Right -le $track.Right - 16) `
+            "$($edge.Current.AutomationId) falls under the scroll bar of the panel: $($edge.Current.BoundingRectangle) in $track."
+    }
     $captionInput = Wait-For { $c = Find-Id 'Caption_label_patient_name'; if ($c -and $c.Current.IsEnabled) { $c } } 'the name caption editor' 20
     Show-Control $captionInput
     Set-Value $captionInput $renamedCaption

@@ -27,16 +27,19 @@
                 </StackPanel>
             </Grid>
         </Border>
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10" Margin="24,16">
-            <ToggleButton x:Name="LaboratoryStatusTab" Content="Laboratory Status" Tag="Status" IsChecked="True" Click="Section_Click"/>
-            <ToggleButton x:Name="UsersTab" Content="Users" Tag="Users" Click="Section_Click"/>
-            <ToggleButton x:Name="PasswordRequestsTab" Content="Password Requests" Tag="Passwords" Click="Section_Click"/>
-            <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Laboratory" Click="Section_Click"/>
-            <ToggleButton x:Name="ActivityLogTab" Content="Activity Log" Tag="Activity" Click="Section_Click"/>
-            <ToggleButton x:Name="SettingsTab" Content="Settings" Tag="Settings" Click="Section_Click" Visibility="Collapsed"/>
-            <ToggleButton x:Name="SuperAdminTab" Content="super.admin" Tag="SuperAdmin" Click="Section_Click" Visibility="Collapsed"/>
-        </StackPanel>
-        <Grid Grid.Row="2" Margin="24,0,24,12">
+        <Border Grid.Row="1" Margin="24,16,24,0" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <ToggleButton x:Name="LaboratoryStatusTab" Content="Laboratory Status" Tag="Status" IsChecked="True" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="UsersTab" Content="Users" Tag="Users" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="PasswordRequestsTab" Content="Password Requests" Tag="Passwords" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Laboratory" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="ActivityLogTab" Content="Activity Log" Tag="Activity" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="SettingsTab" Content="Settings" Tag="Settings" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="SuperAdminTab" Content="super.admin" Tag="SuperAdmin" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="WorkstationLicenseTab" Content="Workstation License" Tag="WorkstationLicense" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="2" Margin="24,12,24,12">
             <ScrollViewer x:Name="LaboratoryStatusSection" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="14">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -140,6 +143,7 @@
             <local:LaboratoryEntriesView x:Name="LaboratorySection" Visibility="Collapsed"/>
             <local:AdministratorSettingsView x:Name="SettingsSection" Visibility="Collapsed"/>
             <local:SuperAdminView x:Name="SuperAdminSection" Visibility="Collapsed"/>
+            <local:WorkstationLicenseView x:Name="WorkstationLicenseSection" Visibility="Collapsed"/>
             <Grid x:Name="ActivitySection" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="10">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <TextBox x:Name="ActivitySearchInput" PlaceholderText="Search Actor or Action" AutomationProperties.Name="Search Activity Log" MaxLength="100"/>

@@ -11,7 +11,21 @@ public static class LabRequestService
     public static async Task<string> GetNextPatientIdAsync(string laboratoryCode, int userId) =>
         (await GetNextPatientIdsAsync([laboratoryCode], userId))[0];
 
-    // Request numbers are previewed in catalog order, the same order CreateManyAsync inserts them.
+    // One series per laboratory form, shared by every staff member. The counter table keeps the highest serial ever
+    // issued, so deleting the newest entry cannot hand its Patient ID to a later patient.
+    private const string AllocatedSerialSql = """
+        SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE LaboratoryCode = @code), 0),
+                   COALESCE((SELECT MAX(LastSerial) FROM LaboratoryRequestSerial WHERE LaboratoryCode = @code), 0)) + 1;
+        """;
+
+    private const string RecordSerialSql = """
+        INSERT INTO LaboratoryRequestSerial (LaboratoryCode, CreatedByUserId, LastSerial)
+        VALUES (@code, @userId, @serial)
+        ON CONFLICT (LaboratoryCode, CreatedByUserId) DO UPDATE SET LastSerial = excluded.LastSerial
+            WHERE LaboratoryRequestSerial.LastSerial < excluded.LastSerial;
+        """;
+
+    // Each laboratory form keeps its own serial, so previewing one form never depends on the others in the batch.
     public static async Task<IReadOnlyList<string>> GetNextPatientIdsAsync(IReadOnlyList<string> laboratoryCodes, int userId)
     {
         if (laboratoryCodes.Count == 0 || laboratoryCodes.Distinct().Count() != laboratoryCodes.Count ||
@@ -20,37 +34,37 @@ public static class LabRequestService
         using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
         await connection.OpenAsync();
         using var transaction = connection.BeginTransaction(deferred: true);
-        using var command = new SqliteCommand("""
-            SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'laboratoryrequest'), 0) + 1
+        using (var authorize = new SqliteCommand("""
+            SELECT 1
             FROM Users AS u
             INNER JOIN Roles AS r ON r.RoleId = u.RoleId
             WHERE u.Id = @userId AND u.AccountStatus = 'Active'
                 AND r.RoleName IN ('Medical Laboratory Scientist(MLS)/Medical Technologist(MT)', 'Superuser');
-            """, connection, transaction);
-        command.Parameters.Add("@userId", SqliteType.Integer).Value = userId;
-        var nextEntry = await command.ExecuteScalarAsync();
-        if (nextEntry is null or DBNull)
-            throw new InvalidOperationException("The creating account must be an active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) or Superuser account.");
-        var nextEntryId = Convert.ToInt32(nextEntry);
-        using var maxSerial = new SqliteCommand("SELECT COALESCE(MAX(SerialNumber), 0) FROM laboratoryrequest WHERE LaboratoryCode = @code;", connection, transaction);
-        maxSerial.Parameters.Add("@code", SqliteType.Text);
+            """, connection, transaction))
+        {
+            authorize.Parameters.Add("@userId", SqliteType.Integer).Value = userId;
+            if (await authorize.ExecuteScalarAsync() is null or DBNull)
+                throw new InvalidOperationException("The creating account must be an active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) or Superuser account.");
+        }
+        using var nextSerial = new SqliteCommand(AllocatedSerialSql, connection, transaction);
+        nextSerial.Parameters.Add("@code", SqliteType.Text);
         using var collision = new SqliteCommand("SELECT COUNT(*) FROM laboratoryrequest WHERE PatientId = @patientId;", connection, transaction);
         collision.Parameters.Add("@patientId", SqliteType.Text);
-        var order = LaboratoryCategory.All.Select(category => category.Code).ToList();
-        var catalogOrder = laboratoryCodes.OrderBy(order.IndexOf).ToList();
         var previews = new List<string>(laboratoryCodes.Count);
         foreach (var code in laboratoryCodes)
         {
-            var offset = catalogOrder.IndexOf(code);
-            maxSerial.Parameters["@code"].Value = code;
-            var serial = Convert.ToInt64(await maxSerial.ExecuteScalarAsync());
+            nextSerial.Parameters["@code"].Value = code;
+            var serial = Convert.ToInt64(await nextSerial.ExecuteScalarAsync());
             while (true)
             {
-                var candidate = FormatPatientId(code, checked(nextEntryId + offset), checked(++serial));
+                var candidate = PatientIdentifier.Format(code, serial, AppConfig.PatientIdKey);
                 collision.Parameters["@patientId"].Value = candidate;
-                if (Convert.ToInt32(await collision.ExecuteScalarAsync()) != 0) continue;
-                previews.Add(candidate);
-                break;
+                if (Convert.ToInt32(await collision.ExecuteScalarAsync()) == 0)
+                {
+                    previews.Add(candidate);
+                    break;
+                }
+                serial = checked(serial + 1);
             }
         }
         await transaction.CommitAsync();
@@ -127,14 +141,25 @@ public static class LabRequestService
         if (existing is not null) return existing;
 
         long serial;
-        using (var number = new SqliteCommand("""
-            SELECT COALESCE(MAX(SerialNumber), 0) + 1
-            FROM laboratoryrequest WHERE LaboratoryCode = @code;
-            """, connection, transaction))
+        using (var number = new SqliteCommand(AllocatedSerialSql, connection, transaction))
         {
-            // One series per laboratory form, shared by every staff member.
             number.Parameters.Add("@code", SqliteType.Text).Value = request.LaboratoryCode;
             serial = Convert.ToInt64(await number.ExecuteScalarAsync());
+        }
+        // The identifier is only the encoded serial, so it is settled before the row exists and never needs a placeholder.
+        string patientId;
+        using (var collision = new SqliteCommand("""
+            SELECT COUNT(*) FROM laboratoryrequest WHERE PatientId = @patientId;
+            """, connection, transaction))
+        {
+            collision.Parameters.Add("@patientId", SqliteType.Text);
+            while (true)
+            {
+                patientId = PatientIdentifier.Format(request.LaboratoryCode, serial, AppConfig.PatientIdKey);
+                collision.Parameters["@patientId"].Value = patientId;
+                if (Convert.ToInt32(await collision.ExecuteScalarAsync()) == 0) break;
+                serial = checked(serial + 1);
+            }
         }
         int entryId;
         using (var command = new SqliteCommand("""
@@ -142,11 +167,12 @@ public static class LabRequestService
                 (PatientId, PatientName, FirstName, MiddleName, LastName, Suffix, LaboratoryCode, SerialNumber,
                  PatientAddress, DateOfBirth, Sex, PregnancyStatus, CivilStatus, PhysicianId, DateTimeReceived,
                  DateTimeReleased, Specimen, CreatedByUserId, SubmissionId, PayloadHash)
-            VALUES ('PENDING-' || @submissionId, @patientName, @first, @middle, @last, @suffix, @code, @serial,
+            VALUES (@patientId, @patientName, @first, @middle, @last, @suffix, @code, @serial,
                     @address, @dob, @sex, @pregnancyStatus, @civilStatus, @physicianId, @received, NULL, @specimen, @userId, @submissionId, @payloadHash)
             RETURNING EntryId;
             """, connection, transaction))
         {
+            command.Parameters.Add("@patientId", SqliteType.Text).Value = patientId;
             command.Parameters.Add("@patientName", SqliteType.Text).Value = request.PatientName;
             command.Parameters.Add("@first", SqliteType.Text).Value = request.FirstName.Trim();
             command.Parameters.Add("@middle", SqliteType.Text).Value = request.MiddleName?.Trim() ?? string.Empty;
@@ -167,29 +193,12 @@ public static class LabRequestService
             command.Parameters.Add("@payloadHash", SqliteType.Text).Value = payloadHash;
             entryId = Convert.ToInt32(await command.ExecuteScalarAsync());
         }
-        // The Patient ID embeds the Laboratory Request Number, which exists only after the insert.
-        string patientId;
-        using (var collision = new SqliteCommand("""
-            SELECT COUNT(*) FROM laboratoryrequest WHERE PatientId = @patientId;
-            """, connection, transaction))
+        using (var record = new SqliteCommand(RecordSerialSql, connection, transaction))
         {
-            collision.Parameters.Add("@patientId", SqliteType.Text);
-            while (true)
-            {
-                patientId = FormatPatientId(request.LaboratoryCode, entryId, serial);
-                collision.Parameters["@patientId"].Value = patientId;
-                if (Convert.ToInt32(await collision.ExecuteScalarAsync()) == 0) break;
-                serial = checked(serial + 1);
-            }
-        }
-        using (var assign = new SqliteCommand("""
-            UPDATE laboratoryrequest SET PatientId = @patientId, SerialNumber = @serial WHERE EntryId = @entryId;
-            """, connection, transaction))
-        {
-            assign.Parameters.Add("@patientId", SqliteType.Text).Value = patientId;
-            assign.Parameters.Add("@serial", SqliteType.Integer).Value = serial;
-            assign.Parameters.Add("@entryId", SqliteType.Integer).Value = entryId;
-            await assign.ExecuteNonQueryAsync();
+            record.Parameters.Add("@code", SqliteType.Text).Value = request.LaboratoryCode;
+            record.Parameters.Add("@userId", SqliteType.Integer).Value = request.CreatedByUserId;
+            record.Parameters.Add("@serial", SqliteType.Integer).Value = serial;
+            await record.ExecuteNonQueryAsync();
         }
         using (var result = new SqliteCommand("""
             INSERT INTO LaboratoryRequestResult
@@ -231,7 +240,4 @@ public static class LabRequestService
     }
 
     public static string FormatRequestNumber(int entryId) => entryId.ToString("D5", CultureInfo.InvariantCulture);
-
-    private static string FormatPatientId(string code, int entryId, long serial) =>
-        $"MRHU-{code}-{FormatRequestNumber(entryId)}-{serial.ToString("D5", CultureInfo.InvariantCulture)}";
 }

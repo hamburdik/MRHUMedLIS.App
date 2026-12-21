@@ -143,7 +143,10 @@ public static class DeletionWorkflowTests
             Execute(connection, "INSERT INTO ActivityLog (ActorUserId,ActorUsername,Action,TargetUserId,EntryId,Details) VALUES (@id,@name,'Recovery history',@id,@entry,'Keep original activity');",
                 ("@id", user.Id), ("@name", user.Username), ("@entry", entry.EntryId));
         }
-        Execute(connection, "INSERT INTO LaboratoryRequestSerial VALUES ('LABCLCH',@id,99);", ("@id", creator.Id));
+        Execute(connection, """
+            INSERT INTO LaboratoryRequestSerial VALUES ('LABCLCH',@id,99)
+            ON CONFLICT (LaboratoryCode, CreatedByUserId) DO UPDATE SET LastSerial = excluded.LastSerial;
+            """, ("@id", creator.Id));
         var lab = LaboratorySnapshot(connection);
         var summaries = new Dictionary<LaboratoryEntryGrouping, string>();
         foreach (var grouping in Enum.GetValues<LaboratoryEntryGrouping>())
@@ -385,7 +388,10 @@ public static class DeletionWorkflowTests
         await SaveSignatoriesAsync(admin.Id, entry.EntryId,
             [new() { Role = LabSignatory.Examiner, UserId = creator.Id, Name = "fixture", Signature = Signature.ToArray() }]);
         await LabAdminService.RecordPdfAsync(creator.Id, entry.EntryId);
-        Execute(connection, "INSERT INTO LaboratoryRequestSerial VALUES ('LABCLCH',@id,1000);", ("@id", creator.Id));
+        Execute(connection, """
+            INSERT INTO LaboratoryRequestSerial VALUES ('LABCLCH',@id,1000)
+            ON CONFLICT (LaboratoryCode, CreatedByUserId) DO UPDATE SET LastSerial = excluded.LastSerial;
+            """, ("@id", creator.Id));
         await AccountAdminService.DeleteUserAsync(permanent, creator.Id, creator.Username);
         var archive = Rows(connection, "SELECT * FROM DeletedUserAttribution ORDER BY UserId;");
         var serials = Rows(connection, "SELECT * FROM LaboratoryRequestSerial ORDER BY LaboratoryCode, CreatedByUserId;");
