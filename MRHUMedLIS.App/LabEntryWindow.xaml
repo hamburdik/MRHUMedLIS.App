@@ -119,8 +119,8 @@
         <local:LaboratoryEntriesView x:Name="LaboratoryEntriesSection" Grid.Row="2" Margin="24,16,24,12" Visibility="Collapsed"/>
         <local:DashboardView x:Name="DashboardSection" Grid.Row="2" Margin="24,16,24,12"/>
         <ScrollViewer x:Name="FormScrollViewer" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
-            <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="6"
-                    Padding="30,24" Margin="24" MaxWidth="1400" MinWidth="1000" HorizontalAlignment="Center">
+            <Border x:Name="FormCard" Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="6"
+                    Padding="30,24" Margin="24" Width="1400" HorizontalAlignment="Center">
                 <StackPanel Spacing="20">
                     <Grid ColumnDefinitions="100,*,100" ColumnSpacing="12">
                         <!-- Both marks are drawn in the one box, whose height is the laboratory logo's own shape at this

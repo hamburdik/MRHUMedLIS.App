@@ -50,6 +50,9 @@ public sealed partial class LabEntryWindow : Window
         _userId = user.Id;
         AdministrationButton.Visibility = user.RoleName == AccountRoles.Superuser ? Visibility.Visible : Visibility.Collapsed;
         EnteredByText.Text = $"Encoded by: {FullName}";
+        // The request card holds the width the page is drawn for whatever it currently shows, so ticking a laboratory
+        // type cannot shove the form wider, and a small window narrows it instead of cutting both edges off.
+        FormScrollViewer.SizeChanged += (_, e) => FitFormCard(e.NewSize.Width);
        
         LaboratoryEntriesSection.ActorId = user.Id;
         LaboratoryEntriesSection.Run = RunEntriesAsync;
@@ -243,6 +246,27 @@ public sealed partial class LabEntryWindow : Window
         ShowSelectedLabs();
         _ = RefreshPatientIdAsync();
         if (box.IsChecked == true) QueueCollectedDateTimeReminder();
+    }
+
+    /// <summary>The width the request page is laid out for, and the narrowest a small window may squeeze it to.</summary>
+    private const double FormCardWidth = 1400;
+    private const double MinimumFormCardWidth = 760;
+    /// <summary>The always-visible vertical scrollbar, which the card cannot be drawn under.</summary>
+    private const double FormScrollGutter = 17;
+
+    /// <summary>
+    /// Keeps the request card at its designed width, shrinking it only when the window cannot hold that width plus the
+    /// card's own margins. Measuring the card by its content instead would widen the whole page sideways the moment the
+    /// test rows are revealed, and cut both of its edges off in a small window.
+    /// </summary>
+    private void FitFormCard(double pageWidth)
+    {
+        if (_isClosed || pageWidth <= 0) return;
+        var width = pageWidth - FormCard.Margin.Left - FormCard.Margin.Right - FormScrollGutter;
+        if (width > FormCardWidth) width = FormCardWidth;
+        if (width < MinimumFormCardWidth) width = MinimumFormCardWidth;
+        // Width is Auto, hence NaN, until it is set for the first time, and every comparison against NaN is false.
+        if (double.IsNaN(FormCard.Width) || Math.Abs(FormCard.Width - width) > 1) FormCard.Width = width;
     }
 
     private void ShowSelectedLabs()

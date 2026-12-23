@@ -408,9 +408,24 @@ WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETU
     $codes = @('LABCLCH','LABIMSER','LABHEMA','LABASSS','LABSTOE','LABURIA','LABGRAM')
     Assert ((($checks | ForEach-Object { $_.Current.AutomationId }) -join ',') -ceq (($codes | ForEach-Object { "LaboratoryCode_$_" }) -join ',')) 'Expected exactly seven laboratory checkboxes in workbook order.'
     foreach ($code in 'LABMAHP','LABCODP','LABHGB') { Assert (!(Find-Id "LaboratoryCode_$code")) 'Removed laboratory remains in new-entry selector.' }
+    # The request card is drawn at one width whether or not a laboratory type is showing, so measuring the page before
+    # the first tick is the reference for the check taken right after it.
+    $restingAddress = (Find-Id 'PatientAddressInput').Current.BoundingRectangle
+    $restingPatientId = (Find-Id 'PatientIdInput').Current.BoundingRectangle
     Focus-Control (Find-Id 'LaboratoryCode_LABGRAM'); Capture 'selection-list'
     foreach ($code in ($codes | Where-Object { $_ -ne 'LABSTOE' })) {
         Check-Lab $code $true; Wait-Lab $code
+        if ($code -eq 'LABCLCH') {
+            $scrollTop = (Find-Id 'FormScrollViewer').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
+            $scrollTop.SetScrollPercent(-1, 0)
+            $address = (Find-Id 'PatientAddressInput').Current.BoundingRectangle
+            $patientId = (Find-Id 'PatientIdInput').Current.BoundingRectangle
+            Assert ($address.Width -gt 0 -and $patientId.Width -gt 0 `
+                -and [Math]::Abs($address.Left - $restingAddress.Left) -lt 3 `
+                -and [Math]::Abs($address.Width - $restingAddress.Width) -lt 3 `
+                -and [Math]::Abs($patientId.Right - $restingPatientId.Right) -lt 3) `
+                'Selecting a laboratory type moved the edges of the request form.'
+        }
         Focus-Control (Find-Id 'ResultsToggle')
         $scroll = (Find-Id 'FormScrollViewer').GetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern)
         if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1, 100) }
