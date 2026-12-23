@@ -105,7 +105,7 @@ public sealed partial class LicenseActivationWindow : Window
         {
             if (!TryReadDays(out var days))
                 throw new InvalidOperationException(
-                    $"Enter a validity between {LicenseService.MinTermDays} and {LicenseService.MaxTermDays} days.");
+                    $"Enter the validity your administrator issued, between {LicenseService.MinTermDays} and {LicenseService.MaxTermDays} days.");
             var key = LicenseKeyInput.Text;
             await Task.Run(() => LicenseService.ActivateAsync(key, days));
             LicenseKeyInput.Text = string.Empty;

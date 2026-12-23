@@ -733,6 +733,7 @@ function Invoke-LicensingScenario {
     Assert (!(Find-Id 'LicenseHashTextText')) 'The operator window must not show the text to hash.'
     Assert (!(Find-Id 'CopyHashTextButton')) 'The operator window must not offer to copy the text to hash.'
     Assert (!(Find-Id 'CopyDeviceIdButton')) 'The operator window must not offer to copy the Device ID.'
+    Assert ((Get-Text 'LicenseDaysInput') -ceq '370') 'The activation window does not default to the 370-day term.'
     # Nothing readable in this window may teach the operator how a key is built; the recipe stays on the vendor tab.
     $revealed = @(Controls ([Windows.Automation.ControlType]::Text) | Where-Object { $_.Current.Name -match 'BCrypt|cost 14|\$2[aby]\$|Rounds' } | ForEach-Object { $_.Current.Name })
     Assert ($revealed.Count -eq 0) "The operator window reveals the key recipe: $($revealed -join ' / ')"
@@ -770,6 +771,11 @@ function Invoke-LicensingScenario {
     Set-Text 'LicenseKeyInput' $renewal
     Invoke-Id 'ActivateLicenseButton'
     [void](Wait-For { (Find-Id 'LicenseStatusText').Current.Name.StartsWith('This license key was not issued') } 'a 45-day key refused at 370 days')
+    $kept = [string](Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='WorkstationLicense';")
+    if (-not ($kept.Contains($licenseKey) -and $kept.Contains('"Days":370'))) { throw 'A refused key replaced the stored license.' }
+    Set-Text 'LicenseDaysInput' '0'
+    Invoke-Id 'ActivateLicenseButton'
+    [void](Wait-For { (Find-Id 'LicenseStatusText').Current.Name.StartsWith('Enter the validity your administrator issued') } 'a zero validity refused')
     Set-Text 'LicenseDaysInput' '45'
     Invoke-Id 'ActivateLicenseButton'
     [void](Wait-For { (Find-Id 'RemainingDaysText').Current.Name -ceq '45 days' } 'workstation renewed for 45 days')
