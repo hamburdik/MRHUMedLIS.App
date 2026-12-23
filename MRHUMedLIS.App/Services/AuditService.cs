@@ -21,11 +21,16 @@ public static class AuditService
     /// <summary>The seeded identities that may undo another seeded identity or revoke a workstation license.</summary>
     internal static async Task<bool> IsPermanentSuperuserAsync(SqliteConnection connection, SqliteTransaction? transaction, int actorId)
     {
-        using var command = new SqliteCommand("""
+        // The names come from the one list the rest of the application asks about, so the gate and the reserved
+        // usernames cannot drift apart when another workstation identity is added.
+        var names = DatabaseService.PermanentUsernames;
+        var placeholders = string.Join(", ", names.Select((_, index) => "$permanent" + index));
+        using var command = new SqliteCommand($"""
             SELECT COUNT(*) FROM Users AS u JOIN Roles AS r ON r.RoleId = u.RoleId
-            WHERE u.Id = @actorId AND u.Username COLLATE BINARY IN ('mrhu.superuser', 'super.admin')
+            WHERE u.Id = @actorId AND u.Username COLLATE BINARY IN ({placeholders})
                 AND u.AccountStatus = 'Active' AND r.RoleName = @role;
             """, connection, transaction);
+        for (var index = 0; index < names.Length; index++) command.Parameters.AddWithValue("$permanent" + index, names[index]);
         command.Parameters.AddWithValue("@actorId", actorId);
         command.Parameters.AddWithValue("@role", AccountRoles.Superuser);
         return Convert.ToInt64(await command.ExecuteScalarAsync()) == 1;
@@ -36,7 +41,7 @@ public static class AuditService
         string operation = "remove a workstation license")
     {
         if (!await IsPermanentSuperuserAsync(connection, transaction, actorId))
-            throw new InvalidOperationException($"Only the active mrhu.superuser or super.admin account may {operation}.");
+            throw new InvalidOperationException($"Only the active mrhu.superuser, mshc.superuser or super.admin account may {operation}.");
     }
 
     /// <summary>The vendor-only page belongs to the active super.admin account and to nothing else, not even the other seeded identity.</summary>

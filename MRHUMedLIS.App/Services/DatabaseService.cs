@@ -110,6 +110,12 @@ public static class DatabaseService
     /// <summary>The vendor-only identity. It owns the super.admin page, which no other account may open.</summary>
     public const string SuperAdminUsername = "super.admin";
 
+    /// <summary>The permanent Superuser a fresh database is seeded with.</summary>
+    public const string SeededSuperuserUsername = "mrhu.superuser";
+
+    /// <summary>The name the predecessor workstation seeded its permanent Superuser under, which an upgraded database keeps.</summary>
+    public const string MigratedSuperuserUsername = "mshc.superuser";
+
     private const string SuperAdminSeedHash = "$2a$12$g2Z5wV.dMDwoHCPp2w/vauRuWW35XXeqKmqSHjSXmA78IX.9VBPIG";
 
     // Databases created before this account existed are upgraded by creating it on start rather than by a schema
@@ -136,9 +142,13 @@ public static class DatabaseService
             throw new InvalidOperationException("The super.admin account could not be created.");
     }
 
+    // Both permanent Superuser spellings hold the same rights: a workstation that was upgraded carries the name it
+    // was issued, and it must not lose the deletion and licence authority that name was created to carry.
+    internal static readonly string[] PermanentUsernames =
+        (string[])[SeededSuperuserUsername, MigratedSuperuserUsername, SuperAdminUsername];
+
     internal static bool IsPermanentUsername(string username) =>
-        string.Equals(username, "mrhu.superuser", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(username, SuperAdminUsername, StringComparison.OrdinalIgnoreCase);
+        PermanentUsernames.Any(name => string.Equals(username, name, StringComparison.OrdinalIgnoreCase));
 
     // Operator reset for the --set-password command. Local read access to the DPAPI-protected
     // database key is the authorization, the same boundary as Database/Set-UserPassword.ps1.

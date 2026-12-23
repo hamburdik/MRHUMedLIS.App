@@ -61,6 +61,9 @@ public static class SettingsWorkflowTests
             var pending = await UserAsync(AccountRoles.Administrator, "Pending");
             var caseVariant = await UserAsync(AccountRoles.Superuser, username: "MRHU.SUPERUSER");
             var paddedVariant = await UserAsync(AccountRoles.Superuser, username: "mrhu.superuser ");
+            // An upgraded workstation carries the name the predecessor seeded, and that account must keep its authority.
+            var migratedVariant = await UserAsync(AccountRoles.Superuser, username: "mshc.superuser");
+            var migratedCaseVariant = await UserAsync(AccountRoles.Superuser, username: "MSHC.SUPERUSER");
             var superAdminCaseVariant = await UserAsync(AccountRoles.Superuser, username: "SUPER.ADMIN");
             var superAdminPaddedVariant = await UserAsync(AccountRoles.Superuser, username: "super.admin ");
             var denied = new[] { staff, inactive, pending, 0, -1, int.MaxValue };
@@ -103,18 +106,19 @@ public static class SettingsWorkflowTests
                 }
                 Equal(auditStart, Convert.ToInt64(await ScalarAsync(connection, "SELECT COALESCE(MAX(Id), 0) FROM ActivityLog;")));
             });
-            await runner.RunAsync("Settings: only the seeded mrhu.superuser and super.admin may revoke a workstation license", async () =>
+            await runner.RunAsync("Settings: only the seeded mrhu.superuser, the migrated mshc.superuser and super.admin may revoke a workstation license", async () =>
             {
-                var unprivileged = new[] { admin, superuser, caseVariant, paddedVariant, superAdminCaseVariant, superAdminPaddedVariant, staff };
+                var unprivileged = new[] { admin, superuser, caseVariant, paddedVariant, migratedCaseVariant, superAdminCaseVariant, superAdminPaddedVariant, staff };
                 foreach (var id in unprivileged)
                     await RejectAsync<InvalidOperationException>(() => LicenseService.DeactivateAsync(id));
                 Equal(true, await AdministratorSettingsService.IsPermanentSuperuserAsync(permanent));
+                Equal(true, await AdministratorSettingsService.IsPermanentSuperuserAsync(migratedVariant));
                 Equal(true, await AdministratorSettingsService.IsPermanentSuperuserAsync(superAdmin));
                 foreach (var id in unprivileged.Concat(denied))
                     Equal(false, await AdministratorSettingsService.IsPermanentSuperuserAsync(id));
                 // The name alone is not the gate: a seeded account demoted to Administrator still keeps Settings but cannot revoke.
                 var administratorRole = Convert.ToInt32(await ScalarAsync(connection, "SELECT RoleId FROM Roles WHERE RoleName = @role;", ("@role", AccountRoles.Administrator)));
-                foreach (var seeded in new[] { permanent, superAdmin })
+                foreach (var seeded in new[] { permanent, migratedVariant, superAdmin })
                 {
                     var originalRole = Convert.ToInt32(await ScalarAsync(connection, "SELECT RoleId FROM Users WHERE Id = @id;", ("@id", seeded)));
                     try
