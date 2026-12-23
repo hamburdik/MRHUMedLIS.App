@@ -596,6 +596,7 @@ public sealed partial class ReportWindow
         var path = file.Path;
         // The copy is validated and written under the slot's own name, so nothing the operator picked is read again.
         await Task.Run(() => ReportLetterhead.Apply(slot, path));
+        LetterheadImages.AnnounceChange();
         await RefreshLogoStatesAsync();
         BuildFieldDrawer();
         await RenderWithoutInlineEditsAsync();
@@ -605,6 +606,7 @@ public sealed partial class ReportWindow
     private async Task ResetLogoAsync(string slot)
     {
         await Task.Run(() => ReportLetterhead.Reset(slot));
+        LetterheadImages.AnnounceChange();
         await RefreshLogoStatesAsync();
         BuildFieldDrawer();
         await RenderWithoutInlineEditsAsync();

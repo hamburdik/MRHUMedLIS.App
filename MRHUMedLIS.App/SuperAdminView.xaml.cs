@@ -308,16 +308,18 @@ public sealed partial class SuperAdminView : UserControl
         }
         // The copy is validated and written under the slot's own name, so nothing the operator picked is read again.
         await Task.Run(() => ReportLetterhead.Apply(slot, file.Path));
+        LetterheadImages.AnnounceChange();
         await LoadRequestFieldsAsync();
-        RequestFieldsResultText.Text = $"{ReportLetterhead.DisplayName(slot)} now shows on the request page and in every report of this workstation.";
+        RequestFieldsResultText.Text = $"{ReportLetterhead.DisplayName(slot)} now shows on every page and in every report of this workstation.";
     }
 
     private async Task ResetLogoAsync(string slot)
     {
         await Task.Run(() => ReportLetterhead.Reset(slot));
+        LetterheadImages.AnnounceChange();
         await LoadRequestFieldsAsync();
         RequestFieldsResultText.Text =
-            $"{ReportLetterhead.DisplayName(slot)} shows {ReportLetterhead.ShippedFileName(slot)} again on the request page and in every report.";
+            $"{ReportLetterhead.DisplayName(slot)} shows {ReportLetterhead.ShippedFileName(slot)} again on every page and in every report.";
     }
 
     private void UpdateRequestFieldActions() => UpdateWordingActions(RequestCard, SaveRequestFieldsButton);

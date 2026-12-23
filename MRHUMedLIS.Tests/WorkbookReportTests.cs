@@ -869,8 +869,8 @@ public static class WorkbookReportTests
                 var html = Html(Entry(code));
                 Contains(html, ".logo { width: 20mm; height: 20mm; object-fit: contain; flex-shrink: 0; }", "Seal size is retained without shrinking");
                 Contains(html, ".logo-mrhu { width: 25mm; height: 25mm; }", "MRHU logo is 25 percent larger on screen and in print");
-                Contains(html, "<img class=\"logo\" alt=\"Municipality of Malungon\"", "Seal uses its original size");
-                Contains(html, "<img class=\"logo logo-mrhu\" alt=\"Malungon RHU Clinical Laboratory\"", "Only MRHU uses the larger size");
+                Contains(html, "<img class=\"logo\"" + LogoRoom("MALUNGON.png", 20) + " alt=\"Municipality of Malungon\"", "Seal uses its original size");
+                Contains(html, "<img class=\"logo logo-mrhu\"" + LogoRoom("MRHU_Logo.png", 25) + " alt=\"Malungon RHU Clinical Laboratory\"", "Only MRHU uses the larger size");
                 Check(!html.Contains("—", StringComparison.Ordinal) && !html.Contains("\\2014", StringComparison.Ordinal),
                     "No em dash remains in the report title or headings.");
             }
@@ -922,6 +922,22 @@ public static class WorkbookReportTests
     };
 
     private static string Html(LabEntryRecord entry) => LabReportHtml.Build(entry);
+
+    // The room a letterhead image is drawn in: as wide as the sheet draws that slot and no taller than the artwork
+    // shipped with it, so a picture of another shape is fitted inside the same rectangle.
+    private static string LogoRoom(string fileName, double widthMm)
+    {
+        var head = new byte[24];
+        using (var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "Assets", fileName)))
+        {
+            if (stream.Read(head, 0, head.Length) < head.Length) return string.Empty;
+        }
+        var imageWidth = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+        var imageHeight = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+        if (imageWidth <= 0 || imageHeight <= 0) return string.Empty;
+        var aspect = (double)imageWidth / imageHeight;
+        return " style=\"max-height:" + (widthMm / aspect).ToString("0.##", CultureInfo.InvariantCulture) + "mm\"";
+    }
 
     // Pregnancy is an assay and remarks a free-text note, so both close the slip as statements; ongoing
     // treatment is clinical context rather than a performed test.

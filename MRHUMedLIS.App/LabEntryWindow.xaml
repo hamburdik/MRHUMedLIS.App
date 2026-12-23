@@ -111,14 +111,16 @@
 
         <Border Grid.Row="1" Margin="24,16,24,0" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" Spacing="6">
-                <ToggleButton x:Name="RequestEntryTab" Content="Patient Laboratory Request" Tag="Entry" IsChecked="True" Click="Tab_Click" AutomationProperties.AutomationId="RequestEntryTab" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="DashboardTab" Content="Laboratory Dashboard" Tag="Dashboard" IsChecked="True" Click="Tab_Click" AutomationProperties.AutomationId="DashboardTab" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="RequestEntryTab" Content="Patient Laboratory Request" Tag="Entry" Click="Tab_Click" AutomationProperties.AutomationId="RequestEntryTab" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Entries" Click="Tab_Click" AutomationProperties.AutomationId="LaboratoryEntriesTab" Style="{StaticResource SectionTabStyle}"/>
             </StackPanel>
         </Border>
         <local:LaboratoryEntriesView x:Name="LaboratoryEntriesSection" Grid.Row="2" Margin="24,16,24,12" Visibility="Collapsed"/>
-        <ScrollViewer x:Name="FormScrollViewer" Grid.Row="2" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+        <local:DashboardView x:Name="DashboardSection" Grid.Row="2" Margin="24,16,24,12"/>
+        <ScrollViewer x:Name="FormScrollViewer" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
             <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1" CornerRadius="6"
-                    Padding="30,24" Margin="24" MaxWidth="1400" MinWidth="1000" HorizontalAlignment="Stretch">
+                    Padding="30,24" Margin="24" MaxWidth="1400" MinWidth="1000" HorizontalAlignment="Center">
                 <StackPanel Spacing="20">
                     <Grid ColumnDefinitions="100,*,100" ColumnSpacing="12">
                         <Image x:Name="MunicipalitySealImage" Source="Assets/MALUNGON.png" Width="76" Height="76" VerticalAlignment="Top" AutomationProperties.Name="Municipality of Malungon seal"/>
@@ -184,7 +186,7 @@
                                 <TextBlock x:Name="PatientIdBandText" Text="PATIENT ID (auto generated)" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                                 <TextBox x:Name="PatientIdInput" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="40" AutomationProperties.AutomationId="PatientIdInput"/>
                                 <TextBlock x:Name="PatientIdHint" Text="Tentative Number; The Final Unique ID is assigned on Submit Entry." FontSize="13" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="RequestDetailsBandText" Text="REQUEST DETAILS" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Margin="0,12,0,0"/>
+                                <TextBlock x:Name="RequestDetailsBandText" Text="DATE AND TIME SAMPLE COLLECTED" FontSize="13" FontWeight="Bold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Margin="0,12,0,0"/>
                                 <CalendarDatePicker x:Name="ReceivedDateInput" Header="Date &amp; time received *" PlaceholderText="YYYY/MM/DD" DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="ReceivedDateInput" Margin="0,8,0,0"/>
                             </StackPanel>
                             <StackPanel Spacing="8">
@@ -260,10 +262,10 @@
 
         <Border Grid.Row="3" Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,1,0,0" Padding="24,16">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-                <TextBlock x:Name="EntryStatusText" Text="Ready for a New Laboratory Request" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-                <TextBlock x:Name="EntriesStatusText" Text="Ready" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="EntriesStatusText"/>
-                <Button Grid.Column="1" x:Name="ClearEntryButton" Content="Clear Entry" Click="ClearEntryButton_Click" Padding="24,11" BorderBrush="{ThemeResource SystemControlForegroundAccentBrush}" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Background="White" AutomationProperties.AutomationId="ClearEntryButton"/>
-                <Button Grid.Column="2" x:Name="SubmitEntryButton" Content="Submit Entry" Click="SubmitEntryButton_Click" Padding="28,11" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="SubmitEntryButton"/>
+                <TextBlock x:Name="EntryStatusText" Text="Ready for a New Laboratory Request" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                <TextBlock x:Name="EntriesStatusText" Text="Ready" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" AutomationProperties.AutomationId="EntriesStatusText"/>
+                <Button Grid.Column="1" x:Name="ClearEntryButton" Content="Clear Entry" Click="ClearEntryButton_Click" Padding="24,11" BorderBrush="{ThemeResource SystemControlForegroundAccentBrush}" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" Background="White" Visibility="Collapsed" AutomationProperties.AutomationId="ClearEntryButton"/>
+                <Button Grid.Column="2" x:Name="SubmitEntryButton" Content="Submit Entry" Click="SubmitEntryButton_Click" Padding="28,11" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed" AutomationProperties.AutomationId="SubmitEntryButton"/>
             </Grid>
         </Border>
     </Grid>

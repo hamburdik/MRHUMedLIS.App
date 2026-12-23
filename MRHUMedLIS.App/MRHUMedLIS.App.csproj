@@ -19,9 +19,9 @@
     <!-- Run unpackaged (no MSIX install needed) -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
-    <Version>2.3.5</Version>
-    <AssemblyVersion>2.3.5.1</AssemblyVersion>
-    <FileVersion>2.3.5.1</FileVersion>
+    <Version>2.3.6</Version>
+    <AssemblyVersion>2.3.6.0</AssemblyVersion>
+    <FileVersion>2.3.6.0</FileVersion>
     <!-- Explorer's file properties show this, so keep it to the release number without the source revision. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NoWarn>$(NoWarn);MSB4276</NoWarn>

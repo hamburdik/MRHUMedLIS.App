@@ -35,8 +35,7 @@ public static class EntryDraftService
     public static async Task SaveOnSignOutAsync(AccountSession session, string? payload)
     {
         session.VerifyCurrent();
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         session.VerifyCurrent();
         // A revoked account may preserve existing work while leaving, but still cannot load drafts or submit results.
@@ -60,8 +59,7 @@ public static class EntryDraftService
     private static async Task<T> RunAsync<T>(int userId, Func<SqliteConnection, SqliteTransaction, Task<T>> action)
     {
         if (userId <= 0) throw new ArgumentException("A positive account ID is required.", nameof(userId));
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, userId);
         var result = await action(connection, transaction);

@@ -42,7 +42,7 @@ public static class RequestFieldCatalog
         new("band.laboratoryType", BandGroup, "Laboratory type heading", "LABORATORY TYPE (select one or more)"),
         new("band.patientInformation", BandGroup, "Patient information heading", "PATIENT INFORMATION"),
         new("band.patientId", BandGroup, "Patient ID heading", "PATIENT ID (auto generated)"),
-        new("band.requestDetails", BandGroup, "Request details heading", "REQUEST DETAILS"),
+        new("band.requestDetails", BandGroup, "Date and time collected heading", "DATE AND TIME SAMPLE COLLECTED"),
         new("band.requestingPhysician", BandGroup, "Requesting physician heading", "REQUESTING PHYSICIAN"),
         new("field.firstName", PatientGroup, "First name", "First Name"),
         new("field.lastName", PatientGroup, "Last name", "Last Name"),

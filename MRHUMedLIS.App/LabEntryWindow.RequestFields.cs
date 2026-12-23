@@ -1,8 +1,5 @@
-using Microsoft.UI.Xaml.Media.Imaging;
 using MRHUMedLIS.App.Models;
 using MRHUMedLIS.App.Services;
-using System.Runtime.InteropServices.WindowsRuntime;
-using Windows.Storage.Streams;
 
 namespace MRHUMedLIS.App;
 
@@ -116,26 +113,15 @@ public sealed partial class LabEntryWindow
     /// </summary>
     private async Task ApplyRequestLogosAsync()
     {
-        foreach (var (slot, target) in new (string, Microsoft.UI.Xaml.Controls.Image)[]
-                 {
-                     (ReportLetterhead.MunicipalitySlot, MunicipalitySealImage),
-                     (ReportLetterhead.OfficeSlot, LaboratoryLogoImage)
-                 })
-        {
-            byte[]? bytes;
-            try { bytes = await Task.Run(() => ReportLetterhead.IsReplaced(slot) ? ReportLetterhead.Load(slot)?.Bytes : null); }
-            catch (Exception) { continue; }
-            if (_isClosed || bytes is null) continue;
-            try
-            {
-                var bitmap = new BitmapImage();
-                using var stream = new InMemoryRandomAccessStream();
-                await stream.WriteAsync(bytes.AsBuffer());
-                stream.Seek(0);
-                await bitmap.SetSourceAsync(stream);
-                target.Source = bitmap;
-            }
-            catch (Exception) { /* An unreadable replacement leaves the shipped image on the page. */ }
-        }
+        await LetterheadImages.ApplyAsync(MunicipalitySealImage, ReportLetterhead.MunicipalitySlot);
+        await LetterheadImages.ApplyAsync(LaboratoryLogoImage, ReportLetterhead.OfficeSlot);
+    }
+
+    /// <summary>Redraws both logos the moment the vendor replaces or resets one, while this page is still open.</summary>
+    private void OnLetterheadChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        WindowBranding.ApplySealIcon(this);
+        _ = ApplyRequestLogosAsync();
     }
 }

@@ -1,4 +1,5 @@
 using MRHUMedLIS.App.Models;
+using System.Collections.Concurrent;
 
 namespace MRHUMedLIS.App.Services;
 
@@ -19,7 +20,13 @@ public static class ReportLetterhead
 
     private const string FolderName = "Letterhead";
 
+    /// <summary>The seal cut into an icon container, kept beside it so a window caption can show the same image.</summary>
+    private const string CaptionFileName = "caption.ico";
+
     public static readonly IReadOnlyList<string> Slots = [MunicipalitySlot, OfficeSlot];
+
+    /// <summary>Each shipped file is measured once, because every report of every signatory edit measures by it.</summary>
+    private static readonly ConcurrentDictionary<string, double?> ShippedAspects = new(StringComparer.Ordinal);
 
     private static readonly IReadOnlyList<string> ImageExtensions = [".png", ".jpg", ".jpeg"];
 
@@ -101,6 +108,31 @@ public static class ReportLetterhead
     }
 
     /// <summary>
+    /// The shape of the artwork a slot ships with, so a page can draw a replacement inside the room the file it
+    /// replaced took rather than inside the replacement's own. Null when the shipped file cannot be measured, which
+    /// leaves whatever measure the page already carries standing.
+    /// </summary>
+    public static double? ShippedAspect(string slot) => ShippedAspects.GetOrAdd(slot, ReadShippedAspect);
+
+    private static double? ReadShippedAspect(string slot)
+    {
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", ShippedFileName(slot));
+            var head = new byte[24];
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (stream.Read(head, 0, head.Length) < head.Length) return null;
+            byte[] signature = [0x89, (byte)'P', (byte)'N', (byte)'G'];
+            if (!head.AsSpan(0, signature.Length).SequenceEqual(signature)) return null;
+            // The PNG header carries its own size as two big-endian numbers, which is all a page needs to measure by.
+            var width = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+            var height = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+            return width > 0 && height > 0 ? (double)width / height : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>
     /// Cheap identity of what a slot prints, so an embedded logo can be cached until it actually changes. Two
     /// reports render back to back for every signatory edit, and a replaced logo must show up at once.
     /// </summary>
@@ -147,8 +179,56 @@ public static class ReportLetterhead
     public static void Reset(string slot)
     {
         var path = StoredPath(slot);
-        if (!File.Exists(path)) return;
-        File.Delete(path);
+        if (File.Exists(path)) File.Delete(path);
+        if (slot != MunicipalitySlot) return;
+        // The caption icon is derived from the seal, so it goes back with the seal it was cut from.
+        var caption = Path.Combine(DirectoryPath(), CaptionFileName);
+        if (File.Exists(caption)) File.Delete(caption);
+    }
+
+    /// <summary>
+    /// The seal as a caption icon: the chosen PNG wrapped in an icon container, which is the only thing a window
+    /// title bar, the taskbar and an Alt+Tab card read. Null while this workstation prints the shipped seal, and for a
+    /// seal saved as a JPEG, which no icon container holds. Nothing here may fail a window that is opening.
+    /// </summary>
+    public static string? CaptionIconPath()
+    {
+        var stored = StoredPath(MunicipalitySlot);
+        try
+        {
+            if (!File.Exists(stored)) return null;
+            var png = File.ReadAllBytes(stored);
+            byte[] signature = [0x89, (byte)'P', (byte)'N', (byte)'G'];
+            if (!png.StartsWith(signature)) return null;
+            var target = Path.Combine(DirectoryPath(), CaptionFileName);
+            var info = new FileInfo(stored);
+            var caption = new FileInfo(target);
+            if (!caption.Exists || caption.LastWriteTimeUtc < info.LastWriteTimeUtc) File.WriteAllBytes(target, WrapInIcon(png));
+            return target;
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>The PNG inside the container a caption reads: a header, one directory entry, then the image itself.</summary>
+    private static byte[] WrapInIcon(byte[] png)
+    {
+        using var buffer = new MemoryStream();
+        using var writer = new BinaryWriter(buffer);
+        writer.Write((short)0);
+        writer.Write((short)1);
+        writer.Write((short)1);
+        // Zero width and height stand for 256; Windows takes the true size from the PNG it reads after the entry.
+        writer.Write((byte)0);
+        writer.Write((byte)0);
+        writer.Write((byte)0);
+        writer.Write((byte)0);
+        writer.Write((short)1);
+        writer.Write((short)32);
+        writer.Write(png.Length);
+        writer.Write(6 + 16);
+        writer.Write(png);
+        writer.Flush();
+        return buffer.ToArray();
     }
 
     /// <summary>The reason the chosen file cannot print as a letterhead logo, or null when it can.</summary>

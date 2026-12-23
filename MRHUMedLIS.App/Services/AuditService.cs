@@ -116,8 +116,7 @@ public static class AuditService
     public static async Task<List<ActivityLogEntry>> GetEntriesAsync(int actorId, string search, ActivityUserFilter? filter)
     {
         DatabaseService.ValidateText(search, 256, nameof(search), optional: true);
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuthorizeAdministratorAsync(connection, transaction, actorId);
         var entries = new List<ActivityLogEntry>();
@@ -167,8 +166,7 @@ public static class AuditService
 
     public static async Task<List<LaboratoryStatusSlice>> GetActivitySummaryAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuthorizeAdministratorAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""

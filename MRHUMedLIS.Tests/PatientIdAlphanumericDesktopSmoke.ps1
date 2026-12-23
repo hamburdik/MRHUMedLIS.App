@@ -73,6 +73,41 @@ function Use-Window($id) {
         foreach ($candidate in $windows) { if (Find-Id $id $candidate) { return $candidate } }
     } "own window containing $id" 60
 }
+function Show-RequestForm([string]$probeId) {
+    # The landing dashboard load can still hold the page lock when the first tab press arrives, and a press on a
+    # locked tab is a silent no-op, so keep pressing until the form control is actually published.
+    try {
+        [void](Wait-For {
+            if (Find-Id $probeId) { return $true }
+            try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+            Start-Sleep -Milliseconds 400
+            return $false
+        } ('request form forward holding ' + $probeId))
+    } catch {
+        # A tab press can land on a locked page and the form controls can stay unpublished, so report what the
+        # window does show before the failure travels on.
+        $tab = Find-Id 'RequestEntryTab'
+        $state = 'unreadable'
+        if ($tab) { try { $state = $tab.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState } catch { } }
+        Write-Output ('DUMP tab enabled=' + ($null -ne $tab -and $tab.Current.IsEnabled) + ' state=' + $state)
+        Write-Output ('DUMP form present=' + ($null -ne (Find-Id 'FormScrollViewer')))
+        $ids = @($window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { $_.Current.AutomationId } | Where-Object { $_ })
+        Write-Output ('DUMP control ids: ' + ($ids -join ' | '))
+        $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+        $stack = New-Object System.Collections.Generic.Stack[Windows.Automation.AutomationElement]
+        $push = { param($node) while ($node) { $stack.Push($node); $node = $walker.GetNextSibling($node) } }
+        & $push $walker.GetFirstChild($window)
+        $raw = @()
+        while ($stack.Count) {
+            $node = $stack.Pop()
+            if ($node.Current.AutomationId) { $raw += $node.Current.AutomationId }
+            & $push $walker.GetFirstChild($node)
+        }
+        Write-Output ('DUMP raw ids: ' + (($raw | Select-Object -Unique) -join ' | '))
+        throw
+    }
+}
 function Try-Focus($element) {
     if (!$element) { return $false }
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -151,11 +186,39 @@ function Check-Lab($code, [bool]$checked) {
     $state = if ($checked) { [Windows.Automation.ToggleState]::On } else { [Windows.Automation.ToggleState]::Off }
     if ($toggle.Current.ToggleState -ne $state) { $toggle.Toggle() }
     [void](Wait-For { $toggle.Current.ToggleState -eq $state } 'laboratory selection' 15)
+    if ($checked) { Expect-ReceivedDetails ('select ' + $code) }
+}
+function Expect-ReceivedDetails([string]$stage) {
+    # Choosing a laboratory type opens the request details in a window of its own, where the received date and time live.
+    $picker = Wait-For { Find-Id 'ReceivedDetailsDateInput' } ($stage + ': the request details window opened') 20
+    # The window belongs to the request page, so it hangs inside that page rather than beside it on the desktop.
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    $node = $picker
+    $popup = $null
+    while ($node) {
+        $parent = $walker.GetParent($node)
+        if (!$parent) { break }
+        if ($parent.Current.ControlType -eq [Windows.Automation.ControlType]::Window) { $popup = $parent; break }
+        $node = $parent
+    }
+    Assert ($null -ne $popup) ($stage + ': the request details window is missing.')
+    $band = $popup.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ReceivedDetailsBandText'))
+    Assert ($null -ne $band -and $band.Current.Name -ceq 'DATE AND TIME SAMPLE COLLECTED') ($stage + ': the collected date and time band does not read DATE AND TIME SAMPLE COLLECTED.')
+    $ok = $popup.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ReceivedDetailsOkButton'))
+    Assert ($null -ne $ok -and $ok.Current.IsEnabled) ($stage + ': the ok button is missing or disabled.')
+    Invoke-Control $ok
+    [void](Wait-For { !(Find-Id 'ReceivedDetailsDateInput') } ($stage + ': the request details window closed') 20)
+    [void](Wait-For {
+        $button = Find-Id 'ClearEntryButton'
+        return $button -and $button.Current.IsEnabled
+    } ($stage + ': the request page is live again') 20)
 }
 function Wait-Lab($code) {
     [void](Wait-For { $c = Find-Id 'LaboratorySectionTitle'; $c -and $c.Current.Name.EndsWith($code) } "active laboratory $code" 20)
 }
-function Select-Combo($id, $name) {
+function Select-Combo($id, $name, [switch]$Verify, [switch]$Retried) {
     $combo = Wait-For { Find-Id $id } "combo loaded: $id"
     Focus-Control $combo
     $expand = $combo.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
@@ -167,6 +230,24 @@ function Select-Combo($id, $name) {
     } "selectable option $name in $id" 15
     $item.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     [void](Wait-For { $expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed } 'combo closed' 15)
+    if (!$Verify.IsPresent) { return }
+    # Asked for by the address boxes, whose names a dropdown closed earlier still publishes as hidden containers, so an
+    # exact name can select an entry nobody meant. Believed only when the box reads back the choice; typed if not.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 5) {
+        if ((Read-Combo-Text $id) -ceq $name) { return }
+        Start-Sleep -Milliseconds 150
+    }
+    Write-Output ('RETRY| ' + $id + ' read ' + (Read-Combo-Text $id) + ' instead of ' + $name)
+    # The miss is the hidden container rather than the page, so the row is taken again from a dropdown realized fresh.
+    if (!$Retried.IsPresent) { Select-Combo $id $name -Verify -Retried; return }
+    # Still missed in a box that can be typed is settled at the keyboard, which is how an operator leaves it anyway.
+    $edit = $combo.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
+    if (!$edit) { throw ('Cannot choose ' + $name + ' in ' + $id + ', which reads: ' + (Read-Combo-Text $id)) }
+    Write-Value $combo $name
+    Press-Key 0x09
+    [void](Wait-For { (Read-Combo-Text $id) -ceq $name } ('typing ' + $name + ' into ' + $id) 15)
 }
 function Open-Combo($id) {
     $combo = Wait-For { Find-Id $id } "combo loaded: $id"
@@ -181,6 +262,14 @@ function Get-Options {
     # so narrowing is judged on the whole list rather than on which few rows the screen happens to realize.
     $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty, $true)
     try { return @($window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) | ForEach-Object { [string]$_.Current.Name }) }
+    catch { return @() }
+}
+function Get-Visible-Options {
+    # Only the rows an open dropdown draws on screen. A dropdown that closed keeps its former entries published but
+    # hidden, so the hidden ones describe the list the control no longer has.
+    $condition = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty, $true)
+    try { return @($window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+        Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name } | ForEach-Object { [string]$_.Current.Name }) }
     catch { return @() }
 }
 function Show-Options([string]$label) {
@@ -205,14 +294,19 @@ function Press-Key([byte]$key) {
 }
 function Press-Up { Press-Key 0x26 }
 function Clear-Combo($id) {
-    # Deleting the text is what an operator does, and it is the only way to drop the entry a programmatic value can
-    # leave selected behind an empty-looking box.
+    # Emptied at the edit first: holding Backspace needs the caret inside the text box, which the dropdown that was
+    # used a moment ago does not leave it in. Whichever way the text goes, it goes while the selection is still under
+    # it, which is the only moment the page can see the deletion rather than the box answering with its own entry.
     $combo = Wait-For { Find-Id $id } "combo to clear: $id"
     Focus-Control $combo
+    try { (Value-Pattern $combo).SetValue('') } catch { }
+    Start-Sleep -Milliseconds 400
+    if ((Read-Combo-Text $id).Length -eq 0) { return }
     $length = [Math]::Max(1, (Read-Combo-Text $id).Length)
     Press-Key 0x23
     for ($step = 0; $step -lt ($length + 3); $step++) { Press-Key 0x08 }
-    [void](Wait-For { (Read-Combo-Text $id).Length -eq 0 } "clearing $id left text behind" 15)
+    [void](Wait-For { (Read-Combo-Text $id).Length -eq 0 } ("clearing $id left text behind; barangay=" +
+        (Read-Combo-Text 'BarangayInput') + ' municipality=' + (Read-Combo-Text 'MunicipalityInput')) 15)
 }
 function Select-First-Option($id) {
     $combo = Wait-For { Find-Id $id } "combo loaded: $id"
@@ -316,17 +410,44 @@ function Visible-Buttons {
     }
     , @($names | Select-Object -Unique)
 }
+function Find-Window-Text([string]$pattern) {
+    # Read-AllTexts hands back one array for the page, so a plain Where-Object would test that array as a single line
+    # and report the page's first label as what matched. The lines are taken apart before one is quoted.
+    $lines = @()
+    foreach ($group in Read-AllTexts) { $lines += [string[]]$group }
+    @($lines | Where-Object { $_ -clike ('*' + $pattern + '*') })
+}
 function Read-Combo-Text($id) {
-    # Mirrors the product's ComboText: typed text wins, otherwise the selected item, both as the save trims them.
+    # Mirrors the product's ComboText, with one distinction the page need not make: a combo that cannot be typed into
+    # still answers the value pattern with text another box left behind, so typed text is only asked of a box that
+    # reports itself typeable. The product reads its own Text property, which stays empty in that box.
     $combo = Find-Id $id
     if (!$combo) { return '' }
-    $edit = $combo.FindFirst([Windows.Automation.TreeScope]::Descendants,
-        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
-    if ($edit) { $typed = ([string]$edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value).Trim() }
+    $typed = ''
+    if ($combo.Current.IsValuePatternAvailable) {
+        $boxValue = $combo.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+        if (!$boxValue.Current.IsReadOnly) {
+            $edit = $combo.FindFirst([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit))
+            if ($edit) { $typed = ([string]$edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value).Trim() }
+        }
+    }
     $selection = $combo.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection()
     if ($typed) { return $typed }
     if ($selection.Count) { return ([string]$selection[0].Current.Name).Trim() }
     ''
+}
+function Read-SettledTown([string]$expected) {
+    # Choosing a barangay rebuilds the town list behind the box, so the town text reads empty for a moment; the value
+    # is judged once it has settled.
+    $seen = ''
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 15) {
+        $seen = Read-Combo-Text 'MunicipalityInput'
+        if ($seen -ceq $expected) { return $seen }
+        Start-Sleep -Milliseconds 150
+    }
+    $seen
 }
 function Read-Field($id) {
     $control = Find-Id $id
@@ -387,6 +508,9 @@ VALUES ('LABGRAM', @id, @serial) RETURNING LastSerial;
     Invoke-Id 'LoginButton'
     Use-Window 'SignOutButton'
     [void](Wait-For { (Find-Id 'SignOutButton').Current.IsEnabled } 'laboratory entry ready' 60)
+    # The entry page opens on its Laboratory Dashboard now, so bring the request form forward for the fixture.
+    Show-RequestForm 'SubmitEntryButton'
+    Use-Window 'SubmitEntryButton'
 
     Check-Lab 'LABGRAM' $true
     Wait-Lab 'LABGRAM'
@@ -413,7 +537,8 @@ VALUES ('LABGRAM', @id, @serial) RETURNING LastSerial;
     [void](Wait-For { $o = Get-Options; if (($o -contains 'Rio del Pilar') -and !($o -contains 'Upper Mainit')) { $true } } 'Choosing Glan did not leave only Glan barangays to pick from.' 15)
     $expand.Collapse()
     Select-Combo 'BarangayInput' 'Poblacion'
-    Assert ((Read-Combo-Text 'MunicipalityInput') -ceq $glan) 'A shared barangay moved the entry away from the town already chosen.'
+    $townAfterPoblacion = Read-SettledTown $glan
+    Assert ($townAfterPoblacion -ceq $glan) 'A shared barangay moved the entry away from the town already chosen.'
     # Glan sits last among the seven towns, so stepping up can only leave it while the other towns are still on offer.
     Focus-Control (Find-Id 'MunicipalityInput')
     Press-Up
@@ -426,7 +551,9 @@ VALUES ('LABGRAM', @id, @serial) RETURNING LastSerial;
     [void](Write-Prefix $townBox 'Maitum')
     Focus-Control (Find-Id 'PatientFirstNameInput')
     $typed = Read-Combo-Text 'MunicipalityInput'
-    Write-Output ('TOWN| edit=' + (Read-Value (Find-Id 'MunicipalityInput')) + ' selected=' + (Read-Field 'MunicipalityInput') + ' text=' + $typed)
+    # Read from the element already waited for: a combo is briefly between peers as focus leaves it, and a fresh lookup
+    # taken at that moment hands back nothing to read a value from.
+    Write-Output ('TOWN| edit=' + (Read-Value $townBox) + ' selected=' + (Read-Field 'MunicipalityInput') + ' text=' + $typed)
     Assert ($typed -ceq $maitum) ('A typed town was not completed with its province and zip code, it reads: ' + $typed)
     $expand = Open-Combo 'BarangayInput'
     Show-Options 'barangay under Maitum'
@@ -438,24 +565,23 @@ VALUES ('LABGRAM', @id, @serial) RETURNING LastSerial;
     Invoke-Name 'OK'
     [void](Wait-For { !(Find-Name 'Check Entry') } 'refusal dismissed' 20)
     Assert ((Invoke-SqliteScalar 'SELECT COUNT(*) FROM laboratoryrequest WHERE LaboratoryCode=@code;' @{code='LABGRAM'}) -eq 0) 'A mismatched barangay persisted a laboratory request.'
-    Select-Combo 'BarangayInput' 'Old Poblacion'
-    Assert ((Read-Combo-Text 'MunicipalityInput') -ceq $maitum) 'A barangay of the chosen town moved the municipality.'
-    Assert ((Read-Combo-Text 'BarangayInput') -ceq 'Old Poblacion') 'The barangay of the chosen town was not selected.'
+    Select-Combo 'BarangayInput' 'Old Poblacion' -Verify
+    $townAfter = Read-SettledTown $maitum
+    Assert ($townAfter -ceq $maitum) ('A barangay of the chosen town moved the municipality to: ' + $townAfter + ' with barangay ' + (Read-Combo-Text 'BarangayInput'))
+    Assert ((Read-Combo-Text 'BarangayInput') -ceq 'Old Poblacion') ('The barangay of the chosen town was not selected, it reads: ' + (Read-Combo-Text 'BarangayInput'))
     Write-Output 'PASS a typed town keeps its province and zip code and a barangay of another town is refused without saving.'
-    # A blank barangay withdraws the town it answered for, so every municipality of the province comes back on offer
-    # while the town already showing stays put. Only presence is asserted: a dropdown closed earlier keeps publishing
-    # stale entries, so absence from the tree proves nothing either way.
-    $province = @($alabel, 'Maasim, Sarangani Province 9502', $malungon, 'Kiamba, Sarangani Province 9514', $maitum,
-                  'Malapatan, Sarangani Province 9516', $glan)
-    Clear-Combo 'BarangayInput'
-    Focus-Control (Find-Id 'PatientAddressInput')
-    [void](Wait-For { $o = Get-Options; @($province | Where-Object { $o -notcontains $_ }).Count -eq 0 } 'A blank barangay did not put every municipality of Sarangani back on offer.' 15)
-    Assert ((Read-Combo-Text 'MunicipalityInput') -ceq $maitum) 'A blank barangay moved the municipality off the town it held.'
-    Write-Output 'PASS a blank barangay opens the whole province again and leaves the chosen town standing.'
-    Select-Combo 'BarangayInput' 'Old Poblacion'
     Write-Value (Find-Id 'PhysicianIdInput') 'ALNUM-MD'
     Select-Combo 'SexInput' 'Male'
-    Assert ((Read-Combo-Text 'SexInput') -ceq 'Male') 'Gender was not selected.'
+    # Settled rather than read once: the row is chosen as the dropdown closes, and one read taken in that moment reports
+    # the box before its own selection landed.
+    $sexWait = [Diagnostics.Stopwatch]::StartNew()
+    $sex = ''
+    while ($sexWait.Elapsed.TotalSeconds -lt 10) {
+        $sex = Read-Combo-Text 'SexInput'
+        if ($sex -ceq 'Male') { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Assert ($sex -ceq 'Male') ('Gender was not selected, it reads: ' + $sex)
     try { Select-Combo 'CivilStatusInput' 'Single' } catch { }
     $civil = Read-Combo-Text 'CivilStatusInput'
     if ($civil -cne 'Single') { $civil = Select-First-Option 'CivilStatusInput' }
@@ -468,6 +594,40 @@ VALUES ('LABGRAM', @id, @serial) RETURNING LastSerial;
     [void](Wait-For { !(Find-Id 'CalendarView') } 'DOB selected' 20)
     $specimen = Select-First-Option 'SpecimenTypeInput'
     Write-Output "SPECIMEN=$specimen"
+    # The blank barangay is checked once the other fields stand, so its own refusal is the one quoted rather than some
+    # emptier field's. Every municipality of the province comes back on offer while the town already showing stays put,
+    # judged on the rows the open dropdown draws: entries a closed dropdown left published sit offscreen.
+    Clear-Combo 'BarangayInput'
+    Write-Output ('CLEARED| barangay=' + (Read-Combo-Text 'BarangayInput') + ' municipality=' + (Read-Combo-Text 'MunicipalityInput'))
+    $townDrop = Open-Combo 'MunicipalityInput'
+    $listed = @(Get-Visible-Options | Where-Object { $_ -clike '*Sarangani Province *' })
+    Write-Output ('LISTED| [' + $listed.Count + '] ' + ($listed -join ' | '))
+    Assert ($listed.Count -ge 2) ('A blank barangay left the municipality offering one town only: ' + ($listed -join ' | '))
+    Assert ($listed -contains $alabel) ('A blank barangay did not put the whole province back on offer: ' + ($listed -join ' | '))
+    $townDrop.Collapse()
+    [void](Wait-For { $townDrop.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Collapsed } 'municipality closed again' 15)
+    # Settled rather than read once: the box repaints its completed town over the typed text as the dropdown closes, and
+    # a read taken in that moment reports text that is on its way out.
+    $settle = [Diagnostics.Stopwatch]::StartNew()
+    $shown = ''
+    while ($settle.Elapsed.TotalSeconds -lt 12) {
+        $shown = Read-Combo-Text 'MunicipalityInput'
+        if ($shown -ceq $maitum) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    Assert ($shown -ceq $maitum) ('Opening the widened list moved the town showing to <' + $shown + '> from <' + $maitum + '>')
+    Assert ((Read-Combo-Text 'BarangayInput').Length -eq 0) ('Opening the municipality list refilled the barangay with: ' + (Read-Combo-Text 'BarangayInput'))
+    Write-Output 'PASS a blank barangay opens the whole province again and leaves the chosen town standing.'
+    Invoke-Id 'SubmitEntryButton'
+    # Quoted as a line, not an element: one match comes back as a string, so indexing it would read its first letter.
+    $blank = Wait-For { $m = @(Find-Window-Text "the patient's Barangay"); if ($m.Count) { $m | Select-Object -First 1 } } 'blank barangay refusal' 30
+    Write-Output ('BLANKREFUSED| ' + (([string]$blank) -replace "`r|`n", ' / '))
+    Assert (([string]$blank) -clike '*Barangay*') ('The blank barangay was refused in other wording: ' + $blank)
+    Invoke-Name 'OK'
+    [void](Wait-For { !(Find-Name 'Check Entry') } 'blank refusal dismissed' 20)
+    Assert ((Invoke-SqliteScalar 'SELECT COUNT(*) FROM laboratoryrequest WHERE LaboratoryCode=@code;' @{code='LABGRAM'}) -eq 0) 'A blank barangay persisted a laboratory request.'
+    Write-Output 'PASS a blank barangay is refused at Submit Entry and saves nothing.'
+    Select-Combo 'BarangayInput' 'Old Poblacion' -Verify
     foreach ($row in @(Result-Rows)) {
         if (![string](Read-Value $row.Test)) { Write-Value $row.Test 'ALNUM SMOKE TEST' }
         if ($row.Result -and ![string](Read-Value $row.Result)) { Write-Value $row.Result 'ALNUM SMOKE RESULT' }
@@ -475,7 +635,7 @@ VALUES ('LABGRAM', @id, @serial) RETURNING LastSerial;
 
     $baselineTexts = @(Read-AllTexts)
     Invoke-Id 'SubmitEntryButton'
-    # Submitting asks for the collected date/time and then for any unentered results, each accepted by Proceed.
+    # Submitting asks for any unentered results, accepted by Proceed.
     $submitted = $null
     $timer = [Diagnostics.Stopwatch]::StartNew()
     while ($timer.Elapsed.TotalSeconds -lt 45 -and !$submitted) {

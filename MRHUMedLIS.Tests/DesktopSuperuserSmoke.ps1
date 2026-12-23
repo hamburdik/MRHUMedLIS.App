@@ -101,7 +101,13 @@ try {
     [void](Wait-For { $button = Find-Id 'OpenLaboratoryButton'; $button -and $button.Current.IsEnabled })
     Invoke-Id 'OpenLaboratoryButton'
     $window = Wait-For { Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry') }
-    [void](Wait-For { Find-Id 'LaboratoryCodeInput' })
+    # The laboratory page opens on its own dashboard, so bring the request form forward before reading its fields.
+    [void](Wait-For {
+        if (Find-Id 'PatientIdInput') { return $true }
+        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+        Start-Sleep -Milliseconds 400
+        return $false
+    })
     # The laboratory header names the person entering requests by complete name, not by username.
     $creator = (Wait-For { Find-Id 'EnteredByText' }).Current.Name
     if ($creator -notmatch ':\s*\S') { throw 'The complete name of the person entering requests is not shown.' }

@@ -342,7 +342,10 @@ public static class ReportWorkflowTests
             foreach (var required in new[] { "charset=\"utf-8\"", "size: 8.5in 13in", "<thead", "table-header-group", "overflow-wrap", "pre-wrap", "END-SPECIMEN" })
                 Contains(html, required, "Printable local document");
             Check(!html.Contains("<script", StringComparison.OrdinalIgnoreCase) && !html.Contains("<link", StringComparison.OrdinalIgnoreCase), "No executable or external assets.");
+            // Signature blocks and letterhead artwork carry their own height cap so a replacement logo cannot grow the
+            // header; the guard below is about patient and result content, which must never be clipped.
             var contentStyles = System.Text.RegularExpressions.Regex.Replace(html, @"\.signature img\s*\{[^}]*\}", "");
+            contentStyles = System.Text.RegularExpressions.Regex.Replace(contentStyles, "<img class=\"logo[^>]*>", "");
             Check(!contentStyles.Contains("overflow: hidden", StringComparison.OrdinalIgnoreCase) && !contentStyles.Contains("max-height", StringComparison.OrdinalIgnoreCase), "Only signature images may have a maximum height; patient and result content must not be clipped.");
         });
         await MonitoringTestsAsync(runner);
@@ -880,6 +883,8 @@ public static class ReportWorkflowTests
                         LaboratoryEntryGrouping.Received => row.Received,
                         LaboratoryEntryGrouping.Released => row.Released ?? "",
                         LaboratoryEntryGrouping.DonePrint => printedIds.Contains(row.Id) ? "1" : "0",
+                        LaboratoryEntryGrouping.All => "1",
+                        LaboratoryEntryGrouping.EntryId => row.Id.ToString(CultureInfo.InvariantCulture),
                         _ => row.Patient
                     }).ToDictionary(group => group.Key, group => group.Select(row => row.Id).OrderDescending().ToList());
                     foreach (var actor in new[] { administrator, superuser })
@@ -999,17 +1004,30 @@ public static class ReportWorkflowTests
                 Check(exact.All(row => row.Action != "StatusFixtureTargetOnly"), "Exact actor excludes name mentions by another user");
             });
 
-            await runner.RunAsync("Dashboard SQLite: summaries and audit require active administrators and reads leave no audit traces", async () =>
+            await runner.RunAsync("Dashboard SQLite: laboratory reads need active staff, audit reads need active administrators, and reads leave no audit traces", async () =>
             {
-                async Task DeniedAsync(int actor)
+                async Task DeniedAuditAsync(int actor)
                 {
-                    foreach (var grouping in Enum.GetValues<LaboratoryEntryGrouping>())
-                        await RejectAsync(() => LabAdminService.GetStatusAsync(actor, grouping), typeof(InvalidOperationException));
                     await RejectAsync(() => AuditService.GetActivitySummaryAsync(actor), typeof(InvalidOperationException));
                     await RejectAsync(() => AuditService.GetEntriesAsync(actor, ""), typeof(InvalidOperationException));
                     await RejectAsync(() => AuditService.GetEntriesAsync(actor, "", new ActivityUserFilter(null)), typeof(InvalidOperationException));
                 }
-                foreach (var actor in new[] { creator, namesake, 0, -1 }) await DeniedAsync(actor);
+                async Task DeniedAsync(int actor)
+                {
+                    foreach (var grouping in Enum.GetValues<LaboratoryEntryGrouping>())
+                        await RejectAsync(() => LabAdminService.GetStatusAsync(actor, grouping), typeof(InvalidOperationException));
+                    await DeniedAuditAsync(actor);
+                }
+                // The dashboard counts the records an active technologist may already list, so staff counts are allowed
+                // while the audit surfaces, which the dashboard does not show, stay administrator-only for that account.
+                foreach (var actor in new[] { creator, namesake })
+                {
+                    await DeniedAuditAsync(actor);
+                    var staffTotal = (await LabAdminService.GetStatusAsync(actor, LaboratoryEntryGrouping.All)).Sum(slice => slice.Count);
+                    var adminTotal = (await LabAdminService.GetStatusAsync(administrator, LaboratoryEntryGrouping.All)).Sum(slice => slice.Count);
+                    Equal(adminTotal, staffTotal, "Active staff count every record the administrator sees");
+                }
+                foreach (var actor in new[] { 0, -1 }) await DeniedAsync(actor);
                 foreach (var actor in new[] { administrator, superuser, creator })
                 {
                     foreach (var status in new[] { "Pending", "Inactive" })

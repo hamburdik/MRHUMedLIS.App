@@ -832,8 +832,7 @@ public sealed partial class ReportWindow : Window
         var entryId = _entryId;
         await Task.Run(async () =>
         {
-            using var connection = new SqliteConnection(AppConfig.ConnectionString);
-            await connection.OpenAsync();
+            using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
             await AuditService.AuthorizeLaboratoryStaffAsync(connection, null, actorId);
         });
         if (_sessionExpired) return;
@@ -844,8 +843,7 @@ public sealed partial class ReportWindow : Window
         if (_sessionExpired) return;
         await Task.Run(async () =>
         {
-            using var connection = new SqliteConnection(AppConfig.ConnectionString);
-            await connection.OpenAsync();
+            using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
             await AuditService.RecordAsync(connection, null, actorId,
                 printStatus == CoreWebView2PrintStatus.Succeeded ? "Printed" : $"Print failed ({printStatus})", entryId: entryId);
         });

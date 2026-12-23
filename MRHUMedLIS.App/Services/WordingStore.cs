@@ -12,11 +12,51 @@ namespace MRHUMedLIS.App.Services;
 /// </summary>
 public static class WordingStore
 {
+    // A window takes its title before anything can be awaited, so the workstation's own overrides and typography are
+    // read once and kept: the fifth window of a session costs no more database work than the first. This class is the
+    // only writer of those rows, and every write drops the set it touched, so a rename reaches the next window built.
+    private static readonly Dictionary<string, Dictionary<string, string>> WordingCache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, Dictionary<string, ReportFieldStyle>> StyleCache = new(StringComparer.Ordinal);
+    private static readonly object CacheGate = new();
+
+    /// <summary>
+    /// Reads the overrides and the typography of one set before the first window is built, so the thread that paints the
+    /// login page never waits on the database. The application start calls this away from the UI thread.
+    /// </summary>
+    public static void PrepareWorkstation(WordingSet set)
+    {
+        ReadWorkstation(set);
+        if (set.CarriesStyles) ReadStylesWorkstation(set);
+    }
+
+    /// <summary>Drops what one set has cached, which is what lets a stored rename reach the windows built after it.</summary>
+    private static void Forget(WordingSet set)
+    {
+        lock (CacheGate)
+        {
+            WordingCache.Remove(set.Prefix);
+            StyleCache.Remove(set.Prefix);
+        }
+    }
+
+    /// <summary>
+    /// Drops every cached set. The application never needs this, because it stores wordings through the writers above,
+    /// which each drop their own set. A tool that writes the settings rows behind this class' back calls it so the next
+    /// window reads what the database actually holds.
+    /// </summary>
+    internal static void ForgetWorkstation()
+    {
+        lock (CacheGate)
+        {
+            WordingCache.Clear();
+            StyleCache.Clear();
+        }
+    }
+
     /// <summary>The overrides one set carries for this workstation, keyed by wording. A wording that was never renamed is absent.</summary>
     public static async Task<Dictionary<string, string>> ReadAsync(WordingSet set, int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         var stored = await ReadStoredAsync(connection, transaction, set);
@@ -31,8 +71,7 @@ public static class WordingStore
     /// </summary>
     public static async Task<Dictionary<string, string>> ReadWorkstationAsync(WordingSet set)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         var stored = await ReadStoredAsync(connection, transaction, set);
         await transaction.CommitAsync();
@@ -40,15 +79,16 @@ public static class WordingStore
     }
 
     /// <summary>
-    /// The same read for a window that is being built and cannot await, which answers with the designed wordings
-    /// whenever the database is not reachable yet, because a window always has to open.
+    /// The same read for a window that is being built and cannot await, served from the rows this workstation last
+    /// stored. A database that cannot be reached leaves the wordings designed into the application standing, or the ones
+    /// last read, because a window always has to open; a failure is never cached, so the next window tries again.
     /// </summary>
     public static Dictionary<string, string> ReadWorkstation(WordingSet set)
     {
+        lock (CacheGate) { if (WordingCache.TryGetValue(set.Prefix, out var known)) return new(known, StringComparer.Ordinal); }
         try
         {
-            using var connection = new SqliteConnection(AppConfig.ConnectionString);
-            connection.Open();
+            using var connection = SqliteDatabase.OpenConnection(AppConfig.ConnectionString);
             using var command = SelectCommand(connection, null, set);
             using var reader = command.ExecuteReader();
             var wordings = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -58,9 +98,19 @@ public static class WordingStore
                 if (set.Find(key) is null) continue;
                 wordings[key] = reader.GetString(1);
             }
+            lock (CacheGate) WordingCache[set.Prefix] = new(wordings, StringComparer.Ordinal);
             return wordings;
         }
-        catch (Exception) { return new Dictionary<string, string>(StringComparer.Ordinal); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Workstation wordings could not be read: {ex.Message}");
+            lock (CacheGate)
+            {
+                return WordingCache.TryGetValue(set.Prefix, out var last)
+                    ? new(last, StringComparer.Ordinal)
+                    : new Dictionary<string, string>(StringComparer.Ordinal);
+            }
+        }
     }
 
     /// <summary>
@@ -78,7 +128,7 @@ public static class WordingStore
             if (error is not null) throw new InvalidOperationException(error);
             staged.Add((key, WordingSet.Normalize(value)));
         }
-        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        var changed = await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
         {
             await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
             var stored = await ReadStoredAsync(connection, transaction, set);
@@ -103,28 +153,32 @@ public static class WordingStore
             await AuditService.RecordAsync(connection, transaction, actorId, action, details: Summarize(applied));
             return applied.Count;
         });
+        Forget(set);
+        return changed;
     }
 
     /// <summary>Removes the override of one wording, so it prints the wording the application was built with again.</summary>
     public static async Task<bool> ResetAsync(WordingSet set, int actorId, string key, string operation, string action)
     {
         if (set.Find(key) is null) throw new InvalidOperationException($"Unknown {set.Noun}.");
-        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        var removed = await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
         {
             await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
             using var command = new SqliteCommand("DELETE FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
             command.Parameters.Add("@key", SqliteType.Text).Value = set.SettingKey(key);
-            var removed = await command.ExecuteNonQueryAsync() > 0;
-            if (removed) await AuditService.RecordAsync(connection, transaction, actorId, action,
+            var deleted = await command.ExecuteNonQueryAsync() > 0;
+            if (deleted) await AuditService.RecordAsync(connection, transaction, actorId, action,
                 details: set.Row(key) + " prints its designed wording again.");
-            return removed;
+            return deleted;
         });
+        Forget(set);
+        return removed;
     }
 
     /// <summary>Removes every override of one set. Returns how many wordings went back to their designed wording.</summary>
     public static async Task<int> ResetAllAsync(WordingSet set, int actorId, string operation, string action)
     {
-        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        var removed = await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
         {
             await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
             var stored = await ReadStoredAsync(connection, transaction, set);
@@ -137,13 +191,14 @@ public static class WordingStore
                 details: Summarize(stored.Keys.Select(set.Row).Select(row => row + " reset").ToList()));
             return stored.Count;
         });
+        Forget(set);
+        return removed;
     }
 
     /// <summary>The typography this workstation chose for one set of wordings. A wording printed as designed is absent.</summary>
     public static async Task<Dictionary<string, ReportFieldStyle>> ReadStylesAsync(WordingSet set, int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         var styles = await ReadStylesStoredAsync(connection, transaction, set);
@@ -152,20 +207,32 @@ public static class WordingStore
     }
 
     /// <summary>
-    /// The same read for a window that is being built and cannot await, which answers with the designed typography
-    /// whenever the database is not reachable yet, because a window always has to open.
+    /// The same read for a window that is being built and cannot await, served from the typography this workstation last
+    /// stored. A database that cannot be reached leaves the typography designed into the application standing, because a
+    /// window always has to open; a failure is never cached, so the next window tries again.
     /// </summary>
     public static Dictionary<string, ReportFieldStyle> ReadStylesWorkstation(WordingSet set)
     {
+        lock (CacheGate) { if (StyleCache.TryGetValue(set.Prefix, out var known)) return new(known, StringComparer.Ordinal); }
         try
         {
-            using var connection = new SqliteConnection(AppConfig.ConnectionString);
-            connection.Open();
+            using var connection = SqliteDatabase.OpenConnection(AppConfig.ConnectionString);
             using var command = StyleSelectCommand(connection, null, set);
             using var reader = command.ExecuteReader();
-            return ReadStyles(reader, set);
+            var styles = ReadStyles(reader, set);
+            lock (CacheGate) StyleCache[set.Prefix] = new(styles, StringComparer.Ordinal);
+            return styles;
         }
-        catch (Exception) { return new Dictionary<string, ReportFieldStyle>(StringComparer.Ordinal); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Workstation typography could not be read: {ex.Message}");
+            lock (CacheGate)
+            {
+                return StyleCache.TryGetValue(set.Prefix, out var last)
+                    ? new(last, StringComparer.Ordinal)
+                    : new Dictionary<string, ReportFieldStyle>(StringComparer.Ordinal);
+            }
+        }
     }
 
     /// <summary>
@@ -181,7 +248,7 @@ public static class WordingStore
         var error = style.Validate();
         if (error is not null) throw new InvalidOperationException(error);
         var stored = WordingStyle.Encode(style);
-        return await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
+        var applied = await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
         {
             await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
             var previous = await ReadStyleAsync(connection, transaction, set, key);
@@ -200,6 +267,8 @@ public static class WordingStore
                 " (was " + (WordingStyle.Decode(previous) is { } before ? WordingStyle.Describe(before) : "the typography the application was built with") + ")");
             return true;
         });
+        Forget(set);
+        return applied;
     }
 
     private static async Task<Dictionary<string, ReportFieldStyle>> ReadStylesStoredAsync(

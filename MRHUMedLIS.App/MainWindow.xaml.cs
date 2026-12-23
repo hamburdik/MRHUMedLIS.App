@@ -33,12 +33,15 @@ public sealed partial class MainWindow : Window
         AccountSession.End();
         WindowBranding.Apply(this, "login");
         ApplyLoginWording(AppWordingSettingsService.ReadForWindow(), AppWordingSettingsService.ReadStylesForWindow());
+        // The clinic's own seal and logo stand on the login page too, although nobody has signed in to read them.
+        _ = ApplyLoginLogosAsync();
+        LetterheadImages.Changed += OnLetterheadChanged;
         SetWindowSize(460, 750);
         CenterOnScreen();
         RegenerateCaptcha();
         VersionText.Text = "v" + GetType().Assembly.GetName().Version?.ToString(4);
         _login = this;
-        Closed += (_, _) => { if (ReferenceEquals(_login, this)) _login = null; };
+        Closed += (_, _) => { if (ReferenceEquals(_login, this)) _login = null; LetterheadImages.Changed -= OnLetterheadChanged; };
         AppWindow.Closing += (_, args) =>
         {
             if (_navigating) return;
@@ -60,6 +63,7 @@ public sealed partial class MainWindow : Window
         {
             // A page that stayed in memory while the vendor renamed its wording must not reopen with the old names.
             login.RefreshLoginWording();
+            _ = login.ApplyLoginLogosAsync();
             login.AppWindow.Show();
             login.Activate();
             return;
@@ -87,6 +91,20 @@ public sealed partial class MainWindow : Window
         var stored = AppWordingSettingsService.ReadForWindow();
         AppWindow.Title = WindowBranding.Title("login", stored);
         ApplyLoginWording(stored, AppWordingSettingsService.ReadStylesForWindow());
+    }
+
+    /// <summary>
+    /// The two letterhead logos of this workstation, read from the slots the reports embed. The login page opens
+    /// before an account is known, so it shows the workstation's own artwork rather than the shipped file.
+    /// </summary>
+    private Task ApplyLoginLogosAsync() => Task.WhenAll(
+        LetterheadImages.ApplyAsync(LoginSealImage, ReportLetterhead.MunicipalitySlot),
+        LetterheadImages.ApplyAsync(LoginLogoImage, ReportLetterhead.OfficeSlot));
+
+    private void OnLetterheadChanged(object? sender, EventArgs e)
+    {
+        WindowBranding.ApplySealIcon(this);
+        _ = ApplyLoginLogosAsync();
     }
 
     // The license notice needs a realized XamlRoot, which the window does not have while it is still activating.
@@ -298,8 +316,7 @@ public sealed partial class MainWindow : Window
             user.PasswordHash = string.Empty;
             await Task.Run(async () =>
             {
-                using var connection = new SqliteConnection(AppConfig.ConnectionString);
-                await connection.OpenAsync();
+                using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
                 await AuditService.RecordAsync(connection, null, actorId, "Login");
             });
             Window landing = user.RoleName == AccountRoles.Mls ? new LabEntryWindow(user) : new AdministratorWindow(user);

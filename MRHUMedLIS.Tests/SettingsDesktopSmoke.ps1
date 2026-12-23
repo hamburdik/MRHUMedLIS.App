@@ -1198,8 +1198,8 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Invoke-Id 'RefreshActivityButton'; Ready
     [void](Wait-For { (Text-Matches 'Account Deleted') -and (Text-Matches 'Laboratory Entry Deleted') -and !(Text-Matches 'PDF Save Folder Reset') } 'filtered deletion audit visible')
     Capture 'settings-retained-activity.png'
-    Tab 'LaboratoryStatusTab'
-    [void](Wait-For { Find-Name 'No data' } 'status refresh after deletion')
+    Tab 'DashboardTab'
+    [void](Wait-For { $c = Find-Id 'RequestsValue'; $c -and $c.Current.Name -eq '0' } 'dashboard emptied after deletion')
     Tab 'UsersTab'
     Invoke-Id 'AdminSignOutButton'
     Use-Window 'LoginButton'

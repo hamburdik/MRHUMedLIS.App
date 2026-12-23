@@ -142,6 +142,16 @@ function Use-Window([string]$id, $app = $script:process) {
     $script:process = $app
     $script:window = Wait-For { Window-With $id $app } "owned window containing $id" 60
 }
+function Show-RequestForm([string]$probeId) {
+    # The landing dashboard load can still hold the page lock when the first tab press arrives, and a press on a
+    # locked tab is a silent no-op, so keep pressing until the form control is actually published.
+    [void](Wait-For {
+        if (Find-Id $probeId) { return $true }
+        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+        Start-Sleep -Milliseconds 400
+        return $false
+    } ('request form forward holding ' + $probeId))
+}
 function Assert-OwnedControl($control) {
     Assert ($null -ne $control -and $null -ne $script:window) 'Required control/window is missing.'
     Assert ($control.Current.ProcessId -eq $process.Id -and $window.Current.ProcessId -eq $process.Id) 'Refusing input to an unrelated process.'
@@ -248,6 +258,15 @@ function Login($account, [string]$landing = 'AdminSignOutButton') {
     if ($landing -ne 'AdminSignOutButton') {
         # Laboratory staff land on the request page, which names the account that is encoding.
         [void](Wait-For { $c = Find-Id $landing; $c -and $c.Current.IsEnabled } 'laboratory entry ready' 60)
+        # The entry page opens on its Laboratory Dashboard now, so bring the request form forward for the wording checks.
+        [void](Wait-For {
+            if (Find-Name 'Resume saved entry?') { return $true }
+            $tab = Find-Id 'RequestEntryTab'
+            $tab -and $tab.Current.IsEnabled
+        } 'entry page interactive' 30)
+        if (!(Find-Name 'Resume saved entry?')) {
+            Show-RequestForm 'LetterheadClinicText'
+        }
         # The encoding line prints the account's display name, not its login.
         $shown = if ($account.Display) { $account.Display } else { $account.Name }
         Assert ((Find-Id 'EnteredByText').Current.Name.Contains($shown)) "Unexpected laboratory entry account: $shown"
@@ -308,6 +327,51 @@ function Save-Shot([string]$name) {
         $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
         $bitmap.Save((Join-Path $ScreenshotDirectory $name), [System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+# What the pages paint for the seal. An Image publishes no wording to automation, and the automation rectangle of one
+# element does not agree with the coordinates a screen capture takes, so the whole window is read the way Save-Shot
+# reads it and the artwork is proved by how much of it carries the colour this run chose for the seal.
+function Count-Window-Chosen {
+    Assert ($window.Current.ProcessId -eq $process.Id) 'Refusing to capture an unrelated window.'
+    [void][RequestSmokeNative]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
+    Start-Sleep -Milliseconds 150
+    $rect = New-Object RequestSmokeNative+RECT
+    Assert ([RequestSmokeNative]::GetWindowRect([IntPtr]$window.Current.NativeWindowHandle, [ref]$rect)) 'The window rectangle could not be read.'
+    $bitmap = New-Object System.Drawing.Bitmap ($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $found = 0
+    try {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bitmap.Size)
+        $area = New-Object System.Drawing.Rectangle 0, 0, $bitmap.Width, $bitmap.Height
+        $data = $bitmap.LockBits($area, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        try {
+            $stride = [Math]::Abs($data.Stride)
+            $bytes = New-Object byte[] ($stride * $bitmap.Height)
+            [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+            for ($row = 0; $row -lt $bitmap.Height; $row += 3) {
+                $line = $row * $stride
+                for ($column = 0; $column -lt $bitmap.Width; $column += 3) {
+                    $offset = $line + $column * 3
+                    if ([Math]::Abs($bytes[$offset + 2] - 30) -le 14 -and [Math]::Abs($bytes[$offset + 1] - 120) -le 14 `
+                            -and [Math]::Abs($bytes[$offset] - 200) -le 14) { $found++ }
+                }
+            }
+        } finally { [void]$bitmap.UnlockBits($data) }
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+    $found
+}
+# Chosen-seal pixels a page shows while it paints the shipped artwork: none, because the shipped seal is a drawing and
+# carries no flat field of this colour. A page that shows the chosen seal paints hundreds of them.
+function Wait-Window-Seal([bool]$chosen, [string]$description, [int]$seconds = 20) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $seen = -1
+    while ($true) {
+        $seen = Count-Window-Chosen
+        if ($chosen -and $seen -ge 40) { return $seen }
+        if (!$chosen -and $seen -lt 10) { return $seen }
+        if ($timer.Elapsed.TotalSeconds -ge $seconds) { Write-Output ("Chosen-seal pixels: $seen. Timed out after ${seconds}s: $description"); return $seen }
+        Start-Sleep -Milliseconds 500
+    }
 }
 # The image picker is a Windows dialog, so it is found among the windows this run owns and answered there.
 function Choose-File([string]$path) {
@@ -459,17 +523,40 @@ SELECT changes();
     $bitmap.Dispose()
     Invoke-Id 'RequestLogoPick_municipality'
     Choose-File $sourcePng
-    $picked = Wait-ManagerStatus 'Municipality seal now shows on the request page and in every report*' 'the chosen seal to be reported'
+    $picked = Wait-ManagerStatus 'Municipality seal now shows on every page and in every report*' 'the chosen seal to be reported'
     Assert (Test-Path -LiteralPath $storedLogo) "The chosen image was not stored: $picked"
     Assert ((Find-Id 'RequestLogoState_municipality').Current.Name -ceq 'Shows the chosen image on this workstation.') `
         'The seal row does not report the chosen image.'
     Assert ((Find-Id 'RequestLogoReset_municipality').Current.IsEnabled) 'The chosen seal cannot be reset.'
     Assert ((Find-Id 'RequestLogoState_office').Current.Name -ceq 'Shows MRHU_Logo.png, the image shipped with the application.') `
         'A chosen seal reached the other letterhead slot.'
+    # The seal reaches the pages nobody reopened: the dashboard holding the vendor card redraws while it stays open, the
+    # login page reads the slot again as the vendor signs out to it, and the request form of the next operator paints it
+    # in its own header. The icon file beside the seal is what a title bar, the taskbar and an Alt+Tab card read.
+    $captionFile = Join-Path (Split-Path -Parent $storedLogo) 'caption.ico'
+    [void](Wait-For { Test-Path $captionFile } 'the caption icon to follow the seal' 10)
+    Assert ((Wait-Window-Seal $true 'the dashboard header to paint the chosen seal') -ge 40) `
+        'The administrator header still paints the shipped seal after a new one was chosen.'
+    Save-Shot '03-chosen-seal-admin.png'
+    Sign-Out 'AdminSignOutButton'
+    Assert ((Wait-Window-Seal $true 'the login page to paint the chosen seal') -ge 40) `
+        'The login page still paints the shipped seal after a new one was chosen.'
+    Save-Shot '04-chosen-seal-login.png'
+    Login $staff 'SignOutButton'
+    Assert ((Wait-Window-Seal $true 'the request page to paint the chosen seal') -ge 40) `
+        'The request page still paints the shipped seal after a new one was chosen.'
+    Save-Shot '05-chosen-seal-request.png'
+    Sign-Out 'SignOutButton'
+    Login ([pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword })
+    Enter-SuperAdminPage
     Invoke-Id 'RequestLogoReset_municipality'
-    [void](Wait-ManagerStatus 'Municipality seal shows MALUNGON.png again on the request page and in every report*' 'the seal reset to be reported')
+    [void](Wait-ManagerStatus 'Municipality seal shows MALUNGON.png again on every page and in every report*' 'the seal reset to be reported')
     Assert (!(Test-Path -LiteralPath $storedLogo)) 'Resetting the seal left the stored copy behind.'
-    Write-Output 'PASS A chosen image replaces the shipped seal for this workstation and returns after a reset.'
+    Assert (!(Test-Path -LiteralPath $captionFile)) 'Resetting the seal left the caption icon behind.'
+    Assert ((Wait-Window-Seal $false 'the dashboard header to fall back to the shipped seal') -lt 10) `
+        'The administrator header kept the chosen seal after it was reset.'
+    Save-Shot '06-reset-seal-admin.png'
+    Write-Output 'PASS A chosen image replaces the shipped seal on every page of this workstation and returns after a reset.'
 
     # The page still reads its wordings after the seal made a round trip, which is what the request page must survive.
     Sign-Out 'AdminSignOutButton'
@@ -484,8 +571,8 @@ SELECT changes();
     Login ([pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword })
     Enter-SuperAdminPage
     Invoke-Id 'ResetRequestFieldsButton'
-    $all = Wait-ManagerStatus '3 fields print the wording the page was built with again*' 'every field to return'
-    Assert ($all -clike '*3 fields*') "Reset All did not count the renamed fields: $all"
+    $all = Wait-ManagerStatus '3 wordings print the wording the page was built with again*' 'every wording to return'
+    Assert ($all -clike '*3 wordings*') "Reset All did not count the renamed wordings: $all"
     Assert ((Stored-Count) -eq 0) 'Reset All left a wording row behind.'
     Assert ((Get-FieldWording $tabKey) -ceq $designedTab -and (Get-FieldWording $firstKey) -ceq $designedFirst) `
         'The manager still shows a rename that was reset.'

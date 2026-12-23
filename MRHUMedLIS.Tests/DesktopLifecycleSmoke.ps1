@@ -99,10 +99,20 @@ function Login-Superuser {
     Use-Window 'OpenLaboratoryButton'
     Ready
 }
+function Show-RequestForm {
+    # The laboratory page opens on its own dashboard, so bring the request form forward for the draft checks.
+    [void](Wait-For {
+        if (Find-Id 'PatientFirstNameInput') { return $true }
+        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+        Start-Sleep -Milliseconds 400
+        return $false
+    } 'request form forward' 30)
+}
 function Open-Laboratory {
     Login-Superuser
     Invoke-Id 'OpenLaboratoryButton'
     Use-Window 'AdministrationButton'
+    Show-RequestForm
     Set-Text 'PatientFirstNameInput' 'Unsaved Lifecycle Draft'
 }
 function Lock-User {
@@ -201,6 +211,7 @@ SELECT @name,'Lifecycle','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE
                     Check (![LifecycleNative]::IsWindow($sourceHandle)) 'successful administration closes original lab window'
                     Check (@(App-Windows).Count -eq 1) 'administration opens exactly one destination'
                     Invoke-Id 'OpenLaboratoryButton'; Use-Window 'AdministrationButton'
+                    Show-RequestForm
                     Set-Text 'PatientFirstNameInput' 'Preserve Rejected Navigation'
                     [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Inactive' WHERE Id=@id AND Username=@name;" @{id=$id;name=$users.super.Name})
                     Invoke-Id 'AdministrationButton'; Invoke-Name 'Switch'

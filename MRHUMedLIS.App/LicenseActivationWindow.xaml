@@ -13,7 +13,8 @@
         <StackPanel Width="500" HorizontalAlignment="Center" Margin="0,24,0,24" Spacing="0">
 
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,0,0,20">
-                <Image Source="ms-appx:///Assets/MALUNGON.png" Width="44" Height="44" VerticalAlignment="Center"
+                <Image x:Name="LicenseSealImage" Source="ms-appx:///Assets/MALUNGON.png" Width="44" Height="44" VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="LicenseSealImage"
                        AutomationProperties.Name="Municipality of Malungon seal"/>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="MRHUMedLIS" FontSize="18" FontWeight="SemiBold"

@@ -80,8 +80,7 @@ public static class ReportDocumentService
         ArgumentNullException.ThrowIfNull(document);
         var error = Validate(document);
         if (error is not null) throw new ArgumentException(error, nameof(document));
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, ReportEditingOperation);
         await WriteAsync(connection, transaction, DocumentKeyPrefix + document.RecordId, Serialize(document));
@@ -107,8 +106,7 @@ public static class ReportDocumentService
         if (string.IsNullOrWhiteSpace(templateId)) throw new ArgumentException("Choose a report type.", nameof(templateId));
         var error = ValidateDefinitions(definitions);
         if (error is not null) throw new ArgumentException(error, nameof(definitions));
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, ReportEditingOperation);
         await WriteAsync(connection, transaction, TemplateKeyPrefix + templateId, SerializeTemplate(definitions));
@@ -120,8 +118,7 @@ public static class ReportDocumentService
     /// <summary>Removes the stored document of a deleted laboratory request.</summary>
     public static async Task DeleteAsync(int actorId, int entryId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         await DeleteAsync(connection, transaction, entryId);
@@ -196,8 +193,7 @@ public static class ReportDocumentService
 
     private static async Task<string?> ReadAsync(int actorId, string key)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);

@@ -72,8 +72,7 @@ public static class GeneratedReportService
     public static async Task<IReadOnlyList<long>> ExportAsync(int actorId, int year, string destination)
     {
         if (year is < 1900 or > 9999) throw new ArgumentOutOfRangeException(nameof(year), "Select a report year from 1900 through 9999.");
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeSettingsAsync(connection, transaction, actorId);
         var target = ValidateDestination(destination);

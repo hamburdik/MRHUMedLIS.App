@@ -80,6 +80,16 @@ function Use-Window($id) {
         foreach ($candidate in $windows) { if (Find-Id $id $candidate) { return $candidate } }
     } "own window containing $id" 60
 }
+function Show-RequestForm([string]$probeId) {
+    # The landing dashboard load can still hold the page lock when the first tab press arrives, and a press on a
+    # locked tab is a silent no-op, so keep pressing until the form control is actually published.
+    [void](Wait-For {
+        if (Find-Id $probeId) { return $true }
+        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+        Start-Sleep -Milliseconds 400
+        return $false
+    } ('request form forward holding ' + $probeId))
+}
 function Invoke-Control($control) { $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
 function Invoke-Id($id) { Invoke-Control (Wait-For { $c = Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $id") }
 function Invoke-Name($name) { Invoke-Control (Wait-For { $c = Find-Name $name; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $name") }
@@ -193,6 +203,34 @@ function Check-Lab($code, [bool]$checked) {
     $state = if ($checked) { [Windows.Automation.ToggleState]::On } else { [Windows.Automation.ToggleState]::Off }
     if ($toggle.Current.ToggleState -ne $state) { $toggle.Toggle() }
     [void](Wait-For { $toggle.Current.ToggleState -eq $state } 'laboratory selection')
+    if ($checked) { Expect-ReceivedDetails ('select ' + $code) }
+}
+function Expect-ReceivedDetails([string]$stage) {
+    # Choosing a laboratory type opens the request details in a window of its own, where the received date and time live.
+    $picker = Wait-For { Find-Id 'ReceivedDetailsDateInput' } ($stage + ': the request details window opened') 20
+    # The window belongs to the request page, so it hangs inside that page rather than beside it on the desktop.
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    $node = $picker
+    $popup = $null
+    while ($node) {
+        $parent = $walker.GetParent($node)
+        if (!$parent) { break }
+        if ($parent.Current.ControlType -eq [Windows.Automation.ControlType]::Window) { $popup = $parent; break }
+        $node = $parent
+    }
+    Assert ($null -ne $popup) ($stage + ': the request details window is missing.')
+    $band = $popup.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ReceivedDetailsBandText'))
+    Assert ($null -ne $band -and $band.Current.Name -ceq 'DATE AND TIME SAMPLE COLLECTED') ($stage + ': the collected date and time band does not read DATE AND TIME SAMPLE COLLECTED.')
+    $ok = $popup.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ReceivedDetailsOkButton'))
+    Assert ($null -ne $ok -and $ok.Current.IsEnabled) ($stage + ': the ok button is missing or disabled.')
+    Invoke-Control $ok
+    [void](Wait-For { !(Find-Id 'ReceivedDetailsDateInput') } ($stage + ': the request details window closed') 20)
+    [void](Wait-For {
+        $button = Find-Id 'ClearEntryButton'
+        return $button -and $button.Current.IsEnabled
+    } ($stage + ': the request page is live again') 20)
 }
 function Wait-Lab($code) {
     [void](Wait-For { $c = Find-Id 'LaboratorySectionTitle'; $c -and $c.Current.Name.EndsWith($code) } 'active laboratory')
@@ -222,6 +260,7 @@ function Edit-Lab($name, $code) {
     $radio = Wait-For { Find-Name $name (Find-Id 'EditLabInput') } 'edit laboratory radio'
     $radio.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Wait-Lab $code
+    Expect-ReceivedDetails ('edit ' + $code)
 }
 function Rows {
     $ids = 'TestInput','ResultChoiceInput','ResultInput','UnitInput','RemoveFecalSmearButton','RemoveSkinSlitSmearButton','SkinSlitSmearDescriptionInput','AfbFieldInput'
@@ -325,12 +364,6 @@ function Read-DialogText {
         Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -match '(?m)^- ' } | ForEach-Object { $_.Current.Name })
     $bodies -join "`n"
 }
-function Approve-CollectedDateTime([string]$stage) {
-    # Submitting with the received clock reading untouched always asks when the sample was collected first.
-    try { [void](Wait-For { $c = Find-Name 'Proceed'; if ($c -and $c.Current.IsEnabled) { $c } } ($stage + ': collected datetime prompt') 15) }
-    catch { Write-DialogDump ($stage + '-prompt'); Capture ($stage + '-prompt'); throw }
-    Invoke-Name 'Proceed'
-}
 try {
     Assert (!(Test-Path -LiteralPath $dataDirectory)) 'Temporary directory unexpectedly already exists.'
     $ownsDirectory = $true
@@ -354,7 +387,10 @@ WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETU
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))
     $captcha = ($texts | Where-Object { $_.Current.Name -match '^[A-Z2-9]$' } | ForEach-Object { $_.Current.Name }) -join ''
     Set-Value (Find-Id 'CaptchaInput') $captcha
-    Invoke-Id 'LoginButton'; Use-Window 'SubmitEntryButton'
+    Invoke-Id 'LoginButton'; Use-Window 'RequestEntryTab'
+    # The entry page opens on its Laboratory Dashboard now, so bring the request form forward for the fixture.
+    Show-RequestForm 'SubmitEntryButton'
+    Use-Window 'SubmitEntryButton'
     $password = $captcha = $null
     Assert (!(Find-Id 'PregnancyStatusInput') -or (Find-Id 'PregnancyStatusInput').Current.IsOffscreen) 'Pregnancy appears before Gender is selected.'
     Select-Combo 'SexInput' 'Female'; Select-Combo 'PregnancyStatusInput' 'Not specified'
@@ -389,6 +425,7 @@ WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETU
         Check-Lab $code $false
     }
     Write-Output 'PASS Seven ordered selectors; removed codes absent; primary Hemoglobin retained.'
+    Write-Output 'PASS Choosing a laboratory type opens the request details window with the received date and an ok button.'
     Check-Lab 'LABSTOE' $true; Wait-Lab 'LABSTOE'
     # The results panel virtualizes, so only the rows near the viewport exist in the UIA tree. Everything
     # below compares a realized prefix against the template order rather than a fixed row count.
@@ -505,12 +542,12 @@ WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETU
     Invoke-Name 'OK'; [void](Wait-For { (Find-Id 'SubmitEntryButton').Current.IsEnabled } 'validation dismissed')
     Set-Value $blank.Test 'Smoke golden smear'; Set-Value $blank.Choice 'Golden custom finding'
     # The additional smear result is still blank, so it must be listed missing; its untouched /lpf unit alone must not.
-    Invoke-Id 'SubmitEntryButton'; Approve-CollectedDateTime 'blank results submit'
+    Invoke-Id 'SubmitEntryButton'
     [void](Wait-For { Find-Name 'Missing Laboratory Results' } 'missing results popup')
     $listed = ((Read-DialogText) -replace "[`r`n]+", ' / ')
     Assert ($listed -clike '*DIRECT FECAL SMEAR (additional)*') ('Blank additional smear not listed missing: ' + $listed)
     Assert ($listed -notmatch '/lpf') ('Missing results popup repeats the unit text: ' + $listed)
-    Write-Output 'PASS Proceed prompt accepted; blank additional smear listed by name only.'
+    Write-Output 'PASS Blank additional smear listed by name only.'
     Invoke-Name 'Review'; [void](Wait-For { !(Find-Name 'Missing Laboratory Results') } 'missing results reviewed')
     # The unit keeps its pre-filled /lpf: a result alone is enough to submit, and the field stays open for editing.
     $optional = Row 'DIRECT FECAL SMEAR (additional)'; Set-Value $optional.Test 'Smoke optional saved'; Set-Value $optional.Choice 'Optional saved finding'
@@ -518,7 +555,7 @@ WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETU
     Set-Value (Row 'Color').Choice 'Yellow'; Set-Value (Row 'Consistency').Choice 'Formed'
     Set-Value (Row 'CELL STRUCTURE').Choice 'No abnormal cells seen'
     $expected = ConvertFrom-Json (Snapshot)
-    Invoke-Id 'SubmitEntryButton'; Approve-CollectedDateTime 'final submit'
+    Invoke-Id 'SubmitEntryButton'
     try { [void](Wait-For { Find-Name 'Entry Submitted' } 'native successful submission') }
     catch { Write-DialogDump 'submit'; Capture 'submit-blocked'; throw }
     Invoke-Name 'OK'; [void](Wait-For { (Get-Value (Find-Id 'PatientFirstNameInput')) -eq '' -and (Find-Id 'SubmitEntryButton').Current.IsEnabled } 'post-submit reset')

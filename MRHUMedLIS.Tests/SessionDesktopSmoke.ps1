@@ -124,6 +124,16 @@ function Use-Window([string]$id, $app = $script:process) {
     $script:process = $app
     $script:window = Wait-For { Window-With $id $app } "owned window containing $id" 60
 }
+function Show-RequestForm([string]$probeId) {
+    # The landing dashboard load can still hold the page lock when the first tab press arrives, and a press on a
+    # locked tab is a silent no-op, so keep pressing until the form control is actually published.
+    [void](Wait-For {
+        if (Find-Id $probeId) { return $true }
+        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+        Start-Sleep -Milliseconds 400
+        return $false
+    } ('request form forward holding ' + $probeId))
+}
 function Assert-OwnedControl($control) {
     Assert-OwnedProcess $script:process
     Assert ($null -ne $control -and $null -ne $script:window) 'Required control/window is missing.'
@@ -202,6 +212,33 @@ function Invoke-Id([string]$id) {
 function Invoke-Name([string]$name) {
     Invoke-Control (Wait-For { $c = Find-Name $name; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $name")
 }
+function Expect-ReceivedDetails([string]$stage) {
+    # Choosing a laboratory type opens the request details in a window of its own, where the received date and time live.
+    $picker = Wait-For { Find-Id 'ReceivedDetailsDateInput' } ($stage + ': the request details window opened') 20
+    # The window belongs to the request page, so it hangs inside that page rather than beside it on the desktop.
+    $walker = [Windows.Automation.TreeWalker]::RawViewWalker
+    $node = $picker
+    $popup = $null
+    while ($node) {
+        $parent = $walker.GetParent($node)
+        if (!$parent) { break }
+        if ($parent.Current.ControlType -eq [Windows.Automation.ControlType]::Window) { $popup = $parent; break }
+        $node = $parent
+    }
+    Assert ($null -ne $popup) ($stage + ': the request details window is missing.')
+    $band = $popup.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ReceivedDetailsBandText'))
+    Assert ($null -ne $band -and $band.Current.Name -ceq 'DATE AND TIME SAMPLE COLLECTED') ($stage + ': the collected date and time band does not read DATE AND TIME SAMPLE COLLECTED.')
+    $ok = $popup.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'ReceivedDetailsOkButton'))
+    Assert ($null -ne $ok -and $ok.Current.IsEnabled) ($stage + ': the ok button is missing or disabled.')
+    Invoke-Control $ok
+    [void](Wait-For { !(Find-Id 'ReceivedDetailsDateInput') } ($stage + ': the request details window closed') 20)
+    [void](Wait-For {
+        $button = Find-Id 'ClearEntryButton'
+        return $button -and $button.Current.IsEnabled
+    } ($stage + ': the request page is live again') 20)
+}
 function Post-Close {
     Assert-OwnedControl $window
     $handle = [IntPtr]$window.Current.NativeWindowHandle
@@ -248,7 +285,20 @@ function Login($account, [switch]$Administrator, [switch]$ExpectBlocked) {
     if ($Administrator) {
         Use-Window 'AdminSignOutButton'
         [void](Wait-For { $s = Find-Id 'AdminStatusText'; $s -and $s.Current.Name -eq 'Ready' -and (Find-Id 'AdminSignOutButton').Current.IsEnabled } 'administrator ready')
-    } else { Use-Window 'SubmitEntryButton' }
+    } else {
+        Use-Window 'RequestEntryTab'
+        # The entry page opens on its Laboratory Dashboard; the request form returns once the page unlocks,
+        # unless a resume prompt is waiting for an answer.
+        [void](Wait-For {
+            if (Find-Name 'Resume saved entry?') { return $true }
+            $tab = Find-Id 'RequestEntryTab'
+            $tab -and $tab.Current.IsEnabled
+        } 'entry page interactive' 30)
+        if (!(Find-Name 'Resume saved entry?')) {
+            Show-RequestForm 'SubmitEntryButton'
+            Use-Window 'SubmitEntryButton'
+        }
+    }
 }
 function Entry-Ready {
     [void](Wait-For { (Find-Name 'Resume saved entry?') -or ((Find-Id 'SubmitEntryButton').Current.IsEnabled -and (Find-Id 'ClearEntryButton').Current.IsEnabled) } 'entry ready or resume prompt')
@@ -264,7 +314,12 @@ function Resume-Choice([ValidateSet('Resume entry', 'Start new entry', 'Sign out
         Use-Window 'LoginButton'
     } else {
         Invoke-Name $choice
-        [void](Wait-For { !(Find-Name 'Resume saved entry?') -and (Find-Id 'SubmitEntryButton').Current.IsEnabled } 'resume choice finished')
+        [void](Wait-For { !(Find-Name 'Resume saved entry?') -and (Find-Id 'RequestEntryTab').Current.IsEnabled } 'resume choice finished')
+        if ($choice -ceq 'Start new entry') {
+            # A fresh start lands on the Laboratory Dashboard, so bring the request form back for the fixture.
+            Show-RequestForm 'SubmitEntryButton'
+        }
+        [void](Wait-For { (Find-Id 'SubmitEntryButton').Current.IsEnabled -and (Find-Id 'ClearEntryButton').Current.IsEnabled } 'request form ready' 30)
     }
 }
 function Sign-Out([switch]$Administrator) {
@@ -409,6 +464,7 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     Focus-Control $lab
     $lab.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     [void](Wait-For { $title = Find-Id 'LaboratorySectionTitle'; $title -and $title.Current.Name.EndsWith('LABASSS') } 'skin smear selected')
+    Expect-ReceivedDetails 'select LABASSS'
     $site = @(Wait-For { $rows = @(Skin-Rows | Where-Object { $_.Description }); if ($rows.Count -gt 0) { $rows } } 'skin site rows')[0]
     Type-Value $site.Test 'Smoke skin site'
     Type-Value $site.Description 'Smoke description'

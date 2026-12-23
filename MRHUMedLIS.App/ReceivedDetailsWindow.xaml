@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="MRHUMedLIS.App.ReceivedDetailsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    mc:Ignorable="d"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    Title="Malungon RHU Clinical Laboratory — Date and Time Collected">
+
+    <Grid x:Name="ReceivedDetailsRoot" RequestedTheme="Light" Background="#F3F2F8">
+        <Border Background="White" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="1"
+                CornerRadius="6" Padding="24,20" MaxWidth="520" Margin="24" HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+            <StackPanel Spacing="14">
+                <TextBlock x:Name="ReceivedDetailsBandText" Text="DATE AND TIME SAMPLE COLLECTED" FontSize="13" FontWeight="Bold"
+                           Foreground="{ThemeResource SystemControlBackgroundAccentBrush}"
+                           AutomationProperties.AutomationId="ReceivedDetailsBandText"/>
+
+                <CalendarDatePicker x:Name="ReceivedDetailsDateInput" Header="Date &amp; time received *"
+                                    PlaceholderText="YYYY/MM/DD"
+                                    DateFormat="{}{year.full}/{month.integer(2)}/{day.integer(2)}"
+                                    HorizontalAlignment="Stretch" Margin="0,4,0,0"
+                                    AutomationProperties.AutomationId="ReceivedDetailsDateInput"/>
+
+                <TimePicker x:Name="ReceivedDetailsTimeInput" ClockIdentifier="24HourClock" HorizontalAlignment="Stretch"
+                            AutomationProperties.Name="Time received"
+                            AutomationProperties.AutomationId="ReceivedDetailsTimeInput"/>
+
+                <TextBlock x:Name="ReceivedDetailsNoteText" TextWrapping="Wrap" FontSize="13"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           AutomationProperties.AutomationId="ReceivedDetailsNoteText"/>
+
+                <Button x:Name="ReceivedDetailsOkButton" Content="OK" Style="{StaticResource AccentButtonStyle}"
+                        FontWeight="SemiBold" FontSize="14" Height="40" MinWidth="120" HorizontalAlignment="Right"
+                        BorderThickness="0" Click="ReceivedDetailsOkButton_Click"
+                        AutomationProperties.AutomationId="ReceivedDetailsOkButton"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

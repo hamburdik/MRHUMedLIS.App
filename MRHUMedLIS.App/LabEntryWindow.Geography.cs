@@ -26,6 +26,9 @@ public sealed partial class LabEntryWindow
         MunicipalityInput.RegisterPropertyChangedCallback(ComboBox.TextProperty, (_, _) => ReopenIfTownTyped());
         BarangayInput.SelectionChanged += (_, _) => BarangayChosen(ComboText(BarangayInput));
         BarangayInput.LostFocus += (_, _) => BarangayChosen(ComboText(BarangayInput));
+        // Caught at the keystroke rather than on focus loss: the box puts its own selection back into the text as it
+        // is left, which would hide the fact that the operator deleted it.
+        BarangayInput.RegisterPropertyChangedCallback(ComboBox.TextProperty, (_, _) => ReleaseTownIfBarangayBlank());
     }
 
     /// <summary>Restores the default pair: the whole province in the municipality box and Malungon's barangays.</summary>
@@ -59,6 +62,14 @@ public sealed partial class LabEntryWindow
         _town = name;
         _townIsPinned = false;
         ApplyGeography();
+    }
+
+    /// <summary>Releases the town a barangay implied the moment that barangay is emptied at the keyboard.</summary>
+    private void ReleaseTownIfBarangayBlank()
+    {
+        if (_applyingGeography || _isClosed) return;
+        if ((BarangayInput.Text ?? string.Empty).Trim().Length != 0) return;
+        BarangayChosen(string.Empty);
     }
 
     /// <summary>

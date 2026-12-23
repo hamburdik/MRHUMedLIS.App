@@ -54,13 +54,12 @@ public static class LabAdminService
 
     /// <summary>
     /// Requests still awaiting release, oldest first, for the overdue monitor. Empty release text counts as
-    /// unreleased because the status charts group it that way.
+    /// unreleased because the dashboard counts it as awaiting release.
     /// </summary>
     public static async Task<List<LabEntryRecord>> GetUnreleasedEntriesAsync(int actorId, int limit = 500)
     {
         if (limit <= 0) throw new ArgumentOutOfRangeException(nameof(limit));
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand($"""
@@ -81,14 +80,22 @@ public static class LabAdminService
 
     public static async Task<List<LabEntryRecord>> GetEntriesAsync(int actorId, string search, LaboratoryEntryFilter? filter)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
 
         // Category names come from the same catalogue used for display, not duplicated SQL literals.
         var categoryValues = string.Join(", ", LaboratoryCategory.All.Select((_, index) => $"(@code{index}, @name{index})"));
-        var predicate = filter is null ? "1 = 1" : $"({GroupingExpression(filter.Grouping)}) COLLATE BINARY = @filter";
+        // A chart mark for one calendar day, or for a tail folded into "Other", stands for several keys at once,
+        // so it narrows the list with a key set while a single slice keeps its plain equality match. An empty set is
+        // deliberately no records at all rather than the unfiltered list.
+        var grouped = filter is null ? null : $"({GroupingExpression(filter.Grouping)}) COLLATE BINARY";
+        var keys = filter?.Values;
+        var predicate = filter is null ? "1 = 1"
+            : keys is { Count: 0 } ? "0 = 1"
+                : keys is { Count: > 0 }
+                    ? $"{grouped} IN ({string.Join(", ", keys.Select((_, index) => $"@filter{index}"))})"
+                    : $"{grouped} = @filter";
         using var command = new SqliteCommand($"""
             WITH category(Code, Name) AS (VALUES {categoryValues})
             SELECT {EntryColumns}
@@ -113,8 +120,13 @@ public static class LabAdminService
         command.Parameters.Add("@search", SqliteType.Text).Value = "%" + EscapeLike(search) + "%";
         // A chart slice represents the full dataset, so its drill-down must not truncate at 200.
         command.Parameters.Add("@limit", SqliteType.Integer).Value = filter is null ? 200 : -1;
-        if (filter is not null)
-            command.Parameters.Add("@filter", SqliteType.Text).Value = (object?)filter.Value ?? DBNull.Value;
+        if (filter is not null && keys is not { Count: 0 })
+        {
+            if (keys is { Count: > 0 } set)
+                for (var index = 0; index < set.Count; index++)
+                    command.Parameters.Add($"@filter{index}", SqliteType.Text).Value = set[index];
+            else command.Parameters.Add("@filter", SqliteType.Text).Value = (object?)filter.Value ?? DBNull.Value;
+        }
         for (var index = 0; index < LaboratoryCategory.All.Count; index++)
         {
             command.Parameters.Add($"@code{index}", SqliteType.Text).Value = LaboratoryCategory.All[index].Code;
@@ -127,12 +139,16 @@ public static class LabAdminService
         return entries;
     }
 
+    /// <summary>
+    /// The dashboard aggregates every record this account may already list on the Laboratory Entries tab, so the read
+    /// carries the same gate as that list: an active laboratory staff account, whether technologist or administrator.
+    /// A pending, inactive or missing account is refused before any row is counted.
+    /// </summary>
     public static async Task<List<LaboratoryStatusSlice>> GetStatusAsync(int actorId, LaboratoryEntryGrouping grouping)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
-        await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
+        await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         var expression = GroupingExpression(grouping);
         using var command = new SqliteCommand($"""
             SELECT ({expression}) COLLATE BINARY AS SliceKey, COUNT(*), MAX({CreatorName}) AS CreatorName
@@ -156,6 +172,8 @@ public static class LabAdminService
                     LaboratoryEntryGrouping.Received => TimestampLabel(key),
                     LaboratoryEntryGrouping.Released => key.Length == 0 ? "Not yet released" : TimestampLabel(key),
                     LaboratoryEntryGrouping.DonePrint => key == "1" ? "Done Print — PDF generated" : "PDF not generated",
+                    LaboratoryEntryGrouping.All => "Every saved request",
+                    LaboratoryEntryGrouping.EntryId => $"Entry {key}",
                     _ => key
                 };
                 slices.Add(new LaboratoryStatusSlice(key, label, reader.GetInt64(1)));
@@ -206,7 +224,11 @@ public static class LabAdminService
             CASE WHEN EXISTS (SELECT 1 FROM ActivityLog AS pdf
                 WHERE pdf.EntryId = r.EntryId AND pdf.Action = 'LaboratoryPdfReprinted') THEN '1' ELSE '0' END
             """,
+        // Every record matches its own sentinel, so the card counting all of them opens the whole list without a
+        // separate unfiltered query path.
+        LaboratoryEntryGrouping.All => "'1'",
         LaboratoryEntryGrouping.PatientName => "r.PatientName",
+        LaboratoryEntryGrouping.EntryId => "CAST(r.EntryId AS TEXT)",
         LaboratoryEntryGrouping.ReleasedLaboratoryType =>
             "CASE WHEN r.DateTimeReleased IS NOT NULL THEN COALESCE(r.LaboratoryCode, '') END",
         _ => throw new ArgumentOutOfRangeException(nameof(grouping))
@@ -219,8 +241,7 @@ public static class LabAdminService
 
     public static async Task<LabEntryRecord> GetEntryAsync(int actorId, int entryId)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         var (entry, _) = await ReadSavedEntryAsync(connection, transaction, entryId);
@@ -287,8 +308,7 @@ public static class LabAdminService
             ReferenceRange = row.ReferenceRange, LowerLimit = row.LowerLimit, UpperLimit = row.UpperLimit,
             Description = row.Description, AfbField = row.AfbField
         }).ToArray();
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeSettingsAsync(connection, transaction, actorId);
         var (entry, rowNumbers) = await ReadSavedEntryAsync(connection, transaction, entryId);
@@ -384,8 +404,7 @@ public static class LabAdminService
     /// </summary>
     public static async Task<List<LabSignatory>> GetSignatoryChoicesAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
@@ -415,8 +434,7 @@ public static class LabAdminService
     public static async Task<byte[]?> GetSignatorySignatureAsync(int actorId, string role, string name, int? userId)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
@@ -436,8 +454,7 @@ public static class LabAdminService
     /// <summary>Active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) accounts with their complete names.</summary>
     public static async Task<List<LabSignatoryUser>> GetMlsStaffAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
@@ -470,8 +487,7 @@ public static class LabAdminService
         }
         if (signatories.Select(signatory => signatory.Role).Distinct().Count() != signatories.Count)
             throw new ArgumentException("Each signatory role may appear only once.", nameof(signatories));
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         var (currentEntry, _) = await ReadSavedEntryAsync(connection, transaction, entryId);
@@ -581,8 +597,7 @@ public static class LabAdminService
 
     public static async Task DeleteEntryAsync(int actorId, int entryId, string expectedPatientId)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizePermanentSuperuserAsync(connection, transaction, actorId, "delete a laboratory entry");
         string patientId;
@@ -613,8 +628,7 @@ public static class LabAdminService
 
     public static async Task UpdateReleasedAsync(int actorId, int entryId, DateTime? expectedReleased, DateTime newReleased, string expectedRevision)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         var (entry, _) = await ReadSavedEntryAsync(connection, transaction, entryId);
@@ -653,8 +667,7 @@ public static class LabAdminService
     /// <summary>Call only after the local PDF was successfully generated.</summary>
     public static async Task RecordPdfAsync(int actorId, int entryId)
     {
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using (var exists = new SqliteCommand("SELECT EntryId FROM laboratoryrequest WHERE EntryId = @entryId;", connection, transaction))

@@ -22,10 +22,11 @@
 
                 <TextBlock Grid.Column="2" x:Name="VersionText" TextAlignment="Center" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
 
-                <Image Grid.Row="1" Source="ms-appx:///Assets/MALUNGON.png"
+                <Image Grid.Row="1" x:Name="LoginSealImage" Source="ms-appx:///Assets/MALUNGON.png"
                        Width="64" Height="64"
                        Stretch="Uniform"
-                       VerticalAlignment="Center"/>
+                       VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="LoginSealImage"/>
 
                 <StackPanel Grid.Row="1" Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="LoginBrandFirstText" Text="Malungon"
@@ -41,10 +42,11 @@
                        TextAlignment="Center"/>
                 </StackPanel>
 
-                <Image Grid.Row="1" Grid.Column="2" Source="ms-appx:///Assets/MRHU_Logo.png"
+                <Image Grid.Row="1" Grid.Column="2" x:Name="LoginLogoImage" Source="ms-appx:///Assets/MRHU_Logo.png"
                        Height="64"
                        Stretch="Uniform"
                        VerticalAlignment="Center"
+                       AutomationProperties.AutomationId="LoginLogoImage"
                        AutomationProperties.Name="Malungon RHU Clinical Laboratory logo"/>
             </Grid>
 

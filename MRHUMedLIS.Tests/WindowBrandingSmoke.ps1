@@ -157,9 +157,12 @@ try {
         $roles = (Find-Id 'RoleInput').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
         $roles.Expand()
         [void](Wait-For {
-            $items = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
-                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty, $true))
-            $items.Count -eq 2
+            # The open dropdown publishes each role twice, once in the combo's own item host and once in the popup,
+            # so the distinct names are what the registration page actually offers.
+            $names = @($window.FindAll([Windows.Automation.TreeScope]::Descendants,
+                [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty, $true)) |
+                ForEach-Object { $_.Current.Name }) | Select-Object -Unique
+            $names.Count -eq 2 -and ($names -contains 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)') -and ($names -contains 'Laboratory Administrator')
         } 'registration roles loaded' 60)
         $roles.Collapse()
         Invoke-Id 'CancelButton'; Use-Window 'LoginButton'

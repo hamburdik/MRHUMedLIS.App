@@ -29,7 +29,7 @@ public partial class App : Application
         catch { }
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         var command = Environment.GetCommandLineArgs()[1..];
         if (Services.PasswordCommand.IsRequested(command))
@@ -48,6 +48,12 @@ public partial class App : Application
             return;
         }
 
+        // The first touch of the database prepares the schema and reads the wordings every window prints, so it runs
+        // away from the UI thread: the login window is built against what is already known instead of waiting on SQLite.
+        // A database this workstation cannot open yet is left for sign-in to name, exactly as before, so a window always
+        // appears and carries the setup instruction instead of the process failing at launch.
+        try { await Task.Run(Services.AppWordingSettingsService.PrepareForWindows); }
+        catch (Exception ex) { System.Diagnostics.Trace.WriteLine($"Workstation preparation failed: {ex.Message}"); }
         // The tray and the overdue monitor belong to the process, not to a signed-in window.
         OverdueWatch.Start();
         _window = new MainWindow();

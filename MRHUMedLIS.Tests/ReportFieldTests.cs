@@ -798,6 +798,9 @@ public static class ReportFieldTests
             File.WriteAllBytes(oversized, new byte[ReportLetterhead.MaxImageBytes + 1]);
             var entry = Entry();
             var document = ReportFieldCatalog.CreateBase(entry);
+            // The height the sheet allows each letterhead image, taken from the file that slot ships with.
+            var sealRoom = LogoRoom(20, ReportLetterhead.ShippedAspect(slot));
+            var officeRoom = LogoRoom(25, ReportLetterhead.ShippedAspect(other));
             try
             {
                 Equal(2, ReportLetterhead.Slots.Count, "Two letterhead logos can change");
@@ -825,6 +828,9 @@ public static class ReportFieldTests
                 var sheet = LabReportHtml.Build(document, entry, editable: false);
                 Contains(sheet, "data:image/png;base64," + Convert.ToBase64String(png), "The report embeds the chosen logo");
                 Check(!sheet.Contains(shippedTag, StringComparison.Ordinal), "and no longer the seal it replaced");
+                Check(sealRoom.Length > 0 && officeRoom.Length > 0, "Both shipped logos are measured for the sheet");
+                Contains(sheet, sealRoom, "A chosen seal is drawn no taller than the seal it replaced");
+                Contains(sheet, officeRoom, "The laboratory logo keeps the height its own shipped file stood at");
                 Check(!ReportLetterhead.IsReplaced(other), "The other slot keeps its own shipped logo");
                 Exception? refused = null;
                 try { ReportLetterhead.Apply(other, renamed); }
@@ -1092,6 +1098,10 @@ public static class ReportFieldTests
 
     /// <summary>The rendered page without its stylesheet, so a printed marker is read where it actually appears.</summary>
     private static string Body(string html) => html[html.IndexOf("<body", StringComparison.Ordinal)..];
+
+    private static string LogoRoom(double widthMm, double? aspect) => aspect is > 0
+        ? "max-height:" + (widthMm / aspect.Value).ToString("0.##", CultureInfo.InvariantCulture) + "mm"
+        : string.Empty;
 
     private static void Contains(string value, string expected, string message) => Check(value.Contains(expected, StringComparison.Ordinal), message + " is missing.");
     private static void Check(bool condition, string message) { if (!condition) throw new TestFailure(message); }

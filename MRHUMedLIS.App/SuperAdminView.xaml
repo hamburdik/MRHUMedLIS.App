@@ -5,7 +5,7 @@
     UseLayoutRounding="True">
     <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="16" Padding="0,0,8,12">
-            <TextBlock Text="super.admin" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+            <TextBlock Text="Customize Fields" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
             <Border Background="White" CornerRadius="6" Padding="18">
                 <StackPanel Spacing="10">
                     <TextBlock Text="Manage Login Page and Window Wording" FontSize="19" FontWeight="SemiBold"/>
@@ -38,7 +38,7 @@
                                 AutomationProperties.AutomationId="ResetRequestFieldsButton"/>
                     </StackPanel>
                     <TextBlock Text="Letterhead Logos" FontSize="15" FontWeight="SemiBold"/>
-                    <TextBlock Text="The seal and the laboratory logo of the request page are the two images every report of this workstation embeds. A chosen image is copied into the clinic data folder, and Reset puts the image shipped with the application back on both."
+                    <TextBlock Text="The seal and the laboratory logo are the two images this workstation shows on every page and embeds in every report, from the login page to the saved PDF. A chosen image is copied into the clinic data folder, and Reset puts the image shipped with the application back on both."
                                FontSize="13" TextWrapping="Wrap"/>
                     <StackPanel x:Name="RequestLogoRows" Spacing="10"/>
                     <TextBlock x:Name="RequestFieldsResultText" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"

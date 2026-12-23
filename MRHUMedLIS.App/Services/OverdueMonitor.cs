@@ -39,6 +39,7 @@ public static class OverdueMonitor
             if (_timer is not null && _actorId == actorId) return;
             _timer?.Dispose();
             _actorId = actorId;
+            // The tray must show the overdue state as soon as the operator signs in, so the first cycle does not wait.
             _timer = new Timer(_ => _ = RunCycleAsync(), null, TimeSpan.Zero, interval ?? DefaultInterval);
         }
     }

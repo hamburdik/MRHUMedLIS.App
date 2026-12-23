@@ -25,6 +25,13 @@ public static class AppWordingSettingsService
     /// <summary>The overrides this workstation carries, for a window that is being built and cannot await.</summary>
     public static Dictionary<string, string> ReadForWindow() => WordingStore.ReadWorkstation(AppWordingCatalog.Set);
 
+    /// <summary>
+    /// Reads this workstation's wordings and typography before the first window is built, so the thread that has to
+    /// paint the login page never waits on the database. The application start calls it away from the UI thread because
+    /// the first touch of the settings table is also the touch that prepares the schema.
+    /// </summary>
+    public static void PrepareForWindows() => WordingStore.PrepareWorkstation(AppWordingCatalog.Set);
+
     /// <summary>The overrides this workstation carries, read away from the UI thread without an account.</summary>
     public static Task<Dictionary<string, string>> ReadWorkstationAsync() =>
         WordingStore.ReadWorkstationAsync(AppWordingCatalog.Set);

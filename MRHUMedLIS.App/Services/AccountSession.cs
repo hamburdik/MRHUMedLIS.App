@@ -20,8 +20,7 @@ public sealed class AccountSession
         var lease = AcquireLease(userId);
         try
         {
-            using var connection = new SqliteConnection(AppConfig.ConnectionString);
-            await connection.OpenAsync();
+            using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
             await AuditService.AuthorizeLaboratoryStaffAsync(connection, null, userId);
             Current = new AccountSession(userId, lease);
         }

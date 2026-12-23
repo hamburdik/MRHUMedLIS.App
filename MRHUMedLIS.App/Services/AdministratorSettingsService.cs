@@ -20,8 +20,7 @@ public static class AdministratorSettingsService
 
     public static async Task<bool> CanAccessAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         return await AuditService.CanAccessSettingsAsync(connection, null, actorId);
     }
 
@@ -29,37 +28,32 @@ public static class AdministratorSettingsService
     /// even though the rest of Settings is shared with administrators.</summary>
     public static async Task<bool> IsPermanentSuperuserAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         return await AuditService.IsPermanentSuperuserAsync(connection, null, actorId);
     }
 
     /// <summary>Both vendor tabs carry the license generator and the workstation wordings, so they open for that account alone.</summary>
     public static async Task<bool> IsSuperAdminAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         return await AuditService.IsSuperAdminAsync(connection, null, actorId);
     }
 
     public static async Task AuthorizeSuperAdminAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         await AuditService.AuthorizeSuperAdminAsync(connection, null, actorId);
     }
 
     public static async Task AuthorizeAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         await AuditService.AuthorizeSettingsAsync(connection, null, actorId);
     }
 
     public static async Task<string> GetPdfDirectoryAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
@@ -104,8 +98,7 @@ public static class AdministratorSettingsService
     // administrator-only settings flow and are remembered per machine.
     public static async Task<bool> GetMonitoringColumnsAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
@@ -117,8 +110,7 @@ public static class AdministratorSettingsService
 
     public static async Task SaveMonitoringColumnsAsync(int actorId, bool visible)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""
@@ -135,8 +127,7 @@ public static class AdministratorSettingsService
     // across restarts so relaunching does not repeat notifications the operator has already seen.
     public static async Task<List<int>> GetOverdueAlertedEntriesAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
@@ -148,8 +139,7 @@ public static class AdministratorSettingsService
 
     public static async Task SaveOverdueAlertedEntriesAsync(int actorId, IEnumerable<int> entryIds)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeLaboratoryStaffAsync(connection, transaction, actorId);
         using var command = new SqliteCommand("""

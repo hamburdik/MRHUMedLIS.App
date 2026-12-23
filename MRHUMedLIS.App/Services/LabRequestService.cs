@@ -31,8 +31,7 @@ public static class LabRequestService
         if (laboratoryCodes.Count == 0 || laboratoryCodes.Distinct().Count() != laboratoryCodes.Count ||
             laboratoryCodes.Any(code => !LaboratoryCategory.All.Any(category => category.Code == code)) || userId <= 0)
             throw new ArgumentException("Distinct supported laboratory codes and a positive creating account ID are required.");
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         using var transaction = connection.BeginTransaction(deferred: true);
         using (var authorize = new SqliteCommand("""
             SELECT 1
@@ -84,8 +83,7 @@ public static class LabRequestService
             requests.Select(request => request.SubmissionId).Distinct().Count() != requests.Count ||
             requests.Any(request => request.CreatedByUserId != requests[0].CreatedByUserId))
             throw new ArgumentException("Each laboratory request needs its own form and submission ID, entered by one account.", nameof(requests));
-        using var connection = new SqliteConnection(AppConfig.LaboratoryEntryConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.LaboratoryEntryConnectionString);
         // Reserve the writer before authorization, submission checks, or series allocation.
         using var transaction = connection.BeginTransaction(deferred: false);
         using (var authorize = new SqliteCommand("""

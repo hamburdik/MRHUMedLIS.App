@@ -20,7 +20,7 @@ public sealed partial class AdministratorWindow : Window
     private string _section = string.Empty;
     private ActivityUserFilter? _activityFilter;
     private string _activityFilterLabel = string.Empty;
-    private LaboratoryEntryGrouping _displayedGrouping = LaboratoryEntryGrouping.MedicalTechnologist;
+    private bool _syncingActivityUsers;
 
     public AdministratorWindow(User user)
     {
@@ -46,13 +46,15 @@ public sealed partial class AdministratorWindow : Window
         }
         LaboratorySection.ActorId = user.Id;
         LaboratorySection.Run = RunAsync;
+        DashboardSection.ActorId = user.Id;
+        DashboardSection.Run = RunAsync;
         SettingsSection.Actor = user;
         SettingsSection.WindowId = AppWindow.Id;
         SettingsSection.Run = RunAsync;
         SettingsSection.AccessDenied += (_, _) =>
         {
             SettingsTab.Visibility = Visibility.Collapsed;
-            SelectSection(_section == "Settings" ? "Status" : _section);
+            SelectSection(_section == "Settings" ? "Dashboard" : _section);
         };
         SuperAdminSection.Actor = user;
         SuperAdminSection.WindowId = AppWindow.Id;
@@ -62,9 +64,15 @@ public sealed partial class AdministratorWindow : Window
         WorkstationLicenseSection.Run = RunAsync;
         WorkstationLicenseSection.AccessDenied += (_, _) => HideVendorTabs("WorkstationLicense");
         LaboratorySection.ReportStateChanged += (_, _) => AdminRoot.IsEnabled = !_busy && !LaboratorySection.HasOpenReport;
-        UsersActivityChart.SliceInvoked += UsersActivityChart_SliceInvoked;
-        LaboratoryEntriesChart.SliceInvoked += async (_, slice) => await OpenLaboratoryFilterAsync(_displayedGrouping, slice);
-        LaboratoryRequestsChart.SliceInvoked += async (_, slice) => await OpenLaboratoryFilterAsync(LaboratoryEntryGrouping.ReleasedLaboratoryType, slice);
+        // The header carries the same two logos the reports embed, so the vendor page changes them here as well.
+        _ = ApplyAdminLogosAsync();
+        LetterheadImages.Changed += OnLetterheadChanged;
+        // Every dashboard figure opens the entries list on the records it counted, so one drill-down path serves the page.
+        DashboardSection.EntriesRequested += async (_, request) => await RunAsync(async () =>
+        {
+            SelectSection("Laboratory");
+            await LaboratorySection.ApplyFilterAsync(request.Filter, request.Label);
+        });
         _idleMonitor = new IdleSignOutMonitor(this, IdleSignOutMonitor.DefaultTimeout, () =>
         {
             _sessionExpired = true;
@@ -89,25 +97,38 @@ public sealed partial class AdministratorWindow : Window
         Closed += (_, _) =>
         {
             _isClosed = true;
+            LetterheadImages.Changed -= OnLetterheadChanged;
             _overdue.Retire(this);
             _idleMonitor.Stop();
             if (!_navigating) MainWindow.ShowLogin();
         };
-        SelectSection("Status");
+        SelectSection("Dashboard");
         ((FrameworkElement)Content).Loaded += async (_, _) => await RunAsync(async () =>
         {
             var canAccessSettings = await Task.Run(() => AdministratorSettingsService.CanAccessAsync(_actor.Id));
             SettingsTab.Visibility = canAccessSettings ? Visibility.Visible : Visibility.Collapsed;
-            if (!canAccessSettings && _section == "Settings") SelectSection("Status");
+            if (!canAccessSettings && _section == "Settings") SelectSection("Dashboard");
             var canOpenSuperAdmin = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(_actor.Id));
             SuperAdminTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
             WorkstationLicenseTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
-            if (!canOpenSuperAdmin && _section is "SuperAdmin" or "WorkstationLicense") SelectSection("Status");
+            if (!canOpenSuperAdmin && _section is "SuperAdmin" or "WorkstationLicense") SelectSection("Dashboard");
             var roles = await Task.Run(() => DatabaseService.GetRegistrationRolesAsync());
             AdminRoleInput.ItemsSource = roles.Where(role => _actor.RoleName == AccountRoles.Superuser || role.Name == AccountRoles.Mls).ToList();
             NewUser();
-            await LoadStatusAsync();
+            await DashboardSection.LoadAsync();
         });
+    }
+
+    /// <summary>The header logos of this workstation, read from the same slots every report embeds.</summary>
+    private Task ApplyAdminLogosAsync() => Task.WhenAll(
+        LetterheadImages.ApplyAsync(AdminSealImage, ReportLetterhead.MunicipalitySlot),
+        LetterheadImages.ApplyAsync(AdminLogoImage, ReportLetterhead.OfficeSlot));
+
+    private void OnLetterheadChanged(object? sender, EventArgs e)
+    {
+        if (_isClosed) return;
+        WindowBranding.ApplySealIcon(this);
+        _ = ApplyAdminLogosAsync();
     }
 
     /// <summary>
@@ -118,7 +139,7 @@ public sealed partial class AdministratorWindow : Window
     {
         SuperAdminTab.Visibility = Visibility.Collapsed;
         WorkstationLicenseTab.Visibility = Visibility.Collapsed;
-        if (_section == section) SelectSection("Status");
+        if (_section == section) SelectSection("Dashboard");
     }
 
     private Task RunAsync(Func<Task> action) => RunAsync(action, signingOut: false);
@@ -130,17 +151,15 @@ public sealed partial class AdministratorWindow : Window
         AdminRoot.IsEnabled = false;
         AdminProgress.IsActive = true;
         AdminStatusText.Text = "Working…";
-        try { await action(); if (!_isClosed) AdminStatusText.Text = "Ready"; }
-        catch (Exception ex) { if (!_isClosed) AdminStatusText.Text = ex.Message; }
-        finally
-        {
-            _busy = false;
-            if (!_isClosed)
-            {
-                AdminRoot.IsEnabled = !LaboratorySection.HasOpenReport;
-                AdminProgress.IsActive = false;
-            }
-        }
+        var status = "Ready";
+        try { await action(); }
+        catch (Exception ex) { status = ex.Message; }
+        _busy = false;
+        if (_isClosed) return;
+        // Operators and smoke scripts wait on this line, so it may only appear once the page accepts input again.
+        AdminRoot.IsEnabled = !LaboratorySection.HasOpenReport;
+        AdminProgress.IsActive = false;
+        AdminStatusText.Text = status;
     }
 
     private async void Section_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
@@ -177,7 +196,7 @@ public sealed partial class AdministratorWindow : Window
         SelectSection(section);
         switch (_section)
         {
-            case "Status": await LoadStatusAsync(); break;
+            case "Dashboard": await DashboardSection.LoadAsync(); break;
             case "Users": await LoadUsersAsync(); break;
             case "Passwords": await LoadRequestsAsync(); break;
             case "Laboratory": await LaboratorySection.LoadAsync(); break;
@@ -188,7 +207,7 @@ public sealed partial class AdministratorWindow : Window
     private void SelectSection(string section)
     {
         _section = section;
-        LaboratoryStatusTab.IsChecked = _section == "Status";
+        DashboardTab.IsChecked = _section == "Dashboard";
         UsersTab.IsChecked = _section == "Users";
         PasswordRequestsTab.IsChecked = _section == "Passwords";
         LaboratoryEntriesTab.IsChecked = _section == "Laboratory";
@@ -199,92 +218,11 @@ public sealed partial class AdministratorWindow : Window
         SettingsSection.Visibility = _section == "Settings" ? Visibility.Visible : Visibility.Collapsed;
         SuperAdminSection.Visibility = _section == "SuperAdmin" ? Visibility.Visible : Visibility.Collapsed;
         WorkstationLicenseSection.Visibility = _section == "WorkstationLicense" ? Visibility.Visible : Visibility.Collapsed;
-        LaboratoryStatusSection.Visibility = _section == "Status" ? Visibility.Visible : Visibility.Collapsed;
+        DashboardSection.Visibility = _section == "Dashboard" ? Visibility.Visible : Visibility.Collapsed;
         UsersSection.Visibility = _section == "Users" ? Visibility.Visible : Visibility.Collapsed;
         PasswordsSection.Visibility = _section == "Passwords" ? Visibility.Visible : Visibility.Collapsed;
         LaboratorySection.Visibility = _section == "Laboratory" ? Visibility.Visible : Visibility.Collapsed;
         ActivitySection.Visibility = _section == "Activity" ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private async Task LoadStatusAsync()
-    {
-        var actorId = _actor.Id;
-        var grouping = SelectedGrouping();
-        var data = await Task.Run(async () =>
-        {
-            var activity = await AuditService.GetActivitySummaryAsync(actorId);
-            var entries = await LabAdminService.GetStatusAsync(actorId, grouping);
-            var completed = await LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.ReleasedLaboratoryType);
-            return (activity, entries, completed);
-        });
-        UsersActivityChart.ShowSlices(data.activity);
-        LaboratoryEntriesChart.ShowSlices(data.entries);
-        LaboratoryRequestsChart.ShowSlices(data.completed);
-        _displayedGrouping = grouping;
-    }
-
-    private LaboratoryEntryGrouping SelectedGrouping() => Enum.Parse<LaboratoryEntryGrouping>((string)((ComboBoxItem)EntriesGroupingInput.SelectedItem).Tag);
-
-    private static string GroupingLabel(LaboratoryEntryGrouping grouping) => grouping switch
-    {
-        LaboratoryEntryGrouping.MedicalTechnologist => "Medical Technologist Name",
-        LaboratoryEntryGrouping.LaboratoryRequest => "Laboratory Request",
-        LaboratoryEntryGrouping.Received => "Received Date and Time",
-        LaboratoryEntryGrouping.Released => "Released Date and Time",
-        LaboratoryEntryGrouping.DonePrint => "Done Print — PDF generated",
-        LaboratoryEntryGrouping.PatientName => "Patient Name",
-        LaboratoryEntryGrouping.ReleasedLaboratoryType => "Laboratory Type (released)",
-        _ => throw new ArgumentOutOfRangeException(nameof(grouping))
-    };
-
-    private async void EntriesGroupingInput_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_section != "Status") return;
-        if (_busy)
-        {
-            // A load owns the chart; keep the visible grouping aligned with it instead of discarding silently.
-            EntriesGroupingInput.SelectedItem = EntriesGroupingInput.Items
-                .OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == _displayedGrouping.ToString());
-            return;
-        }
-        await RunAsync(async () =>
-        {
-            var actorId = _actor.Id;
-            var grouping = SelectedGrouping();
-            var slices = await Task.Run(() => LabAdminService.GetStatusAsync(actorId, grouping));
-            LaboratoryEntriesChart.ShowSlices(slices);
-            _displayedGrouping = grouping;
-        });
-    }
-
-    private async void RefreshStatusButton_Click(object sender, RoutedEventArgs e) => await RunAsync(LoadStatusAsync);
-
-    private async void UsersActivityChart_SliceInvoked(object? sender, LaboratoryStatusSlice slice) => await RunAsync(async () =>
-    {
-        _activityFilter = new ActivityUserFilter(slice.Key.Length == 0 ? null : int.Parse(slice.Key, System.Globalization.CultureInfo.InvariantCulture));
-        _activityFilterLabel = slice.Label;
-        ActivitySearchInput.Text = string.Empty;
-        SelectSection("Activity");
-        await LoadActivityAsync();
-    });
-
-    private Task OpenLaboratoryFilterAsync(LaboratoryEntryGrouping grouping, LaboratoryStatusSlice slice) => RunAsync(async () =>
-    {
-        SelectSection("Laboratory");
-        await LaboratorySection.ApplyFilterAsync(new LaboratoryEntryFilter(grouping, slice.Key), $"{GroupingLabel(grouping)}: {slice.Label}");
-    });
-
-    private void StatusChartsGrid_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        var columns = e.NewSize.Width >= 1140 ? 3 : e.NewSize.Width >= 740 ? 2 : 1;
-        for (var index = 0; index < StatusChartsGrid.ColumnDefinitions.Count; index++)
-            StatusChartsGrid.ColumnDefinitions[index].Width = index < columns ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        FrameworkElement[] charts = [UsersActivityChart, LaboratoryEntriesChart, LaboratoryRequestsChart];
-        for (var index = 0; index < charts.Length; index++)
-        {
-            Grid.SetColumn(charts[index], index % columns);
-            Grid.SetRow(charts[index], index / columns);
-        }
     }
 
     private async Task LoadUsersAsync()
@@ -416,17 +354,54 @@ public sealed partial class AdministratorWindow : Window
         }
     });
 
+    /// <summary>
+    /// One row of the Activity Log account filter. The leading row carries no filter at all, which keeps it apart from an
+    /// account row whose actor is blank, because a blank actor is a real group of system events.
+    /// </summary>
+    private sealed record ActivityUserChoice(string Label, string Display, ActivityUserFilter? Filter)
+    {
+        public override string ToString() => Display;
+    }
+
     private async Task LoadActivityAsync()
     {
         var actorId = _actor.Id;
         var search = ActivitySearchInput.Text.Trim();
         var filter = _activityFilter;
-        var entries = await Task.Run(() => AuditService.GetEntriesAsync(actorId, search, filter));
-        ActivityList.ItemsSource = entries;
-        ActivityFilterText.Text = $"Users Activity: {_activityFilterLabel} • " + (entries.Count >= AuditService.ActivityWindow
-            ? $"newest {entries.Count:N0} matching events — search to reach older ones"
-            : $"{entries.Count:N0} matching events");
+        var data = await Task.Run(async () =>
+        {
+            var entries = await AuditService.GetEntriesAsync(actorId, search, filter);
+            var accounts = await AuditService.GetActivitySummaryAsync(actorId);
+            return (entries, accounts);
+        });
+        ActivityList.ItemsSource = data.entries;
+        ActivityFilterText.Text = $"Users Activity: {_activityFilterLabel} • " + (data.entries.Count >= AuditService.ActivityWindow
+            ? $"newest {data.entries.Count:N0} matching events — search to reach older ones"
+            : $"{data.entries.Count:N0} matching events");
         ActivityFilterText.Visibility = ClearActivityFilterButton.Visibility = filter is null ? Visibility.Collapsed : Visibility.Visible;
+        ShowActivityAccounts(data.accounts);
+    }
+
+    private void ShowActivityAccounts(List<LaboratoryStatusSlice> accounts)
+    {
+        var choices = new List<ActivityUserChoice> { new(string.Empty, "Every account", null) };
+        choices.AddRange(accounts.Select(account => new ActivityUserChoice(account.Label, account.Label,
+            new ActivityUserFilter(account.Key.Length == 0 ? null : int.Parse(account.Key, System.Globalization.CultureInfo.InvariantCulture)))));
+        // Rebuilding the list fires a selection change of its own, so the reload is muted while the rows are swapped.
+        _syncingActivityUsers = true;
+        ActivityUserInput.ItemsSource = choices;
+        ActivityUserInput.SelectedIndex = Math.Max(0, choices.FindIndex(choice => choice.Filter == _activityFilter));
+        _syncingActivityUsers = false;
+    }
+
+    private async void ActivityUserInput_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingActivityUsers) return;
+        var choice = ActivityUserInput.SelectedItem as ActivityUserChoice;
+        _activityFilter = choice?.Filter;
+        _activityFilterLabel = choice?.Label ?? string.Empty;
+        ActivitySearchInput.Text = string.Empty;
+        await RunAsync(LoadActivityAsync);
     }
 
     private async void ClearActivityFilterButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
@@ -455,8 +430,7 @@ public sealed partial class AdministratorWindow : Window
         var actorId = _actor.Id;
         await Task.Run(async () =>
         {
-            using var connection = new SqliteConnection(AppConfig.ConnectionString);
-            await connection.OpenAsync();
+            using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
             await AuditService.RecordAsync(connection, null, actorId, "Logout",
                 details: idle ? IdleSignOutMonitor.IdleLogoutDetail : "");
         });

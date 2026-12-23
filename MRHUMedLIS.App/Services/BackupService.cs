@@ -94,8 +94,7 @@ public static class BackupService
 
     private static async Task ExportAsync(int actorId, string destination, ExportSheet[] sheets, string action)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         // The immediate transaction pins one snapshot and prevents privilege/data changes until audit commit.
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
@@ -179,8 +178,7 @@ public static class BackupService
 
     public static async Task<string> CopySetupFilesAsync(int actorId, string destinationDirectory)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
         var parent = ExistingDirectory(destinationDirectory);
@@ -218,8 +216,8 @@ public static class BackupService
                 {
                     ConnectionStrings = new
                     {
-                        Default = "Data Source=MRHUMedLIS.db;Foreign Keys=True;Default Timeout=15;Pooling=False",
-                        LaboratoryEntry = "Data Source=MRHUMedLIS.db;Foreign Keys=True;Default Timeout=15;Pooling=False"
+                        Default = "Data Source=MRHUMedLIS.db;Foreign Keys=True;Default Timeout=15;Pooling=True",
+                        LaboratoryEntry = "Data Source=MRHUMedLIS.db;Foreign Keys=True;Default Timeout=15;Pooling=True"
                     },
                     Database = new { Directory = "%LOCALAPPDATA%/MRHUMedLIS", KeyFile = "database-key.bin" }
                 }, new JsonSerializerOptions { WriteIndented = true });

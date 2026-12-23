@@ -96,6 +96,17 @@ function Find-Name([string]$name, $parent = $script:window) {
     if ($found) { return $found }
     Find-Raw $parent { param($element) $element.Current.Name -ceq $name }
 }
+# The control of an id that the operator can actually see. Rebuilding the drawer leaves the peers of the rows it
+# removed in the tree for a while, still reporting themselves enabled, and an invoke on one of those does nothing.
+function Find-Live-Id([string]$id) {
+    $all = $script:window.FindAll([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, $id))
+    for ($i = 0; $i -lt $all.Count; $i++) { if (!$all[$i].Current.IsOffscreen) { return $all[$i] } }
+    $found = Find-Raw $script:window { param($element) $element.Current.AutomationId -ceq $id -and !$element.Current.IsOffscreen }
+    if ($found) { return $found }
+    if ($all.Count -gt 0) { return $all[0] }
+    $null
+}
 # Walks the raw view depth first, because the control view hides elements that the
 # window added after it opened.
 function Find-Raw($parent, [scriptblock]$match) {
@@ -397,11 +408,18 @@ function Dump-Tree($root) {
 # The window is captured as a picture, because the automation tree of a WebView2 host window hides its content.
 function Save-Screenshot([string]$path) {
     $handle = [IntPtr]$window.Current.NativeWindowHandle
-    $rect = New-Object ReportSmokeNative+RECT
-    Assert ([ReportSmokeNative]::GetWindowRect($handle, [ref]$rect)) 'The window rectangle could not be read.'
+    # A report preview is a secondary window, and one can answer with an empty rectangle for a moment after it opens,
+    # so the capture waits until the sheet has a size instead of failing on the first read.
+    [void](Wait-For {
+        $candidate = New-Object ReportSmokeNative+RECT
+        if (![ReportSmokeNative]::GetWindowRect($handle, [ref]$candidate)) { return $false }
+        if (($candidate.Right - $candidate.Left) -le 0 -or ($candidate.Bottom - $candidate.Top) -le 0) { return $false }
+        $script:ShotRect = $candidate
+        $true
+    } 'the window to have a visible size' 15)
+    $rect = $script:ShotRect
     $width = $rect.Right - $rect.Left
     $height = $rect.Bottom - $rect.Top
-    Assert ($width -gt 0 -and $height -gt 0) 'The window has no visible size.'
     $bitmap = New-Object System.Drawing.Bitmap $width, $height
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     try {
@@ -412,6 +430,36 @@ function Save-Screenshot([string]$path) {
         $bitmap.Dispose()
     }
     $path
+}
+# The tallest unbroken column of one flat colour within the top band of a screenshot, which is how tall that solid
+# field prints. The spread of every matching pixel is no measure at all: the sheet chrome wears the same accent
+# colours elsewhere on the page, so an unrelated button far above the header stretches it. Heights are read off the
+# pixels because the automation tree does not agree with the coordinates a screen capture takes.
+function Get-Shot-Band-Height([string]$path, [int[]]$rgb, [double]$band = 0.45) {
+    $bitmap = New-Object System.Drawing.Bitmap $path
+    $tallest = 0
+    try {
+        $area = New-Object System.Drawing.Rectangle 0, 0, $bitmap.Width, $bitmap.Height
+        $data = $bitmap.LockBits($area, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        try {
+            $stride = [Math]::Abs($data.Stride)
+            $bytes = New-Object byte[] ($stride * $bitmap.Height)
+            [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+            $limit = [int]($bitmap.Height * $band)
+            for ($column = 0; $column -lt $bitmap.Width; $column += 3) {
+                $run = 0
+                for ($row = 0; $row -lt $limit; $row++) {
+                    $offset = $row * $stride + $column * 3
+                    if ([Math]::Abs($bytes[$offset + 2] - $rgb[0]) -le 14 -and [Math]::Abs($bytes[$offset + 1] - $rgb[1]) -le 14 `
+                            -and [Math]::Abs($bytes[$offset] - $rgb[2]) -le 14) {
+                        $run++
+                        if ($run -gt $tallest) { $tallest = $run }
+                    } else { $run = 0 }
+                }
+            }
+        } finally { [void]$bitmap.UnlockBits($data) }
+    } finally { $bitmap.Dispose() }
+    $tallest
 }
 function Start-App {
     Assert ($env:MRHUMEDLIS_DATA_DIRECTORY -ceq $dataDirectory -and $ownsDirectory) 'Isolated database environment was lost.'
@@ -902,6 +950,49 @@ SELECT changes();
     [void](Wait-For { (Find-Id 'ReportStatusText').Current.Name -ceq 'Municipality seal prints MALUNGON.png again.' } 'the seal reset to be reported' 20)
     Assert (!(Test-Path -LiteralPath $storedLogo)) 'Resetting the seal left the stored copy behind.'
     Write-Output 'PASS A workstation logo replaces the shipped image, reports itself, and returns after a reset.'
+
+    # Both slots now carry a real square of its own colour, so the sheet's own header can be measured: a chosen logo is
+    # drawn inside the room the file it replaced had, which is what keeps the header from growing over the version line.
+    $sealRgb = @(30, 120, 200); $officeRgb = @(210, 60, 40)
+    foreach ($chosen in @(@('municipality', $sealRgb), @('office', $officeRgb))) {
+        $fixture = New-Object System.Drawing.Bitmap 40, 40
+        $paint = [System.Drawing.Graphics]::FromImage($fixture)
+        try { $paint.Clear([System.Drawing.Color]::FromArgb(255, $chosen[1][0], $chosen[1][1], $chosen[1][2])) } finally { $paint.Dispose() }
+        $fixture.Save((Join-Path $logoDirectory ('letterhead-' + $chosen[0] + '.img')), [System.Drawing.Imaging.ImageFormat]::Png)
+        $fixture.Dispose()
+    }
+    Click-Toggle 'EditFieldsToggle' 'Off' 'Edit Fields is off*'
+    Click-Toggle 'EditFieldsToggle' 'On' 'Edit Fields is on*'
+    [void](Wait-For { Find-Name 'Custom & Editable Fields' } 'the field drawer again' 20)
+    [void](Expand-Section 'DrawerSection_Letterhead')
+    Wait-Idle
+    $sizeShot = Join-Path $env:TEMP 'MRHU-letterhead-sizes.png'
+    if ($ScreenshotDirectory) { $sizeShot = Join-Path $ScreenshotDirectory '06-chosen-letterhead-sizes.png' }
+    [void](Save-Screenshot $sizeShot)
+    $sealPx = Get-Shot-Band-Height $sizeShot $sealRgb
+    $officePx = Get-Shot-Band-Height $sizeShot $officeRgb
+    Assert ($sealPx -gt 40 -and $officePx -gt 40) "A chosen logo was not painted in the preview (seal $sealPx px, laboratory logo $officePx px)."
+    $ratio = $officePx / $sealPx
+    Write-Output ("CHOSENLOGOS| seal=$sealPx laboratory=$officePx ratio=" + [Math]::Round($ratio, 3))
+    Assert ($ratio -gt 1.05 -and $ratio -lt 1.20) "Chosen logos stand in the wrong proportion: the laboratory logo is $([Math]::Round($ratio, 2)) times the seal, where the shipped files put it at 1.13."
+    # One slot at a time, and the section is opened again before every click: resetting a logo rebuilds the drawer,
+    # which folds the Letterhead section back up, so the next row is only reachable once it is expanded again.
+    foreach ($slot in @('municipality', 'office')) {
+        $stored = Join-Path $logoDirectory ('letterhead-' + $slot + '.img')
+        $dropped = $false
+        for ($attempt = 1; $attempt -le 3 -and !$dropped; $attempt++) {
+            [void](Expand-Section 'DrawerSection_Letterhead')
+            $drop = Wait-For { $c = Find-Live-Id ('ResetLogo_' + $slot); if ($c -and $c.Current.IsEnabled) { $c } } "the reset of the $slot logo" 20
+            Show-Control $drop
+            Invoke-Control $drop
+            $dropped = Wait-For { !(Test-Path -LiteralPath $stored) } "the $slot logo to be dropped" 10
+        }
+        if (!$dropped) {
+            Write-Output ("Reset of the $slot logo did not take. Status: " + (Find-Id 'ReportStatusText').Current.Name)
+            throw "Timeout: the $slot logo to be dropped."
+        }
+    }
+    Write-Output 'PASS Chosen logos are drawn inside the room the shipped files took, so the header keeps its height.'
 
     Post-Close
     [void](Wait-For { !(Window-With 'SavePdfButton') } 'the closed report window' 20)

@@ -8,8 +8,6 @@ namespace MRHUMedLIS.App.Services;
 
 public static class DatabaseService
 {
-    private static SqliteConnection CreateConnection() => new(AppConfig.ConnectionString);
-
     public static async Task<User?> GetUserByUsernameAsync(string username)
     {
         ValidateText(username, 50, nameof(username));
@@ -19,8 +17,7 @@ public static class DatabaseService
             FROM Users AS u LEFT JOIN Roles AS r ON r.RoleId = u.RoleId
             WHERE u.Username = @username;
             """;
-        using var connection = CreateConnection();
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var command = new SqliteCommand(sql, connection);
         command.Parameters.Add("@username", SqliteType.Text, 50).Value = username;
         using var reader = await command.ExecuteReaderAsync();
@@ -30,8 +27,7 @@ public static class DatabaseService
     public static async Task<bool> UsernameExistsAsync(string username)
     {
         ValidateText(username, 50, nameof(username));
-        using var connection = CreateConnection();
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var command = new SqliteCommand("SELECT COUNT(1) FROM Users WHERE Username = @username;", connection);
         command.Parameters.Add("@username", SqliteType.Text, 50).Value = username;
         return Convert.ToInt32(await command.ExecuteScalarAsync() ?? 0) > 0;
@@ -40,8 +36,7 @@ public static class DatabaseService
     public static async Task<List<Role>> GetRolesAsync()
     {
         var roles = new List<Role>();
-        using var connection = CreateConnection();
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var command = new SqliteCommand("SELECT RoleId, RoleName FROM Roles ORDER BY RoleId;", connection);
         using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync()) roles.Add(new Role { Id = reader.GetInt32(0), Name = reader.GetString(1) });
@@ -64,8 +59,7 @@ public static class DatabaseService
             WHERE RoleId = @roleId AND RoleName IN (@mls, @administrator)
             RETURNING Id;
             """;
-        using var connection = CreateConnection();
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         using var command = new SqliteCommand(sql, connection, transaction);
         AddUserParameters(command, user);
@@ -98,8 +92,7 @@ public static class DatabaseService
         if (BCrypt.Net.BCrypt.Verify(newPassword, currentPassword))
             throw new InvalidOperationException("Choose a password different from the initial one.");
         var hash = BCrypt.Net.BCrypt.HashPassword(newPassword, workFactor: 12);
-        using var connection = CreateConnection();
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         using var command = new SqliteCommand("""
             UPDATE Users SET PasswordHash = @hash, UpdatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now')
@@ -123,8 +116,7 @@ public static class DatabaseService
     // migration, so an installed workstation gains the identity without touching any preserved row.
     public static void EnsurePermanentAccounts()
     {
-        using var connection = CreateConnection();
-        connection.Open();
+        using var connection = SqliteDatabase.OpenConnection(AppConfig.ConnectionString);
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM Users WHERE Username COLLATE BINARY = @username;";
         command.Parameters.Add("@username", SqliteType.Text, 50).Value = SuperAdminUsername;
@@ -154,8 +146,7 @@ public static class DatabaseService
     {
         ValidateText(username, 50, nameof(username));
         ValidatePassword(newPassword);
-        using var connection = CreateConnection();
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         int userId;
         string currentHash;
         using (var lookup = new SqliteCommand("SELECT Id, PasswordHash FROM Users WHERE Username = @username;", connection))

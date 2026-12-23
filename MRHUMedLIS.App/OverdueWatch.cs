@@ -173,8 +173,7 @@ public sealed class OverdueWatch : IDisposable
         try
         {
             if (actorId <= 0) throw new InvalidOperationException("No signed-in account to record.");
-            using var connection = new SqliteConnection(AppConfig.ConnectionString);
-            await connection.OpenAsync();
+            using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
             await AuditService.RecordAsync(connection, null, actorId, "Logout",
                 details: "Exited from the notification-area icon.");
         }

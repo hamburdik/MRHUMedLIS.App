@@ -34,8 +34,12 @@ public sealed partial class LabEntryWindow : Window
     private int _previewRevision;
     private DateTimeOffset? _seededReceivedDate;
     private TimeSpan _seededReceivedTime;
+    private ReceivedDetailsWindow? _receivedDetailsWindow;
     private bool IsBusy => _isSubmitting || _isNavigating || _isLoadingEntries || _isRestoringDraft;
     private bool IsLocked => IsBusy || _idleSignOutPending || LaboratoryEntriesSection.HasOpenReport;
+    private EntrySection _section = EntrySection.Dashboard;
+    /// <summary>The three pages this window switches between; only one is painted at a time.</summary>
+    private enum EntrySection { Request, Entries, Dashboard }
     private string FullName => string.Join(' ', new[] { _user.FirstName, _user.MiddleName, _user.LastName }.Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part!.Trim()));
 
     public LabEntryWindow(User user)
@@ -50,6 +54,19 @@ public sealed partial class LabEntryWindow : Window
         LaboratoryEntriesSection.ActorId = user.Id;
         LaboratoryEntriesSection.Run = RunEntriesAsync;
         LaboratoryEntriesSection.ReportStateChanged += (_, _) => UpdateBusyState();
+        // The dashboard counts the same records this account may list, so its figures navigate the entries tab beside it.
+        DashboardSection.ActorId = user.Id;
+        DashboardSection.Run = RunEntriesAsync;
+        DashboardSection.EntriesRequested += async (_, request) =>
+        {
+            var filter = request.Filter;
+            var label = request.Label;
+            await RunEntriesAsync(async () =>
+            {
+                ShowSection(EntrySection.Entries);
+                await LaboratoryEntriesSection.ApplyFilterAsync(filter, label);
+            });
+        };
         DateOfBirthInput.MaxDate = DateTimeOffset.Now;
         ApplyPatientTextFormatting();
         BuildGeography();
@@ -82,18 +99,21 @@ public sealed partial class LabEntryWindow : Window
             if (_reopeningLogin) { args.Cancel = IsLocked; return; }
             args.Cancel = true;
             if (IsLocked) return;
+            CloseReceivedDetailsWindow();
             // Closing the window keeps overdue monitoring alive; the tray menu is the way out.
             if (_overdue.HideToTray(this)) _idleMonitor.Stop();
             else await SignOutAsync(idle: false);
         };
         Closed += LabEntryWindow_Closed;
+        LetterheadImages.Changed += OnLetterheadChanged;
         UpdateBusyState();
         _idleMonitor.Start();
         ((FrameworkElement)Content).Loaded += async (_, _) =>
         {
             await ApplyRequestFieldWordingAsync();
-            FormScrollViewer.ChangeView(null, 0, null, true);
             await OfferDraftRestoreAsync();
+            // The page opens on the dashboard, so only a resumed draft may keep the request form in front.
+            if (!_isClosed && _section != EntrySection.Request) await ShowTabAsync(EntrySection.Dashboard);
         };
     }
 
@@ -222,6 +242,7 @@ public sealed partial class LabEntryWindow : Window
         else if (_selected is null || !labs.Contains(_selected)) _selected = labs.FirstOrDefault();
         ShowSelectedLabs();
         _ = RefreshPatientIdAsync();
+        if (box.IsChecked == true) QueueCollectedDateTimeReminder();
     }
 
     private void ShowSelectedLabs()
@@ -247,6 +268,7 @@ public sealed partial class LabEntryWindow : Window
         _selected = labs[EditLabInput.SelectedIndex];
         ResultsToggle.IsOn = true;
         ShowSelectedSection();
+        QueueCollectedDateTimeReminder();
     }
 
     private void SelectLab(int index)
@@ -575,7 +597,6 @@ public sealed partial class LabEntryWindow : Window
                 await ShowMessageAsync("Check Entry", requests.Count == 1 ? error : $"{labs[index].Name}: {error}");
                 return;
             }
-            if (ReceivedDateTimeUnmodified && !await ConfirmCollectedDateTimeAsync()) return;
             var missingResults = LabResultCompleteness.FindMissing(
                 labs.Select(category => (category.Name, (IEnumerable<LabTestRow>)RowsFor(category))));
             if (missingResults.Count > 0 && !await ConfirmMissingResultsAsync(missingResults)) return;
@@ -618,11 +639,12 @@ public sealed partial class LabEntryWindow : Window
     private void UpdateBusyState()
     {
         if (_isClosed) return;
-        var enabled = !IsLocked;
+        // The request details window asks for the stamp, so the page waits for it rather than being edited beside it.
+        var enabled = !IsLocked && _receivedDetailsWindow is null;
         SubmitEntryButton.IsEnabled = ClearEntryButton.IsEnabled = enabled;
         SignOutButton.IsEnabled = AdministrationButton.IsEnabled = enabled;
-        RequestEntryTab.IsEnabled = LaboratoryEntriesTab.IsEnabled = enabled;
-        FormScrollViewer.IsEnabled = LaboratoryEntriesSection.IsEnabled = enabled;
+        RequestEntryTab.IsEnabled = LaboratoryEntriesTab.IsEnabled = DashboardTab.IsEnabled = enabled;
+        FormScrollViewer.IsEnabled = LaboratoryEntriesSection.IsEnabled = DashboardSection.IsEnabled = enabled;
     }
 
     private async Task RunEntriesAsync(Func<Task> action)
@@ -631,41 +653,58 @@ public sealed partial class LabEntryWindow : Window
         _isLoadingEntries = true;
         UpdateBusyState();
         EntriesStatusText.Text = "Working…";
-        try
-        {
-            await action();
-            if (!_isClosed) EntriesStatusText.Text = "Ready";
-        }
-        catch (Exception ex) { if (!_isClosed) EntriesStatusText.Text = ex.Message; }
-        finally { _isLoadingEntries = false; UpdateBusyState(); }
+        var status = "Ready";
+        try { await action(); }
+        catch (Exception ex) { status = ex.Message; }
+        _isLoadingEntries = false;
+        if (_isClosed) return;
+        UpdateBusyState();
+        // Technologists and smoke scripts wait on this line, so it may only appear once the page accepts input again.
+        EntriesStatusText.Text = status;
     }
 
     private async void Tab_Click(object sender, RoutedEventArgs e)
     {
-        var showEntries = (string)((FrameworkElement)sender).Tag == "Entries";
+        var section = (string)((FrameworkElement)sender).Tag switch
+        {
+            "Entries" => EntrySection.Entries,
+            "Dashboard" => EntrySection.Dashboard,
+            _ => EntrySection.Request,
+        };
         if (_isClosed || IsLocked)
         {
-            RequestEntryTab.IsChecked = LaboratoryEntriesSection.Visibility != Visibility.Visible;
-            LaboratoryEntriesTab.IsChecked = !RequestEntryTab.IsChecked;
+            // A load owns the page, so the pressed tab snaps back to the section actually on screen.
+            ShowSection(_section);
             return;
         }
-        await ShowTabAsync(showEntries);
+        await ShowTabAsync(section);
     }
 
-    private async Task ShowTabAsync(bool showEntries)
+    private void ShowSection(EntrySection section)
     {
-        RequestEntryTab.IsChecked = !showEntries;
-        LaboratoryEntriesTab.IsChecked = showEntries;
-        FormScrollViewer.Visibility = showEntries ? Visibility.Collapsed : Visibility.Visible;
-        LaboratoryEntriesSection.Visibility = showEntries ? Visibility.Visible : Visibility.Collapsed;
-        EntryStatusText.Visibility = ClearEntryButton.Visibility = SubmitEntryButton.Visibility = showEntries ? Visibility.Collapsed : Visibility.Visible;
-        EntriesStatusText.Visibility = showEntries ? Visibility.Visible : Visibility.Collapsed;
-        if (showEntries) await RunEntriesAsync(LaboratoryEntriesSection.LoadAsync);
+        _section = section;
+        RequestEntryTab.IsChecked = section == EntrySection.Request;
+        LaboratoryEntriesTab.IsChecked = section == EntrySection.Entries;
+        DashboardTab.IsChecked = section == EntrySection.Dashboard;
+        FormScrollViewer.Visibility = section == EntrySection.Request ? Visibility.Visible : Visibility.Collapsed;
+        LaboratoryEntriesSection.Visibility = section == EntrySection.Entries ? Visibility.Visible : Visibility.Collapsed;
+        DashboardSection.Visibility = section == EntrySection.Dashboard ? Visibility.Visible : Visibility.Collapsed;
+        EntryStatusText.Visibility = ClearEntryButton.Visibility = SubmitEntryButton.Visibility =
+            section == EntrySection.Request ? Visibility.Visible : Visibility.Collapsed;
+        // The list and the dashboard share the status line at the foot of their page.
+        EntriesStatusText.Visibility = section == EntrySection.Request ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private async Task ShowTabAsync(EntrySection section)
+    {
+        ShowSection(section);
+        if (section == EntrySection.Entries) await RunEntriesAsync(LaboratoryEntriesSection.LoadAsync);
+        else if (section == EntrySection.Dashboard) await RunEntriesAsync(DashboardSection.LoadAsync);
     }
 
     // A tray alert has to land on the list, so the entries tab opens before its row is selected.
     private Task ShowEntriesTabAsync() =>
-        LaboratoryEntriesSection.Visibility == Visibility.Visible || IsLocked ? Task.CompletedTask : ShowTabAsync(true);
+        _section == EntrySection.Entries || IsLocked ? Task.CompletedTask : ShowTabAsync(EntrySection.Entries);
 
     private async void SignOutButton_Click(object sender, RoutedEventArgs e) => await SignOutAsync(idle: false);
 
@@ -676,7 +715,7 @@ public sealed partial class LabEntryWindow : Window
         if (idle)
         {
             _idleSignOutPending = true;
-            FormScrollViewer.Visibility = LaboratoryEntriesSection.Visibility = Visibility.Collapsed;
+            FormScrollViewer.Visibility = LaboratoryEntriesSection.Visibility = DashboardSection.Visibility = Visibility.Collapsed;
             EntryStatusText.Visibility = Visibility.Visible;
             EntriesStatusText.Visibility = Visibility.Collapsed;
             EntryStatusText.Text = "Session expired. Saving your entry before sign-out…";
@@ -690,8 +729,7 @@ public sealed partial class LabEntryWindow : Window
             var userId = _userId;
             await Task.Run(async () =>
             {
-                using var connection = new Microsoft.Data.Sqlite.SqliteConnection(AppConfig.ConnectionString);
-                await connection.OpenAsync();
+                using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
                 if (_isClosed) return;
                 await AuditService.RecordAsync(connection, null, userId, "Logout",
                     details: idle ? IdleSignOutMonitor.IdleLogoutDetail : "");
@@ -730,8 +768,7 @@ public sealed partial class LabEntryWindow : Window
             var userId = _userId;
             var role = await Task.Run(async () =>
             {
-                using var connection = new Microsoft.Data.Sqlite.SqliteConnection(AppConfig.ConnectionString);
-                await connection.OpenAsync();
+                using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
                 if (_isClosed) return null;
                 return await AuditService.AuthorizeAdministratorAsync(connection, null, userId);
             });
@@ -754,6 +791,8 @@ public sealed partial class LabEntryWindow : Window
         _overdue.Retire(this);
         _idleMonitor.Stop();
         _isClosed = true;
+        CloseReceivedDetailsWindow();
+        LetterheadImages.Changed -= OnLetterheadChanged;
         ++_previewRevision;
         if (_reopeningLogin) return;
         _reopeningLogin = true;
@@ -886,6 +925,8 @@ public sealed partial class LabEntryWindow : Window
         ResultsToggle.IsOn = draft.ResultsVisible;
         _ = RefreshPatientIdAsync();
         EntryStatusText.Text = "Resumed the entry saved at the last sign-out";
+        ShowSection(EntrySection.Request);
+        FormScrollViewer.ChangeView(null, 0, null, true);
     }
 
     private static void RestoreEditableCombo(ComboBox box, string text)
@@ -922,20 +963,55 @@ public sealed partial class LabEntryWindow : Window
         await SessionDialogs.ShowAsync(dialog);
     }
 
-    // Proceed saves the unedited received date and time as the collection stamp; Review/Edit returns to the form.
-    private async Task<bool> ConfirmCollectedDateTimeAsync()
+    // The date and time received belongs to the request rather than to a laboratory type, so the reminder travels with
+    // the laboratory type selection and asks for the stamp in a window of its own.
+    // The window is raised on the next dispatcher turn, because opening one while the selection is still reshaping the
+    // page takes the XAML island down with it.
+    private void QueueCollectedDateTimeReminder()
     {
-        if (_isClosed) return false;
-        var dialog = new ContentDialog
+        if (_isClosed || !ReceivedDateTimeUnmodified) return;
+        DispatcherQueue.TryEnqueue(() =>
         {
-            Title = "Collecting Sample Date and Time Not Modified",
-            Content = "The Date & time received was not modified.\n\nProceed: the existing input date and time will be saved as the Date & Time Collected.\n\nReview/Edit: change the collected date and time for the sample collected of the patient.",
-            PrimaryButtonText = "Proceed",
-            CloseButtonText = "Review/Edit",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = Content.XamlRoot
+            if (_isClosed || !ReceivedDateTimeUnmodified) return;
+            DispatcherQueue.TryEnqueue(() => OpenReceivedDetails());
+        });
+    }
+
+    // The reminder opens the request details, where the received date and time are edited, and the page waits for it.
+    private void OpenReceivedDetails()
+    {
+        if (_isClosed || _receivedDetailsWindow is not null || !ReceivedDateTimeUnmodified) return;
+        var window = new ReceivedDetailsWindow(this,
+            RequestWording("band.requestDetails"),
+            RequestWording("field.received"),
+            RequestWording("note.received"),
+            ReceivedDateInput.Date,
+            ReceivedTimeInput.Time);
+        window.Confirmed += ApplyReceivedDateTime;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_receivedDetailsWindow, window)) _receivedDetailsWindow = null;
+            if (!_isClosed) UpdateBusyState();
         };
-        return await SessionDialogs.ShowAsync(dialog) == ContentDialogResult.Primary;
+        _receivedDetailsWindow = window;
+        UpdateBusyState();
+        window.Activate();
+    }
+
+    // The stamp the operator confirmed in the request details window belongs to the request page.
+    private void ApplyReceivedDateTime(DateTimeOffset? date, TimeSpan time)
+    {
+        if (_isClosed) return;
+        ReceivedDateInput.Date = date;
+        ReceivedTimeInput.Time = time;
+    }
+
+    // The request details window goes with the page it belongs to, so it never outlives the request behind it.
+    private void CloseReceivedDetailsWindow()
+    {
+        var window = _receivedDetailsWindow;
+        _receivedDetailsWindow = null;
+        window?.Close();
     }
 
     // Review returns to the form; Proceed submits the entry with the listed results still blank.

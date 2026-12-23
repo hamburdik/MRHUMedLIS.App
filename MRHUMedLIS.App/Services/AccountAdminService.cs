@@ -24,7 +24,7 @@ public static class AccountAdminService
             using var reader = await command.ExecuteReaderAsync();
             while (await reader.ReadAsync()) users.Add(DatabaseService.MapUser(reader));
             return users;
-        });
+        }, readOnly: true);
     }
 
     public static async Task<int> CreateUserAsync(int actorId, User user, string initialPassword)
@@ -146,11 +146,16 @@ public static class AccountAdminService
         finally { sessionLease?.Dispose(); }
     }
 
-    internal static async Task<T> WithAdministratorAsync<T>(int actorId, Func<SqliteConnection, SqliteTransaction, string, Task<T>> operation)
+    /// <summary>
+    /// Runs one administrator operation inside a single transaction. A read passes <paramref name="readOnly"/> so it takes
+    /// only a read lock: an immediate transaction would bar the laboratory page from saving while the Settings tab was
+    /// still listing accounts.
+    /// </summary>
+    internal static async Task<T> WithAdministratorAsync<T>(int actorId, Func<SqliteConnection, SqliteTransaction, string, Task<T>> operation,
+        bool readOnly = false)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
-        using var transaction = connection.BeginTransaction(deferred: false);
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
+        using var transaction = connection.BeginTransaction(deferred: readOnly);
         var role = await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
         var result = await operation(connection, transaction, role);
         await transaction.CommitAsync();

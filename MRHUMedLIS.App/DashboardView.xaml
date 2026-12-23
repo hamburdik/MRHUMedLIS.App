@@ -1,0 +1,195 @@
+<UserControl
+    x:Class="MRHUMedLIS.App.DashboardView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MRHUMedLIS.App"
+    UseLayoutRounding="True">
+    <UserControl.Resources>
+        <!-- One card shape for the whole dashboard: the white bordered card the rest of the workstation wears, with a
+             semantic accent strip along its top edge in place of the flat colour blocks of the mock-up. -->
+        <Style x:Key="DashboardCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#CFD5DF"/>
+            <Setter Property="BorderThickness" Value="1,3,1,1"/>
+            <Setter Property="CornerRadius" Value="3"/>
+        </Style>
+        <Style x:Key="KpiCaptionStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Foreground" Value="#667085"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="KpiValueStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="30"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+        <Style x:Key="KpiSubCaptionStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Foreground" Value="#667085"/>
+        </Style>
+        <Style x:Key="KpiSubValueStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+        </Style>
+        <Style x:Key="TableColumnHeaderStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="#374151"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <!-- Every figure on a card is a button, so the pointer, the keyboard and a screen reader all reach the same
+             records that number counted. The card keeps its own white face and the button only adds the hover tint. -->
+        <Style x:Key="DashboardFigureStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="CornerRadius" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+    </UserControl.Resources>
+    <Grid x:Name="DashboardRoot" AutomationProperties.Name="Laboratory dashboard">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Spacing="14" Padding="0,0,8,14">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Laboratory Dashboard" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                        <TextBlock x:Name="DashboardSummaryText" Text="Saved Requests • Counts Follow Every Record This Account May Read" FontSize="13" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="DashboardRefreshButton" Content="Refresh dashboard" Click="DashboardRefreshButton_Click" VerticalAlignment="Center" AutomationProperties.AutomationId="DashboardRefreshButton"/>
+                </Grid>
+                <TextBlock Text="Medical Technologist means the request’s creator/examiner. Done Print counts requests with a successfully generated PDF, not confirmed paper printing. Selecting any figure or mark opens the Laboratory Entries list on exactly the records it counted." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+
+                <!-- Cards are placed by hand so a narrow window folds them into fewer columns instead of squeezing text. -->
+                <Grid x:Name="KpiRow" ColumnSpacing="14" RowSpacing="14">
+                    <Border x:Name="RequestsCard" Style="{StaticResource DashboardCardStyle}">
+                        <StackPanel>
+                            <Border Height="4" Background="{ThemeResource SystemControlForegroundAccentBrush}" CornerRadius="2,2,0,0"/>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="RequestsCard_Click"
+                                    AutomationProperties.AutomationId="RequestsTile" AutomationProperties.Name="Laboratory Requests figure — open every saved request">
+                                <Grid Padding="18,12,18,10" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                    <TextBlock Text="Laboratory Requests" Style="{StaticResource KpiCaptionStyle}"/>
+                                    <TextBlock Grid.Row="1" x:Name="RequestsValue" Text="—" Style="{StaticResource KpiValueStyle}"/>
+                                    <Border Grid.Row="2" Height="1" Background="#EEF0F3" Margin="0,4,0,0"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="ReleasedCount_Click"
+                                    AutomationProperties.AutomationId="RequestsReleasedTile" AutomationProperties.Name="Released line of the Laboratory Requests card — open released requests">
+                                <Grid Padding="18,8,18,14" ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="Released" Style="{StaticResource KpiSubCaptionStyle}"/>
+                                    <TextBlock Grid.Column="1" x:Name="RequestsSubValue" Text="—" Style="{StaticResource KpiSubValueStyle}"/>
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="ReleasedCard" Style="{StaticResource DashboardCardStyle}">
+                        <StackPanel>
+                            <Border Height="4" Background="#008A40" CornerRadius="2,2,0,0"/>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="ReleasedCount_Click"
+                                    AutomationProperties.AutomationId="ReleasedTile" AutomationProperties.Name="Released figure — open released requests">
+                                <Grid Padding="18,12,18,10" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                    <TextBlock Text="Released" Style="{StaticResource KpiCaptionStyle}"/>
+                                    <TextBlock Grid.Row="1" x:Name="ReleasedValue" Text="—" Style="{StaticResource KpiValueStyle}"/>
+                                    <Border Grid.Row="2" Height="1" Background="#EEF0F3" Margin="0,4,0,0"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="AwaitingRelease_Click"
+                                    AutomationProperties.AutomationId="AwaitingReleaseTile" AutomationProperties.Name="Awaiting release line — open requests still awaiting release">
+                                <Grid Padding="18,8,18,14" ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="Awaiting Release" Style="{StaticResource KpiSubCaptionStyle}"/>
+                                    <TextBlock Grid.Column="1" x:Name="ReleasedSubValue" Text="—" Style="{StaticResource KpiSubValueStyle}"/>
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="PrintCard" Style="{StaticResource DashboardCardStyle}">
+                        <StackPanel>
+                            <Border Height="4" Background="#0075A8" CornerRadius="2,2,0,0"/>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="PrintedCount_Click"
+                                    AutomationProperties.AutomationId="PrintTile" AutomationProperties.Name="Done Print figure — open requests with a generated PDF">
+                                <Grid Padding="18,12,18,10" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                    <TextBlock Text="Done Print" Style="{StaticResource KpiCaptionStyle}"/>
+                                    <TextBlock Grid.Row="1" x:Name="PrintValue" Text="—" Style="{StaticResource KpiValueStyle}"/>
+                                    <Border Grid.Row="2" Height="1" Background="#EEF0F3" Margin="0,4,0,0"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="UnprintedCount_Click"
+                                    AutomationProperties.AutomationId="UnprintedTile" AutomationProperties.Name="PDF not generated line — open requests without a generated PDF">
+                                <Grid Padding="18,8,18,14" ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="PDF Not Generated" Style="{StaticResource KpiSubCaptionStyle}"/>
+                                    <TextBlock Grid.Column="1" x:Name="PrintSubValue" Text="—" Style="{StaticResource KpiSubValueStyle}"/>
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="OverdueCard" Style="{StaticResource DashboardCardStyle}">
+                        <StackPanel>
+                            <Border Height="4" Background="#FF4B4B" CornerRadius="2,2,0,0"/>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="OverdueCount_Click"
+                                    AutomationProperties.AutomationId="OverdueTile" AutomationProperties.Name="Overdue figure — open requests awaiting release past one hour">
+                                <Grid Padding="18,12,18,10" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
+                                    <TextBlock Text="Overdue" Style="{StaticResource KpiCaptionStyle}"/>
+                                    <TextBlock Grid.Row="1" x:Name="OverdueValue" Text="—" Style="{StaticResource KpiValueStyle}"/>
+                                    <Border Grid.Row="2" Height="1" Background="#EEF0F3" Margin="0,4,0,0"/>
+                                </Grid>
+                            </Button>
+                            <Button Style="{StaticResource DashboardFigureStyle}" Click="WithinHourCount_Click"
+                                    AutomationProperties.AutomationId="WithinHourTile" AutomationProperties.Name="Within one hour line — open recently received requests">
+                                <Grid Padding="18,8,18,14" ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="Within One Hour" Style="{StaticResource KpiSubCaptionStyle}"/>
+                                    <TextBlock Grid.Column="1" x:Name="OverdueSubValue" Text="—" Style="{StaticResource KpiSubValueStyle}"/>
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Grid x:Name="ChartRow" ColumnSpacing="14" RowSpacing="14">
+                    <local:DashboardSeriesChart x:Name="ReceivedChart" AutomationProperties.AutomationId="ReceivedChart"/>
+                    <local:DashboardSeriesChart x:Name="TypeChart" AutomationProperties.AutomationId="TypeChart"/>
+                    <local:DashboardSeriesChart x:Name="ReleasedChart" AutomationProperties.AutomationId="ReleasedChart"/>
+                </Grid>
+
+                <Grid x:Name="DetailRow" ColumnSpacing="14" RowSpacing="14">
+                    <Border x:Name="EntriesCard" Style="{StaticResource DashboardCardStyle}">
+                        <Grid RowDefinitions="Auto,Auto,*">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <TextBlock Text="Recent Laboratory Requests" FontSize="18" Foreground="#374151" Padding="12,10,0,10"/>
+                                <TextBlock Grid.Column="1" x:Name="EntriesCountText" Text="" FontSize="12" Foreground="#667085" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            </Grid>
+                            <Grid Grid.Row="1" ColumnDefinitions="64,1.5*,1.6*,1.3*,1.3*,96" ColumnSpacing="14" Padding="12,8,12,8" Background="#F7F8FA">
+                                <TextBlock Text="Entry" Style="{StaticResource TableColumnHeaderStyle}"/>
+                                <TextBlock Grid.Column="1" Text="Patient" Style="{StaticResource TableColumnHeaderStyle}"/>
+                                <TextBlock Grid.Column="2" Text="Laboratory Request" Style="{StaticResource TableColumnHeaderStyle}"/>
+                                <TextBlock Grid.Column="3" Text="Received" Style="{StaticResource TableColumnHeaderStyle}"/>
+                                <TextBlock Grid.Column="4" Text="Released" Style="{StaticResource TableColumnHeaderStyle}"/>
+                                <TextBlock Grid.Column="5" Text="Status" Style="{StaticResource TableColumnHeaderStyle}"/>
+                            </Grid>
+                            <ListView Grid.Row="2" x:Name="RecentEntriesList" MaxHeight="430" Background="White" SelectionMode="None"
+                                IsItemClickEnabled="True" ItemClick="RecentEntriesList_ItemClick"
+                                ScrollViewer.VerticalScrollBarVisibility="Visible"
+                                AutomationProperties.Name="Recent laboratory requests — select a request to open only its entry">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="64,1.5*,1.6*,1.3*,1.3*,96" ColumnSpacing="14" Padding="12,7">
+                                            <TextBlock Text="{Binding EntryId}"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding PatientName}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding LaboratoryName}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding ReceivedText}"/>
+                                            <TextBlock Grid.Column="4" Text="{Binding ReleasedText}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="5" Text="{Binding MonitoringStatus}" FontWeight="SemiBold"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </Border>
+                    <local:DashboardDonutChart x:Name="TechnologistChart" AutomationProperties.AutomationId="TechnologistChart"/>
+                </Grid>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

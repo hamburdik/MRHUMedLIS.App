@@ -182,6 +182,16 @@ function Use-Window([string]$id, $app = $script:process) {
     $script:process = $app
     $script:window = Wait-For { Window-With $id $app } "owned window containing $id" 60
 }
+function Show-RequestForm([string]$probeId) {
+    # The landing dashboard load can still hold the page lock when the first tab press arrives, and a press on a
+    # locked tab is a silent no-op, so keep pressing until the form control is actually published.
+    [void](Wait-For {
+        if (Find-Id $probeId) { return $true }
+        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+        Start-Sleep -Milliseconds 400
+        return $false
+    } ('request form forward holding ' + $probeId))
+}
 function Title-Text {
     $builder = [Text.StringBuilder]::new(512)
     [void][AppWordingSmokeNative]::GetWindowText([IntPtr]$window.Current.NativeWindowHandle, $builder, $builder.Capacity)
@@ -297,6 +307,15 @@ function Login($account, [string]$landing = 'AdminSignOutButton') {
     }
     if ($landing -ne 'AdminSignOutButton') {
         [void](Wait-For { $c = Find-Id $landing; $c -and $c.Current.IsEnabled } 'laboratory entry ready' 60)
+        # The entry page opens on its Laboratory Dashboard now, so bring the request form forward for the wording checks.
+        [void](Wait-For {
+            if (Find-Name 'Resume saved entry?') { return $true }
+            $tab = Find-Id 'RequestEntryTab'
+            $tab -and $tab.Current.IsEnabled
+        } 'entry page interactive' 30)
+        if (!(Find-Name 'Resume saved entry?')) {
+            Show-RequestForm 'LetterheadClinicText'
+        }
         $shown = if ($account.Display) { $account.Display } else { $account.Name }
         Assert ((Find-Id 'EnteredByText').Current.Name.Contains($shown)) "Unexpected laboratory entry account: $shown"
         return

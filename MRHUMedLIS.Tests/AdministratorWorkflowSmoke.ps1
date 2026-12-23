@@ -46,6 +46,16 @@ function Use-Window($id) {
         foreach ($candidate in $windows) { if (Find-Id $id $candidate) { return $candidate } }
     } "window containing $id"
 }
+function Show-RequestForm([string]$probeId) {
+    # The landing dashboard load can still hold the page lock when the first tab press arrives, and a press on a
+    # locked tab is a silent no-op, so keep pressing until the form control is actually published.
+    [void](Wait-For {
+        if (Find-Id $probeId) { return $true }
+        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
+        Start-Sleep -Milliseconds 400
+        return $false
+    } ('request form forward holding ' + $probeId))
+}
 function Invoke-Id($id) {
     $control = Wait-For { $c=Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $id"
     $control.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -64,7 +74,14 @@ function Ready {
     [void](Wait-For { $s=Find-Id 'AdminStatusText'; $s -and $s.Current.Name -eq 'Ready' } 'administrator action completion')
 }
 function Tab($id) {
-    (Wait-For { Find-Id $id } $id).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    # The administrator window opens on its dashboard, and a press that lands while that load still owns the window
+    # is refused, so wait for the tab to accept input again and press once more if the press does not take.
+    [void](Wait-For {
+        $tab = Find-Id $id
+        if (!$tab -or !$tab.Current.IsEnabled) { return $false }
+        try { $tab.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { return $false }
+        return $true
+    } ('tab pressed: ' + $id))
     Ready
 }
 function Select-Row($listId,$text) {
@@ -342,7 +359,10 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Invoke-Name 'Back to login'
     [void](Wait-For { !(Find-Id 'RecoveryUsernameInput') })
     Login $users.mls.Name $newPassword
-    Use-Window 'LaboratoryCodeInput'
+    Use-Window 'RequestEntryTab'
+    # The entry page opens on its Laboratory Dashboard now, so bring the request form forward for the fixture.
+    Show-RequestForm 'SubmitEntryButton'
+    Use-Window 'SubmitEntryButton'
     $serial = Invoke-SqliteScalar @'
 SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE LaboratoryCode = 'LABCLCH'), 0),
            COALESCE((SELECT MAX(LastSerial) FROM LaboratoryRequestSerial WHERE LaboratoryCode = 'LABCLCH'), 0)) + 1;
@@ -384,7 +404,7 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     if ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryPdfReprinted'" @{user=$users.mls.Id;entry=$mlsEntry.Id}) -ne 1) { throw 'MLS PDF save was not audited.' }
     [void]$window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).Close()
     Use-Window 'RequestEntryTab'; Entries-Ready
-    (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
+    Show-RequestForm 'PatientIdInput'
     [void](Wait-For { (Get-Text 'PatientIdInput') -ceq $expectedPreview } 'MLS draft preview restored')
     Write-Output 'PASS MLS Laboratory Entries lists other staff entries, saves an audited release only on Save Edit Released Date/Time, and previews the PDF.'
     Invoke-Id 'SignOutButton'

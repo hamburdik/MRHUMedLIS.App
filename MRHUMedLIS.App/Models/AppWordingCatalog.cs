@@ -51,6 +51,7 @@ public static class AppWordingCatalog
         new("title.register", TitleGroup, "Create account window", "Create Account", Styleable: false),
         new("title.report", TitleGroup, "Report preview window", "PDF Preview", Styleable: false),
         new("title.license", TitleGroup, "License activation window", "License Activation", Styleable: false),
+        new("title.requestDetails", TitleGroup, "Date and time collected window", "Date and Time Collected", Styleable: false),
         new("title.session", TitleGroup, "Session expired window", "Session expired; finishing sign-out", Styleable: false)
     ];
 

@@ -25,6 +25,22 @@ public static class AppWordingWorkflowTests
         "tab.laboratoryEntries", "button.administration", "button.signOut", "header.administrator", "button.adminSignOut"
     ];
 
+    /// <summary>
+    /// Runs one case against the database rather than the window cache: this suite stores settings rows with raw SQL,
+    /// which the rows a previous case left cached cannot know about.
+    /// </summary>
+    private static Task Case(TestRunner runner, string name, Func<Task> body) => runner.RunAsync(name, async () =>
+    {
+        WordingStore.ForgetWorkstation();
+        await body();
+    });
+
+    private static Task Case(TestRunner runner, string name, Action body) => Case(runner, name, () =>
+    {
+        body();
+        return Task.CompletedTask;
+    });
+
     public static async Task<int> RunAsync()
     {
         var runner = new TestRunner();
@@ -51,7 +67,7 @@ public static class AppWordingWorkflowTests
         var denied = new[] { permanent, admin, staff, inactiveAdmin, 0, -1, int.MaxValue };
         var prefixFilter = $"substr(SettingKey, 1, {PrefixLength}) = '{AppWordingCatalog.StoragePrefix}'";
 
-        await runner.RunAsync("App wording: the catalog names every wording of the face once", () =>
+        await Case(runner, "App wording: the catalog names every wording of the face once", () =>
         {
             Check(AppWordingCatalog.All.Count >= 11, "The catalog must reach the clinic name, the entry header and the title bars.");
             Equal(AppWordingCatalog.All.Count, AppWordingCatalog.All.Select(wording => wording.Key).Distinct(StringComparer.Ordinal).Count(),
@@ -85,7 +101,7 @@ public static class AppWordingWorkflowTests
             }
         });
 
-        await runner.RunAsync("App wording: every window the application brands has a title wording", () =>
+        await Case(runner, "App wording: every window the application brands has a title wording", () =>
         {
             var none = new Dictionary<string, string>(StringComparer.Ordinal);
             Equal("Login", AppWordingCatalog.ModuleTitle("login", none));
@@ -118,7 +134,7 @@ public static class AppWordingWorkflowTests
             Equal("RHU Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, stored));
         });
 
-        await runner.RunAsync("App wording: a wording is trimmed, and only a usable one is accepted", () =>
+        await Case(runner, "App wording: a wording is trimmed, and only a usable one is accepted", () =>
         {
             Equal("RHU Laboratory", AppWordingCatalog.Normalize("  RHU Laboratory  "));
             Equal(string.Empty, AppWordingCatalog.Normalize("   "));
@@ -134,7 +150,7 @@ public static class AppWordingWorkflowTests
             Check(error!.Contains("application wording", StringComparison.Ordinal), $"An unknown wording names what it is: {error}");
         });
 
-        await runner.RunAsync("App wording: the login page reads its wording with nothing renamed yet", async () =>
+        await Case(runner, "App wording: the login page reads its wording with nothing renamed yet", async () =>
         {
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
             var before = await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;");
@@ -151,7 +167,7 @@ public static class AppWordingWorkflowTests
                 await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ReadAsync(actor));
         });
 
-        await runner.RunAsync("App wording: super.admin renames the face and the windows read it back", async () =>
+        await Case(runner, "App wording: super.admin renames the face and the windows read it back", async () =>
         {
             var staged = new Dictionary<string, string?>
             {
@@ -175,7 +191,7 @@ public static class AppWordingWorkflowTests
                 "SELECT COUNT(*) FROM ActivityLog WHERE Action = 'ApplicationWordingsUpdated';")));
         });
 
-        await runner.RunAsync("App wording: only the vendor super.admin account may rename the face", async () =>
+        await Case(runner, "App wording: only the vendor super.admin account may rename the face", async () =>
         {
             foreach (var actor in denied)
             {
@@ -193,7 +209,7 @@ public static class AppWordingWorkflowTests
                 "SELECT COUNT(*) FROM ActivityLog WHERE Action = 'ApplicationWordingsUpdated';")));
         });
 
-        await runner.RunAsync("App wording: saving what the application already prints writes and audits nothing", async () =>
+        await Case(runner, "App wording: saving what the application already prints writes and audits nothing", async () =>
         {
             var before = await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;");
             Equal(0, await AppWordingSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
@@ -205,7 +221,7 @@ public static class AppWordingWorkflowTests
                 "Saving the wording a window already prints is not an activity.");
         });
 
-        await runner.RunAsync("App wording: an unusable rename is refused before anything is written", async () =>
+        await Case(runner, "App wording: an unusable rename is refused before anything is written", async () =>
         {
             var rows = await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};");
             await RejectAsync<InvalidOperationException>(() =>
@@ -219,7 +235,7 @@ public static class AppWordingWorkflowTests
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetAsync(superAdmin, "login.nope"));
         });
 
-        await runner.RunAsync("App wording: one reset returns one wording and leaves the others renamed", async () =>
+        await Case(runner, "App wording: one reset returns one wording and leaves the others renamed", async () =>
         {
             Equal(true, await AppWordingSettingsService.ResetAsync(superAdmin, "title.entry"));
             var quiet = await AppWordingSettingsService.ReadWorkstationAsync();
@@ -240,7 +256,7 @@ public static class AppWordingWorkflowTests
             Equal(2, (await AppWordingSettingsService.ReadWorkstationAsync()).Count);
         });
 
-        await runner.RunAsync("App wording: resetting the face cannot reach the request page", async () =>
+        await Case(runner, "App wording: resetting the face cannot reach the request page", async () =>
         {
             await RequestFieldSettingsService.SaveAsync(superAdmin,
                 new Dictionary<string, string?> { ["field.firstName"] = "Given Name" });
@@ -258,7 +274,7 @@ public static class AppWordingWorkflowTests
                 "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
-        await runner.RunAsync("App wording: renaming the face writes settings rows and no schema", async () =>
+        await Case(runner, "App wording: renaming the face writes settings rows and no schema", async () =>
         {
             var schemaBefore = await ScalarAsync(connection,
                 "SELECT group_concat(name, '|') FROM (SELECT name FROM sqlite_master ORDER BY name);");
@@ -279,7 +295,7 @@ public static class AppWordingWorkflowTests
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
         });
 
-        await runner.RunAsync("App wording: every wording at once stays inside one audit line", async () =>
+        await Case(runner, "App wording: every wording at once stays inside one audit line", async () =>
         {
             var staged = AppWordingCatalog.All.ToDictionary(
                 wording => wording.Key, wording => (string?)("Renamed " + new string('x', 40) + " " + wording.Row));
@@ -299,7 +315,7 @@ public static class AppWordingWorkflowTests
         var stylePrefixFilter =
             $"substr(SettingKey, 1, {AppWordingCatalog.StyleStoragePrefix.Length}) = '{AppWordingCatalog.StyleStoragePrefix}'";
 
-        await runner.RunAsync("App wording: a typography round trips and an unreadable one is dropped", () =>
+        await Case(runner, "App wording: a typography round trips and an unreadable one is dropped", () =>
         {
             Check(!AppWordingCatalog.StoragePrefix.StartsWith(AppWordingCatalog.StyleStoragePrefix, StringComparison.Ordinal)
                 && !AppWordingCatalog.StyleStoragePrefix.StartsWith(AppWordingCatalog.StoragePrefix, StringComparison.Ordinal),
@@ -340,7 +356,7 @@ public static class AppWordingWorkflowTests
             Equal(null, forced.ColorHex);
         });
 
-        await runner.RunAsync("App wording: a chosen typography is stored beside the wording and audited once", async () =>
+        await Case(runner, "App wording: a chosen typography is stored beside the wording and audited once", async () =>
         {
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
             Equal(0, AppWordingSettingsService.ReadStylesForWindow().Count);
@@ -382,7 +398,7 @@ public static class AppWordingWorkflowTests
                 "Applying the typography that already stands is not an activity.");
         });
 
-        await runner.RunAsync("App wording: a typography that cannot print is refused before it is stored", async () =>
+        await Case(runner, "App wording: a typography that cannot print is refused before it is stored", async () =>
         {
             var rows = await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};");
             var audits = await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;");
@@ -416,7 +432,7 @@ public static class AppWordingWorkflowTests
             Equal(audits, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "A refused typography audits nothing.");
         });
 
-        await runner.RunAsync("App wording: only the vendor super.admin account may restyle the face", async () =>
+        await Case(runner, "App wording: only the vendor super.admin account may restyle the face", async () =>
         {
             var rows = await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};");
             var audits = await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;");
@@ -435,7 +451,7 @@ public static class AppWordingWorkflowTests
             Equal(audits, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "A refused typography audits nothing.");
         });
 
-        await runner.RunAsync("App wording: a name and its typography are put back apart", async () =>
+        await Case(runner, "App wording: a name and its typography are put back apart", async () =>
         {
             Equal(2, await AppWordingSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
             {
@@ -475,7 +491,7 @@ public static class AppWordingWorkflowTests
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
         });
 
-        await runner.RunAsync("App wording: a stored typography the face cannot print is ignored", async () =>
+        await Case(runner, "App wording: a stored typography the face cannot print is ignored", async () =>
         {
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
             foreach (var (key, value) in new (string, string)[]
@@ -510,7 +526,7 @@ public static class AppWordingWorkflowTests
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
         });
 
-        await runner.RunAsync("App wording: a row for a control the catalog no longer names is ignored", async () =>
+        await Case(runner, "App wording: a row for a control the catalog no longer names is ignored", async () =>
         {
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");

@@ -20,8 +20,7 @@ public static class AccountRecoveryService
         email = string.IsNullOrWhiteSpace(email) ? null : email;
         if (DatabaseService.IsPermanentUsername(username)
             || (email is not null && (!System.Net.Mail.MailAddress.TryCreate(email, out var address) || address.Address != email))) return;
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         int userId;
         using (var command = new SqliteCommand("""
@@ -81,7 +80,7 @@ public static class AccountRecoveryService
                     ExpiresAt = reader.IsDBNull(6) ? null : DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc)
                 });
             return requests;
-        });
+        }, readOnly: true);
 
     public static Task<string> ApproveAsync(int actorId, int requestId) =>
         AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, actorRole) =>
@@ -123,8 +122,7 @@ public static class AccountRecoveryService
         DatabaseService.ValidatePassword(newPassword);
         if (string.IsNullOrWhiteSpace(username) || username.Length > 50 || DatabaseService.IsPermanentUsername(username))
             throw new InvalidOperationException(InvalidCode);
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         int userId;
         using (var command = new SqliteCommand("""

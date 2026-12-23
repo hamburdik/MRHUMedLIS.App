@@ -24,9 +24,15 @@ public sealed partial class LicenseActivationWindow : Window
         LicenseDaysInput.Text = LicenseService.LicenseTermDays.ToString();
         AppWindow.Resize(new Windows.Graphics.SizeInt32 { Width = 560, Height = 800 });
         CenterOnScreen();
-        Closed += (_, _) => { if (ReferenceEquals(_open, this)) _open = null; };
+        // The window speaks for the clinic, so it carries the seal that clinic chose rather than the shipped one.
+        _ = LetterheadImages.ApplyAsync(LicenseSealImage, ReportLetterhead.MunicipalitySlot);
+        LetterheadImages.Changed += OnLetterheadChanged;
+        Closed += (_, _) => { if (ReferenceEquals(_open, this)) _open = null; LetterheadImages.Changed -= OnLetterheadChanged; };
         _open = this;
     }
+
+    private void OnLetterheadChanged(object? sender, EventArgs e) =>
+        _ = LetterheadImages.ApplyAsync(LicenseSealImage, ReportLetterhead.MunicipalitySlot);
 
     private async void LicenseScroll_Loaded(object sender, RoutedEventArgs e) => await RefreshAsync();
 

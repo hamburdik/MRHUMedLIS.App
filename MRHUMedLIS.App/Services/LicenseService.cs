@@ -131,8 +131,7 @@ public static partial class LicenseService
         var issued = DateTime.Now;
         var payload = JsonSerializer.Serialize(new LicenseRecord(DeviceId, ProductId, entered, issued, issued.AddDays(days), days));
 
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         using (var command = new SqliteCommand("""
             INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @value)
@@ -151,8 +150,7 @@ public static partial class LicenseService
     /// <summary>Superuser override: clears this workstation's license so it returns to the trial clock.</summary>
     public static async Task DeactivateAsync(int actorId)
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
         await AuditService.AuthorizePermanentSuperuserAsync(connection, transaction, actorId);
         using (var command = new SqliteCommand("DELETE FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction))
@@ -208,8 +206,7 @@ public static partial class LicenseService
 
     private static async Task<LicenseRecord?> ReadRecordAsync()
     {
-        using var connection = new SqliteConnection(AppConfig.ConnectionString);
-        await connection.OpenAsync();
+        using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var command = new SqliteCommand("SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;", connection);
         command.Parameters.Add("@key", SqliteType.Text).Value = SettingKey;
         var stored = await command.ExecuteScalarAsync() as string;

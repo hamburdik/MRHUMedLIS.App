@@ -16,54 +16,30 @@
         </Grid.Resources>
         <Border Background="White" Padding="24,16" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
-                <Image Source="Assets/MALUNGON.png" Width="54" Height="54" AutomationProperties.Name="Malungon seal"/>
+                <Image x:Name="AdminSealImage" Source="Assets/MALUNGON.png" Width="54" Height="54" AutomationProperties.AutomationId="AdminSealImage" AutomationProperties.Name="Malungon seal"/>
                 <StackPanel Grid.Column="1" Spacing="3">
                     <TextBlock x:Name="AdminHeaderText" Text="Laboratory Administrator" FontSize="24" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                     <TextBlock x:Name="AdminIdentityText" FontSize="13"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                     <Button x:Name="AdminSignOutButton" Content="Sign out" Click="AdminSignOutButton_Click"/>
-                    <Image Source="Assets/MRHU_Logo.png" Width="68" Height="68" AutomationProperties.Name="Malungon RHU Clinical Laboratory logo"/>
+                    <Image x:Name="AdminLogoImage" Source="Assets/MRHU_Logo.png" Width="68" Height="68" AutomationProperties.AutomationId="AdminLogoImage" AutomationProperties.Name="Malungon RHU Clinical Laboratory logo"/>
                 </StackPanel>
             </Grid>
         </Border>
         <Border Grid.Row="1" Margin="24,16,24,0" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" Spacing="6">
-                <ToggleButton x:Name="LaboratoryStatusTab" Content="Laboratory Status" Tag="Status" IsChecked="True" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="DashboardTab" Content="Dashboard" Tag="Dashboard" IsChecked="True" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="UsersTab" Content="Users" Tag="Users" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="PasswordRequestsTab" Content="Password Requests" Tag="Passwords" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Laboratory" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="ActivityLogTab" Content="Activity Log" Tag="Activity" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="SettingsTab" Content="Settings" Tag="Settings" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
-                <ToggleButton x:Name="SuperAdminTab" Content="super.admin" Tag="SuperAdmin" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="SuperAdminTab" Content="Customize Fields" Tag="SuperAdmin" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="WorkstationLicenseTab" Content="Workstation License" Tag="WorkstationLicense" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
             </StackPanel>
         </Border>
         <Grid Grid.Row="2" Margin="24,12,24,12">
-            <ScrollViewer x:Name="LaboratoryStatusSection" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Spacing="14">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="Laboratory Status" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
-                            <TextBlock Text="All Saved Records • Select a Pie Slice or its Legend to Open the Matching Activity or Laboratory Entries." FontSize="13" TextWrapping="Wrap"/>
-                        </StackPanel>
-                        <Button Grid.Column="1" x:Name="RefreshStatusButton" Content="Refresh charts" Click="RefreshStatusButton_Click" VerticalAlignment="Center"/>
-                    </Grid>
-                    <ComboBox x:Name="EntriesGroupingInput" Header="Group Laboratory Entries By" SelectedIndex="0" SelectionChanged="EntriesGroupingInput_SelectionChanged" HorizontalAlignment="Left" MinWidth="300">
-                        <ComboBoxItem Content="Medical Technologist Name" Tag="MedicalTechnologist"/>
-                        <ComboBoxItem Content="Laboratory Request" Tag="LaboratoryRequest"/>
-                        <ComboBoxItem Content="Received Date and Time" Tag="Received"/>
-                        <ComboBoxItem Content="Released Date and Time" Tag="Released"/>
-                        <ComboBoxItem Content="Done Print — PDF Generated" Tag="DonePrint"/>
-                    </ComboBox>
-                    <TextBlock Text="Medical Technologist means the request’s creator/examiner. Done Print counts requests with a successfully generated PDF, not confirmed paper printing." FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <Grid x:Name="StatusChartsGrid" ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="14" SizeChanged="StatusChartsGrid_SizeChanged">
-                        <local:LaboratoryStatusPieChart x:Name="UsersActivityChart" Heading="Users Activity"/>
-                        <local:LaboratoryStatusPieChart x:Name="LaboratoryEntriesChart" Grid.Column="1" Heading="Laboratory Entries"/>
-                        <local:LaboratoryStatusPieChart x:Name="LaboratoryRequestsChart" Grid.Column="2" Heading="Laboratory Test Completed"/>
-                    </Grid>
-                </StackPanel>
-            </ScrollViewer>
             <Grid x:Name="UsersSection" Visibility="Collapsed" ColumnDefinitions="1.2*,*" ColumnSpacing="20">
                 <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -141,13 +117,17 @@
                 </StackPanel>
             </Grid>
             <local:LaboratoryEntriesView x:Name="LaboratorySection" Visibility="Collapsed"/>
+            <local:DashboardView x:Name="DashboardSection" Visibility="Collapsed"/>
             <local:AdministratorSettingsView x:Name="SettingsSection" Visibility="Collapsed"/>
             <local:SuperAdminView x:Name="SuperAdminSection" Visibility="Collapsed"/>
             <local:WorkstationLicenseView x:Name="WorkstationLicenseSection" Visibility="Collapsed"/>
             <Grid x:Name="ActivitySection" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="10">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
                     <TextBox x:Name="ActivitySearchInput" PlaceholderText="Search Actor or Action" AutomationProperties.Name="Search Activity Log" MaxLength="100"/>
-                    <Button Grid.Column="1" x:Name="RefreshActivityButton" Content="Search / Refresh" Click="RefreshActivityButton_Click"/>
+                    <!-- The count of every account that has acted is listed here so the log can be narrowed to one person
+                         without typing a name; the first row returns the log to every account. -->
+                    <ComboBox Grid.Column="1" x:Name="ActivityUserInput" Header="Filter by account" MinWidth="260" VerticalAlignment="Bottom" SelectionChanged="ActivityUserInput_SelectionChanged"/>
+                    <Button Grid.Column="2" x:Name="RefreshActivityButton" Content="Search / Refresh" Click="RefreshActivityButton_Click" VerticalAlignment="Bottom"/>
                 </Grid>
                 <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Spacing="4">

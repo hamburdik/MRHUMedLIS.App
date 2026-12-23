@@ -10,6 +10,11 @@ public static class LabReportHtml
 {
     private static readonly ConcurrentDictionary<string, string> LogoTags = new();
 
+    // The widths the sheet's own .logo and .logo-mrhu rules draw each slot at, repeated here so a replacement can be
+    // measured against the room the file it replaced took rather than against its own shape.
+    private const double MunicipalityLogoMm = 20;
+    private const double OfficeLogoMm = 25;
+
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
 
     public static string Build(LabEntryRecord entry, bool includeVerifier)
@@ -989,7 +994,21 @@ public static class LabReportHtml
     {
         var asset = ReportLetterhead.Load(slot);
         if (asset is null) return string.Empty;
-        return "<img class=\"logo" + extraClass + "\" alt=\"" + Encode(alt) + "\" src=\"data:" + asset.MimeType
-            + ";base64," + Convert.ToBase64String(asset.Bytes) + "\">";
+        return "<img class=\"logo" + extraClass + "\"" + LogoRoom(slot) + " alt=\"" + Encode(alt) + "\" src=\"data:"
+            + asset.MimeType + ";base64," + Convert.ToBase64String(asset.Bytes) + "\">";
+    }
+
+    /// <summary>
+    /// The room one letterhead image may take: as wide as the sheet's own style draws that slot and no taller than the
+    /// artwork shipped with it. A picture of another shape is fitted inside the same rectangle, so replacing a logo
+    /// never grows the header over the version line, in the preview and in the saved sheet alike. A slot whose shipped
+    /// file cannot be measured keeps the style the sheet carries on its own.
+    /// </summary>
+    private static string LogoRoom(string slot)
+    {
+        var aspect = ReportLetterhead.ShippedAspect(slot);
+        if (aspect is not > 0) return string.Empty;
+        var width = slot == ReportLetterhead.OfficeSlot ? OfficeLogoMm : MunicipalityLogoMm;
+        return " style=\"max-height:" + (width / aspect.Value).ToString("0.##", CultureInfo.InvariantCulture) + "mm\"";
     }
 }

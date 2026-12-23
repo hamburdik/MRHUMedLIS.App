@@ -8,6 +8,47 @@ public static class SqliteDatabase
     /// <summary>The schema layout this build expects; larger versions belong to newer builds.</summary>
     private const int SchemaVersion = 10;
 
+    /// <summary>How long a statement waits for a competing writer before it gives up. A locked database is normal on a
+    /// workstation with a tray monitor and two open windows, so it is waited out rather than thrown at the operator.</summary>
+    private const int BusyWaitMilliseconds = 5000;
+
+    /// <summary>
+    /// Opens a connection that waits for a competing writer. Every operation in the application takes one of these
+    /// instead of a bare <see cref="SqliteConnection"/>, because the provider leaves the busy handler switched off and
+    /// the first locked page would otherwise fail the page that is only trying to show a record.
+    /// </summary>
+    public static SqliteConnection OpenConnection(string connectionString)
+    {
+        var connection = new SqliteConnection(connectionString);
+        try
+        {
+            connection.Open();
+            ApplyBusyWait(connection);
+            return connection;
+        }
+        catch { connection.Dispose(); throw; }
+    }
+
+    /// <summary>The waiting open, for the calls that keep the UI thread free while the database answers.</summary>
+    public static async Task<SqliteConnection> OpenConnectionAsync(string connectionString)
+    {
+        var connection = new SqliteConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync();
+            ApplyBusyWait(connection);
+            return connection;
+        }
+        catch { connection.Dispose(); throw; }
+    }
+
+    private static void ApplyBusyWait(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA busy_timeout = {BusyWaitMilliseconds};";
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>
     /// A database at the expected version is current only once it carries the signatory suggestions index. Without that index
     /// SQLite copies whole signatory records, signature images included, into every sorter and ephemeral table,
@@ -27,12 +68,12 @@ public static class SqliteDatabase
         var settings = new SqliteConnectionStringBuilder(connectionString);
         if (string.IsNullOrWhiteSpace(settings.Password))
             throw new InvalidOperationException("An encryption password is required for the laboratory database.");
-        using var connection = new SqliteConnection(connectionString);
-        connection.Open();
+        using var connection = OpenConnection(connectionString);
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA cipher_version;";
         if (command.ExecuteScalar() is not string { Length: > 0 })
             throw new InvalidOperationException("The database provider must support SQLCipher encryption.");
+        UseWriteAheadLog(command);
         if (IsUpToDate(command)) return;
         command.CommandText = "PRAGMA foreign_keys;";
         var foreignKeys = Convert.ToInt32(command.ExecuteScalar());
@@ -121,6 +162,27 @@ public static class SqliteDatabase
             command.Transaction = null;
             command.CommandText = foreignKeys == 0 ? "PRAGMA foreign_keys = OFF;" : "PRAGMA foreign_keys = ON;";
             command.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>
+    /// Keeps the database file in write-ahead log mode, which is what lets one window read while another saves: the
+    /// rollback journal takes the whole file away from a reader for the length of every commit, so a page load waited
+    /// behind the tray monitor's ledger write and the audit line of the save beside it. The mode belongs to the file, so
+    /// one start sets it for every later connection. A database that cannot create its log files — read-only media, or a
+    /// location that does not support the locking the mode needs — keeps the journal it already uses instead of failing
+    /// a workstation that signed in before.
+    /// </summary>
+    private static void UseWriteAheadLog(SqliteCommand command)
+    {
+        try
+        {
+            command.CommandText = "PRAGMA journal_mode = WAL;";
+            command.ExecuteScalar();
+        }
+        catch (SqliteException ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Write-ahead log unavailable: {ex.Message}");
         }
     }
 
