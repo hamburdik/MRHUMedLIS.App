@@ -8,57 +8,6 @@
             <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
             <Border Background="White" CornerRadius="6" Padding="18">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Backup / Excel data exports" FontSize="19" FontWeight="SemiBold"/>
-                    <TextBlock Text="Export all saved records, not just the latest 200. Excel files are not encrypted: choose a secure folder. These are data exports, not restorable database backups; passwords, reset secrets and encryption keys are excluded." TextWrapping="Wrap" FontSize="13"/>
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-                        <StackPanel Spacing="3">
-                            <TextBlock Text="GENERATED REPORTS.xlsx" FontWeight="SemiBold"/>
-                            <TextBlock Text="Annual laboratory statistics using the Regular Patients template, including its formatting and formulas. Released requests are grouped by collection month and age." TextWrapping="Wrap" FontSize="13"/>
-                        </StackPanel>
-                        <NumberBox Grid.Column="1" x:Name="GeneratedReportYearInput" Header="Report year" Minimum="1900" Maximum="9999" SpinButtonPlacementMode="Hidden" VerticalAlignment="Center" Width="120"/>
-                        <Button Grid.Column="2" x:Name="ExportGeneratedReportButton" Content="Generated report to Excel" Click="ExportGeneratedReportButton_Click" VerticalAlignment="Center"/>
-                    </Grid>
-                    <!-- These three take the raw records and the setup files of the whole workstation, so they belong to
-                         the vendor account rather than to every account that may open Settings. -->
-                    <StackPanel x:Name="VendorExportSection" Spacing="12" Visibility="Collapsed">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                            <StackPanel Spacing="3">
-                                <TextBlock Text="LaboratoryEntryDatabase.sql data" FontWeight="SemiBold"/>
-                                <TextBlock Text="Requests, results, signatories, signature data, numbering and laboratory activity." TextWrapping="Wrap" FontSize="13"/>
-                            </StackPanel>
-                            <Button Grid.Column="1" x:Name="ExportLaboratoryButton" Content="Laboratory entries to Excel" Click="ExportLaboratoryButton_Click" VerticalAlignment="Center"/>
-                        </Grid>
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                            <StackPanel Spacing="3">
-                                <TextBlock Text="UserDatabase.sql data and activity" FontWeight="SemiBold"/>
-                                <TextBlock Text="Accounts without credentials, roles, historical staff attribution and the complete activity log, including deleted users." TextWrapping="Wrap" FontSize="13"/>
-                            </StackPanel>
-                            <Button Grid.Column="1" x:Name="ExportUsersButton" Content="Users and activity to Excel" Click="ExportUsersButton_Click" VerticalAlignment="Center"/>
-                        </Grid>
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                            <StackPanel Spacing="3">
-                                <TextBlock Text="SetupDatabase.ps1" FontWeight="SemiBold"/>
-                                <TextBlock Text="Copy the setup script with its required configuration to a new folder. The active database and protected encryption key are not copied or moved." TextWrapping="Wrap" FontSize="13"/>
-                            </StackPanel>
-                            <Button Grid.Column="1" x:Name="CopySetupButton" Content="Choose setup backup folder" Click="CopySetupButton_Click" VerticalAlignment="Center"/>
-                        </Grid>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-            <Border Background="White" CornerRadius="6" Padding="18">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="PDF save location" FontSize="19" FontWeight="SemiBold"/>
-                    <TextBlock Text="This folder is the starting location for future PDF saves for all accounts using this database. Existing PDF's stay where they are in Month/day subfolders and the Save PDF file picker are retained." FontSize="13" TextWrapping="Wrap"/>
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                        <TextBox x:Name="PdfFolderText" IsReadOnly="True" AutomationProperties.Name="Current PDF Save Folder"/>
-                        <Button Grid.Column="1" x:Name="BrowsePdfFolderButton" Content="Choose folder" Click="BrowsePdfFolderButton_Click"/>
-                        <Button Grid.Column="2" x:Name="ResetPdfFolderButton" Content="Use Documents\MRHUMedLIS" Click="ResetPdfFolderButton_Click"/>
-                    </Grid>
-                </StackPanel>
-            </Border>
-            <TextBlock x:Name="SettingsResultText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
-            <Border Background="White" CornerRadius="6" Padding="18">
-                <StackPanel Spacing="12">
                     <TextBlock Text="Edit Saved Laboratory Results" FontSize="19" FontWeight="SemiBold"/>
                     <TextBlock Text="Edit the exact saved rows, not a new template. Only results, descriptions and AFB fields can be changed. Find, changing selection, Load and Cancel discard unsaved edits." FontSize="13" TextWrapping="Wrap"/>
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -125,9 +74,60 @@
                     <TextBlock x:Name="ResultEditStatusText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </Border>
+            <Border Background="White" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Edit Path Location for PDF Saving Files" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="This folder is the starting location for future PDF saves for all accounts using this database. Existing PDF's stay where they are in Month/day subfolders and the Save PDF file picker are retained." FontSize="13" TextWrapping="Wrap"/>
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <TextBox x:Name="PdfFolderText" IsReadOnly="True" AutomationProperties.Name="Current PDF Save Folder"/>
+                        <Button Grid.Column="1" x:Name="BrowsePdfFolderButton" Content="Choose folder" Click="BrowsePdfFolderButton_Click"/>
+                        <Button Grid.Column="2" x:Name="ResetPdfFolderButton" Content="Use Documents\MRHUMedLIS" Click="ResetPdfFolderButton_Click"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="SettingsResultText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
+            <Border Background="White" CornerRadius="6" Padding="18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Generate Excel Reports / Backup Database" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="Export all saved records, not just the latest 200. Excel files are not encrypted: choose a secure folder. These are data exports, not restorable database backups; passwords, reset secrets and encryption keys are excluded." TextWrapping="Wrap" FontSize="13"/>
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="GENERATED REPORTS.xlsx" FontWeight="SemiBold"/>
+                            <TextBlock Text="Annual laboratory statistics using the Regular Patients template, including its formatting and formulas. Released requests are grouped by collection month and age." TextWrapping="Wrap" FontSize="13"/>
+                        </StackPanel>
+                        <NumberBox Grid.Column="1" x:Name="GeneratedReportYearInput" Header="Report year" Minimum="1900" Maximum="9999" SpinButtonPlacementMode="Hidden" VerticalAlignment="Center" Width="120"/>
+                        <Button Grid.Column="2" x:Name="ExportGeneratedReportButton" Content="Generated report to Excel" Click="ExportGeneratedReportButton_Click" VerticalAlignment="Center"/>
+                    </Grid>
+                    <!-- These three take the raw records and the setup files of the whole workstation, so they belong to
+                         the vendor account rather than to every account that may open Settings. -->
+                    <StackPanel x:Name="VendorExportSection" Spacing="12" Visibility="Collapsed">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="LaboratoryEntryDatabase.sql data" FontWeight="SemiBold"/>
+                                <TextBlock Text="Requests, results, signatories, signature data, numbering and laboratory activity." TextWrapping="Wrap" FontSize="13"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="ExportLaboratoryButton" Content="Laboratory entries to Excel" Click="ExportLaboratoryButton_Click" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="UserDatabase.sql data and activity" FontWeight="SemiBold"/>
+                                <TextBlock Text="Accounts without credentials, roles, historical staff attribution and the complete activity log, including deleted users." TextWrapping="Wrap" FontSize="13"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="ExportUsersButton" Content="Users and activity to Excel" Click="ExportUsersButton_Click" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="SetupDatabase.ps1" FontWeight="SemiBold"/>
+                                <TextBlock Text="Copy the setup script with its required configuration to a new folder. The active database and protected encryption key are not copied or moved." TextWrapping="Wrap" FontSize="13"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="CopySetupButton" Content="Choose setup backup folder" Click="CopySetupButton_Click" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
             <Border x:Name="DeletionSection" Visibility="Collapsed" Background="White" BorderBrush="#E6B7B7" BorderThickness="1" CornerRadius="6" Padding="18">
                 <StackPanel Spacing="12">
-                    <TextBlock Text="Delete saved data" FontSize="19" FontWeight="SemiBold" Foreground="#A4262C"/>
+                    <TextBlock Text="Delete saved data from Database" FontSize="19" FontWeight="SemiBold" Foreground="#A4262C"/>
                     <TextBlock Text="Deletion is Permanent and Requires Typed Confirmation. Export a data copy first. Existing activity logs are always retained and each deletion is audited. Deactivating an account in Users is the reversible alternative." FontSize="13" TextWrapping="Wrap"/>
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
                         <StackPanel Spacing="10">

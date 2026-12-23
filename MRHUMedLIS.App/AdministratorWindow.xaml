@@ -29,10 +29,12 @@
         </Border>
         <Border Grid.Row="1" Margin="24,16,24,0" BorderBrush="{ThemeResource TextControlBorderBrush}" BorderThickness="0,0,0,1">
             <StackPanel Orientation="Horizontal" Spacing="6">
-                <ToggleButton x:Name="DashboardTab" Content="Dashboard" Tag="Dashboard" IsChecked="True" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
-                <ToggleButton x:Name="UsersTab" Content="Users" Tag="Users" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
-                <ToggleButton x:Name="PasswordRequestsTab" Content="Password Requests" Tag="Passwords" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <!-- Only the printed labels are operator wording; x:Name and Tag are the automation identity the
+                     desktop smokes press, so a rename must never carry them along. -->
+                <ToggleButton x:Name="DashboardTab" Content="Laboratory Dashboard" Tag="Dashboard" IsChecked="True" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="LaboratoryEntriesTab" Content="Laboratory Entries" Tag="Laboratory" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="UsersTab" Content="Accounts" Tag="Users" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
+                <ToggleButton x:Name="PasswordRequestsTab" Content="Account Request" Tag="Passwords" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="ActivityLogTab" Content="Activity Log" Tag="Activity" Click="Section_Click" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="SettingsTab" Content="Settings" Tag="Settings" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
                 <ToggleButton x:Name="SuperAdminTab" Content="Customize Fields" Tag="SuperAdmin" Click="Section_Click" Visibility="Collapsed" Style="{StaticResource SectionTabStyle}"/>
