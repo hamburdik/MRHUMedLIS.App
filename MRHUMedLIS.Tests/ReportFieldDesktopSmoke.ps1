@@ -951,8 +951,8 @@ SELECT changes();
     Assert (!(Test-Path -LiteralPath $storedLogo)) 'Resetting the seal left the stored copy behind.'
     Write-Output 'PASS A workstation logo replaces the shipped image, reports itself, and returns after a reset.'
 
-    # Both slots now carry a real square of its own colour, so the sheet's own header can be measured: a chosen logo is
-    # drawn inside the room the file it replaced had, which is what keeps the header from growing over the version line.
+    # Both slots now carry a real square of its own colour, so the sheet's own header can be measured: the two seals are
+    # drawn in one room, the height the laboratory mark takes, which keeps the header from growing over the version line.
     $sealRgb = @(30, 120, 200); $officeRgb = @(210, 60, 40)
     foreach ($chosen in @(@('municipality', $sealRgb), @('office', $officeRgb))) {
         $fixture = New-Object System.Drawing.Bitmap 40, 40
@@ -974,7 +974,7 @@ SELECT changes();
     Assert ($sealPx -gt 40 -and $officePx -gt 40) "A chosen logo was not painted in the preview (seal $sealPx px, laboratory logo $officePx px)."
     $ratio = $officePx / $sealPx
     Write-Output ("CHOSENLOGOS| seal=$sealPx laboratory=$officePx ratio=" + [Math]::Round($ratio, 3))
-    Assert ($ratio -gt 1.05 -and $ratio -lt 1.20) "Chosen logos stand in the wrong proportion: the laboratory logo is $([Math]::Round($ratio, 2)) times the seal, where the shipped files put it at 1.13."
+    Assert ($ratio -gt 0.90 -and $ratio -lt 1.10) "Chosen logos stand in the wrong proportion: the laboratory logo is $([Math]::Round($ratio, 2)) times the seal, where both seals are drawn in the one letterhead room."
     # One slot at a time, and the section is opened again before every click: resetting a logo rebuilds the drawer,
     # which folds the Letterhead section back up, so the next row is only reachable once it is expanded again.
     foreach ($slot in @('municipality', 'office')) {
@@ -992,7 +992,7 @@ SELECT changes();
             throw "Timeout: the $slot logo to be dropped."
         }
     }
-    Write-Output 'PASS Chosen logos are drawn inside the room the shipped files took, so the header keeps its height.'
+    Write-Output 'PASS Chosen logos are drawn in the one letterhead room, so both seals match and the header keeps its height.'
 
     Post-Close
     [void](Wait-For { !(Window-With 'SavePdfButton') } 'the closed report window' 20)

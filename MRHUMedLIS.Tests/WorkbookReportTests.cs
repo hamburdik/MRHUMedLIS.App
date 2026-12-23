@@ -836,8 +836,9 @@ public static class WorkbookReportTests
                     $"{layout.Code} must not stamp a build older than the released 2.2.0.1: " + value);
                 Equal(expected, value, $"{layout.Code} stamps the running application version");
                 Check(markup.Contains(".version { position: absolute; top: 0; right: 0;", StringComparison.Ordinal)
-                    && markup.Contains("margin: 0 4mm 1mm; position: relative; }", StringComparison.Ordinal),
-                    $"{layout.Code} pins the stamp to the corner so it spends no half-sheet height.");
+                    && markup.Contains("margin: 0 4mm 1mm; position: relative; }", StringComparison.Ordinal)
+                    && markup.Contains("padding-top: 3mm; margin: 0 4mm 1mm;", StringComparison.Ordinal),
+                    $"{layout.Code} pins the stamp to the corner and keeps a header band under it, so neither seal rides over it.");
             }
         });
         await runner.RunAsync("Typography: readable screen and print text with the laboratory logo", () =>
@@ -867,10 +868,12 @@ public static class WorkbookReportTests
             foreach (var code in LaboratoryCategory.All.Select(category => category.Code).Append("LEGACY"))
             {
                 var html = Html(Entry(code));
-                Contains(html, ".logo { width: 20mm; height: 20mm; object-fit: contain; flex-shrink: 0; }", "Seal size is retained without shrinking");
-                Contains(html, ".logo-mrhu { width: 25mm; height: 25mm; }", "MRHU logo is 25 percent larger on screen and in print");
-                Contains(html, "<img class=\"logo\"" + LogoRoom("MALUNGON.png", 20) + " alt=\"Municipality of Malungon\"", "Seal uses its original size");
-                Contains(html, "<img class=\"logo logo-mrhu\"" + LogoRoom("MRHU_Logo.png", 25) + " alt=\"Malungon RHU Clinical Laboratory\"", "Only MRHU uses the larger size");
+                Contains(html, ".logo { width: 25mm; height: 25mm; object-fit: contain; flex-shrink: 0; }",
+                    "Both letterhead seals are drawn in the one box");
+                Contains(html, "<img class=\"logo\"" + LogoRoom("MRHU_Logo.png", 25) + " alt=\"Municipality of Malungon\"",
+                    "The seal is held to the height the laboratory mark already takes");
+                Contains(html, "<img class=\"logo\"" + LogoRoom("MRHU_Logo.png", 25) + " alt=\"Malungon RHU Clinical Laboratory\"",
+                    "The laboratory logo keeps the room its own shipped file stood at");
                 Check(!html.Contains("—", StringComparison.Ordinal) && !html.Contains("\\2014", StringComparison.Ordinal),
                     "No em dash remains in the report title or headings.");
             }

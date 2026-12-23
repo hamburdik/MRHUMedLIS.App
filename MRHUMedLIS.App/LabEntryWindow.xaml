@@ -123,7 +123,9 @@
                     Padding="30,24" Margin="24" MaxWidth="1400" MinWidth="1000" HorizontalAlignment="Center">
                 <StackPanel Spacing="20">
                     <Grid ColumnDefinitions="100,*,100" ColumnSpacing="12">
-                        <Image x:Name="MunicipalitySealImage" Source="Assets/MALUNGON.png" Width="76" Height="76" VerticalAlignment="Top" AutomationProperties.Name="Municipality of Malungon seal"/>
+                        <!-- Both marks are drawn in the one box, whose height is the laboratory logo's own shape at this
+                             width, so the seal matches the logo instead of standing smaller beside it. -->
+                        <Image x:Name="MunicipalitySealImage" Source="Assets/MALUNGON.png" Width="96" Height="87" VerticalAlignment="Top" AutomationProperties.Name="Municipality of Malungon seal"/>
                         <StackPanel Grid.Column="1" HorizontalAlignment="Center" Spacing="2">
                             <TextBlock x:Name="LetterheadMunicipalityText" Text="Municipality of Malungon" FontSize="13" TextAlignment="Center"/>
                             <TextBlock x:Name="LetterheadOfficeText" Text="Municipal Health Office" FontSize="13" TextAlignment="Center"/>
@@ -132,7 +134,7 @@
                             <TextBlock x:Name="LetterheadEmailText" Text="malungon.mho@gmail.com" FontSize="13" TextAlignment="Center" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                             <TextBlock x:Name="LetterheadAccreditationText" Text="DOH Accredited (License No. 12-0016-22-PCF-1)" FontWeight="SemiBold" FontSize="13" TextAlignment="Center" Margin="0,3,0,0"/>
                         </StackPanel>
-                        <Image Grid.Column="2" x:Name="LaboratoryLogoImage" Source="Assets/MRHU_Logo.png" Width="96" Height="96" VerticalAlignment="Top" AutomationProperties.Name="Malungon RHU Clinical Laboratory logo"/>
+                        <Image Grid.Column="2" x:Name="LaboratoryLogoImage" Source="Assets/MRHU_Logo.png" Width="96" Height="87" VerticalAlignment="Top" AutomationProperties.Name="Malungon RHU Clinical Laboratory logo"/>
                     </Grid>
                     <Border Height="2" Background="{ThemeResource SystemControlBackgroundAccentBrush}"/>
                     <Grid ColumnDefinitions="3*,2*" ColumnSpacing="28">

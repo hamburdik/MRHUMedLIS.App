@@ -10,10 +10,9 @@ public static class LabReportHtml
 {
     private static readonly ConcurrentDictionary<string, string> LogoTags = new();
 
-    // The widths the sheet's own .logo and .logo-mrhu rules draw each slot at, repeated here so a replacement can be
-    // measured against the room the file it replaced took rather than against its own shape.
-    private const double MunicipalityLogoMm = 20;
-    private const double OfficeLogoMm = 25;
+    // The width the sheet's own .logo rule draws both letterhead seals at, repeated here so a replacement is measured
+    // against the room the header already holds rather than against its own shape.
+    private const double LogoBoxMm = 25;
 
     public static string Build(LabEntryRecord entry) => Build(entry, includeVerifier: true);
 
@@ -52,7 +51,7 @@ public static class LabReportHtml
         html.Append("<header").Append(context.UnitAttrs("header")).Append("><div class=\"version\">")
             .Append(PrintedValue(context, ReportFieldCatalog.VersionKey, context.Value(ReportFieldCatalog.VersionKey)))
             .Append("</div>");
-        AppendLogo(html, ReportLetterhead.MunicipalitySlot, "Municipality of Malungon", string.Empty);
+        AppendLogo(html, ReportLetterhead.MunicipalitySlot, "Municipality of Malungon");
         html.Append("<div class=\"letterhead\">");
         AppendText(html, context, "header.municipality", "p");
         AppendText(html, context, "header.office", "p");
@@ -61,7 +60,7 @@ public static class LabReportHtml
         AppendText(html, context, "header.email", "p");
         AppendText(html, context, "header.accreditation", "p", "accredited");
         html.Append("</div>");
-        AppendLogo(html, ReportLetterhead.OfficeSlot, "Malungon RHU Clinical Laboratory", " logo-mrhu");
+        AppendLogo(html, ReportLetterhead.OfficeSlot, "Malungon RHU Clinical Laboratory");
         html.Append("</header>");
         AppendCustomBlock(html, context, CustomFieldSections.Header);
         html.Append("<div class=\"title\"").Append(context.UnitAttrs("title")).Append("><h2>");
@@ -160,14 +159,13 @@ public static class LabReportHtml
         @page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }
         * { box-sizing: border-box; }
         body { margin: 0; color: #111; background: #fff; font: 9pt "Segoe UI", Arial, sans-serif; line-height: 1.15; display: flex; flex-direction: column; }
-        header { display: flex; align-items: center; justify-content: space-between; gap: 6mm; margin: 0 4mm 1mm; position: relative; }
+        header { display: flex; align-items: center; justify-content: space-between; gap: 6mm; padding-top: 3mm; margin: 0 4mm 1mm; position: relative; }
         .version { position: absolute; top: 0; right: 0; font-size: 7pt; font-weight: bold; color: #4A5361; letter-spacing: 0.3pt; }
         header div { flex: 1; min-width: 0; text-align: center; }
         .letterhead { align-self: flex-start; }
         .letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }
         .letterhead .accredited { font-weight: bold; margin-top: 0.5mm; }
-        .logo { width: 20mm; height: 20mm; object-fit: contain; flex-shrink: 0; }
-        .logo-mrhu { width: 25mm; height: 25mm; }
+        .logo { width: 25mm; height: 25mm; object-fit: contain; flex-shrink: 0; }
         h1 { font-size: 12pt; margin: 0.8mm 0; letter-spacing: 0.3pt; }
         .title { text-align: center; border-top: 1.5px solid #111; padding-top: 1mm; margin-bottom: 1.4mm; }
         h2 { font-size: 10pt; margin: 0; display: inline; letter-spacing: 0.7pt; text-transform: uppercase; }
@@ -982,33 +980,33 @@ public static class LabReportHtml
 
     private static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
 
-    private static void AppendLogo(StringBuilder html, string slot, string alt, string extraClass) =>
-        html.Append(LogoTags.GetOrAdd(slot + "|" + ReportLetterhead.Stamp(slot), _ => LogoImage(slot, alt, extraClass)));
+    private static void AppendLogo(StringBuilder html, string slot, string alt) =>
+        html.Append(LogoTags.GetOrAdd(slot + "|" + ReportLetterhead.Stamp(slot), _ => LogoImage(slot, alt)));
 
     /// <summary>
     /// A report is rebuilt on every signatory change, print and save, so each letterhead image is read and encoded
     /// once per change instead of once per report. The key carries what the slot prints, so a logo the clinic
     /// replaced shows up on the next render without restarting the application.
     /// </summary>
-    private static string LogoImage(string slot, string alt, string extraClass)
+    private static string LogoImage(string slot, string alt)
     {
         var asset = ReportLetterhead.Load(slot);
         if (asset is null) return string.Empty;
-        return "<img class=\"logo" + extraClass + "\"" + LogoRoom(slot) + " alt=\"" + Encode(alt) + "\" src=\"data:"
+        return "<img class=\"logo\"" + LogoRoom() + " alt=\"" + Encode(alt) + "\" src=\"data:"
             + asset.MimeType + ";base64," + Convert.ToBase64String(asset.Bytes) + "\">";
     }
 
     /// <summary>
-    /// The room one letterhead image may take: as wide as the sheet's own style draws that slot and no taller than the
-    /// artwork shipped with it. A picture of another shape is fitted inside the same rectangle, so replacing a logo
-    /// never grows the header over the version line, in the preview and in the saved sheet alike. A slot whose shipped
-    /// file cannot be measured keeps the style the sheet carries on its own.
+    /// The room either letterhead seal may take: as wide as the sheet's own style draws the seals and no taller than the
+    /// laboratory mark, which is the height the header band already holds. Both seals are drawn in that one box so they
+    /// read as the same size, and a picture of another shape is fitted inside it instead of growing the header over the
+    /// version line or spending room the sheet needs for its results. A laboratory mark that cannot be measured leaves
+    /// the style the sheet carries on its own.
     /// </summary>
-    private static string LogoRoom(string slot)
+    private static string LogoRoom()
     {
-        var aspect = ReportLetterhead.ShippedAspect(slot);
+        var aspect = ReportLetterhead.ShippedAspect(ReportLetterhead.OfficeSlot);
         if (aspect is not > 0) return string.Empty;
-        var width = slot == ReportLetterhead.OfficeSlot ? OfficeLogoMm : MunicipalityLogoMm;
-        return " style=\"max-height:" + (width / aspect.Value).ToString("0.##", CultureInfo.InvariantCulture) + "mm\"";
+        return " style=\"max-height:" + (LogoBoxMm / aspect.Value).ToString("0.##", CultureInfo.InvariantCulture) + "mm\"";
     }
 }
