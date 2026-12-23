@@ -188,12 +188,12 @@ public sealed class ReportFieldStyle
 
     /// <summary>The families the sheet offers, all of them installed with Windows.</summary>
     public static readonly IReadOnlyList<string> FontFamilies =
-        ["Segoe UI", "Arial", "Times New Roman", "Georgia", "Calibri", "Tahoma", "Verdana", "Courier New"];
+        (string[])["Segoe UI", "Arial", "Times New Roman", "Georgia", "Calibri", "Tahoma", "Verdana", "Courier New"];
 
-    public static readonly IReadOnlyList<double> FontSizesPt = [6, 7, 8, 8.5, 9, 9.5, 10, 11, 12, 14, 16, 18, 20, 24, 28];
+    public static readonly IReadOnlyList<double> FontSizesPt = (double[])[6, 7, 8, 8.5, 9, 9.5, 10, 11, 12, 14, 16, 18, 20, 24, 28];
 
     public static readonly IReadOnlyList<(string Label, string Hex)> Colors =
-    [
+    ((string Label, string Hex)[])[
         ("Black", "#111111"), ("Red", "#D11A1A"), ("Blue", "#004ED6"), ("Green", "#107C41"),
         ("Purple", "#493D85"), ("Maroon", "#7A1F1F"), ("Grey", "#4A5361"), ("Orange", "#B26A00")
     ];
@@ -359,7 +359,7 @@ public static class CustomFieldTypes
     public const string Boolean = "boolean";
     public const string TextArea = "textarea";
 
-    public static readonly IReadOnlyList<string> All = [Text, Number, Date, Select, Boolean, TextArea];
+    public static readonly IReadOnlyList<string> All = (string[])[Text, Number, Date, Select, Boolean, TextArea];
 }
 
 public static class CustomFieldSections
@@ -370,7 +370,7 @@ public static class CustomFieldSections
     public const string Remarks = "remarks";
     public const string Footer = "footer";
 
-    public static readonly IReadOnlyList<string> All = [Header, PatientMeta, ResultsTable, Remarks, Footer];
+    public static readonly IReadOnlyList<string> All = (string[])[Header, PatientMeta, ResultsTable, Remarks, Footer];
 }
 
 public static class CustomFieldPlacements
@@ -380,7 +380,7 @@ public static class CustomFieldPlacements
     public const string FullWidth = "full_width";
     public const string RowAppend = "row_append";
 
-    public static readonly IReadOnlyList<string> All = [LeftColumn, RightColumn, FullWidth, RowAppend];
+    public static readonly IReadOnlyList<string> All = (string[])[LeftColumn, RightColumn, FullWidth, RowAppend];
 }
 
 public static class CustomFieldScopes
@@ -388,5 +388,5 @@ public static class CustomFieldScopes
     public const string Template = "template";
     public const string RecordOverride = "record_override";
 
-    public static readonly IReadOnlyList<string> All = [Template, RecordOverride];
+    public static readonly IReadOnlyList<string> All = (string[])[Template, RecordOverride];
 }

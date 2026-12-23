@@ -29,14 +29,14 @@ public static class AppWordingCatalog
     public const string ApplicationNameKey = "app.name";
 
     public static readonly IReadOnlyList<(string Key, string Title)> Groups =
-    [
+    ((string Key, string Title)[])[
         (BrandGroup, "Login page"),
         (HeaderGroup, "Top header and title bar of the laboratory entry page"),
         (TitleGroup, "Window titles")
     ];
 
     public static readonly IReadOnlyList<WordingDescriptor> All =
-    [
+    (WordingDescriptor[])[
         new("login.brandFirst", BrandGroup, "First line of the clinic name", "Malungon"),
         new("login.brandSecond", BrandGroup, "Second line of the clinic name", "RHU Clinical Laboratory"),
         new("header.entryRole", HeaderGroup, "Laboratory entry header", "Medical Laboratory Scientist(MLS)/Medical Technologist(MT)"),

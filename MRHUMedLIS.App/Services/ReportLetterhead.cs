@@ -23,12 +23,12 @@ public static class ReportLetterhead
     /// <summary>The seal cut into an icon container, kept beside it so a window caption can show the same image.</summary>
     private const string CaptionFileName = "caption.ico";
 
-    public static readonly IReadOnlyList<string> Slots = [MunicipalitySlot, OfficeSlot];
+    public static readonly IReadOnlyList<string> Slots = (string[])[MunicipalitySlot, OfficeSlot];
 
     /// <summary>Each shipped file is measured once, because every report of every signatory edit measures by it.</summary>
     private static readonly ConcurrentDictionary<string, double?> ShippedAspects = new(StringComparer.Ordinal);
 
-    private static readonly IReadOnlyList<string> ImageExtensions = [".png", ".jpg", ".jpeg"];
+    private static readonly IReadOnlyList<string> ImageExtensions = (string[])[".png", ".jpg", ".jpeg"];
 
     /// <summary>The logo one slot prints, with the type the browser needs to embed it.</summary>
     public sealed record LogoAsset(byte[] Bytes, string MimeType, string ShippedFileName);

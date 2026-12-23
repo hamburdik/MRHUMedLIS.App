@@ -30,7 +30,7 @@ public static class ReportFieldCatalog
     public static string Version { get; } = "v" + typeof(ReportFieldCatalog).Assembly.GetName().Version!.ToString(4);
 
     public static readonly IReadOnlyList<ReportFieldDescriptor> All =
-    [
+    (ReportFieldDescriptor[])[
         new("header.municipality", "Municipality / Office Title", HeaderSection, _ => "Municipality of Malungon"),
         new("header.office", "Office Name", HeaderSection, _ => "Municipal Health Office"),
         new("header.clinic", "Clinic Name", HeaderSection, _ => "MALUNGON RHU CLINICAL LABORATORY"),

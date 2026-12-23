@@ -9,7 +9,7 @@ namespace MRHUMedLIS.App.Services;
 public static class LabRequestService
 {
     public static async Task<string> GetNextPatientIdAsync(string laboratoryCode, int userId) =>
-        (await GetNextPatientIdsAsync([laboratoryCode], userId))[0];
+        (await GetNextPatientIdsAsync((string[])[laboratoryCode], userId))[0];
 
     // One series per laboratory form, shared by every staff member. The counter table keeps the highest serial ever
     // issued, so deleting the newest entry cannot hand its Patient ID to a later patient.
@@ -71,7 +71,7 @@ public static class LabRequestService
     }
 
     public static async Task<SavedLabRequest> CreateAsync(LabRequest request) =>
-        (await CreateManyAsync([request]))[0];
+        (await CreateManyAsync((LabRequest[])[request]))[0];
 
     // Saves every request for one patient atomically, in the order given.
     public static async Task<IReadOnlyList<SavedLabRequest>> CreateManyAsync(IReadOnlyList<LabRequest> requests)

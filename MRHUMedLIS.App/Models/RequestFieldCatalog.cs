@@ -21,7 +21,7 @@ public static class RequestFieldCatalog
     public const string NoteGroup = "notes";
 
     public static readonly IReadOnlyList<(string Key, string Title)> Groups =
-    [
+    ((string Key, string Title)[])[
         (LetterheadGroup, "Letterhead of the page"),
         (PageGroup, "Name of the page"),
         (BandGroup, "Section headings"),
@@ -31,7 +31,7 @@ public static class RequestFieldCatalog
     ];
 
     public static readonly IReadOnlyList<WordingDescriptor> All =
-    [
+    (WordingDescriptor[])[
         new("letterhead.municipality", LetterheadGroup, "Municipality line", "Municipality of Malungon"),
         new("letterhead.office", LetterheadGroup, "Office line", "Municipal Health Office"),
         new("letterhead.clinic", LetterheadGroup, "Laboratory name", "MALUNGON RHU CLINICAL LABORATORY"),

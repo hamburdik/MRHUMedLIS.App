@@ -23,9 +23,9 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
         All.Where(category => category.Code is not ("LABMAHP" or "LABCODP" or "LABHGB")).ToArray());
 
     public static readonly IReadOnlyList<string> SkinSlitSmearDescriptions =
-        ["Borderline Leprosy", "Borderline Lepromatous Leprosy", "Lepromatous Leprosy"];
-    public static readonly IReadOnlyList<string> SkinSlitSmearResults = ["POSITIVE FOR ACID FAST BACILLI", "NEGATIVE FOR ACID FAST BACILLI"];
-    public static readonly IReadOnlyList<string> AfbFieldChoices = ["1 field", "10 fields", "100 fields", "no bacilli in 100 fields"];
+        (string[])["Borderline Leprosy", "Borderline Lepromatous Leprosy", "Lepromatous Leprosy"];
+    public static readonly IReadOnlyList<string> SkinSlitSmearResults = (string[])["POSITIVE FOR ACID FAST BACILLI", "NEGATIVE FOR ACID FAST BACILLI"];
+    public static readonly IReadOnlyList<string> AfbFieldChoices = (string[])["1 field", "10 fields", "100 fields", "no bacilli in 100 fields"];
 
     public static bool HasBoldRemarks(string code, string test) =>
         code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" && IsRemarks(test);
@@ -58,7 +58,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
     public IReadOnlyList<LaboratoryField> Fields => Code switch
     {
         "LABCLCH" =>
-        [
+        (LaboratoryField[])[
             new("Cholesterol", "B14", "A14", ["C14"]), new("Triglyceride", "B15", "A15", ["C15"]),
             new("HDL", "B16", "A16", ["C16", "C17"], FemaleCell: "B17"), new("LDL", "B18", "A18", ["C18"]),
             new("Fasting Blood Glucose", "B19", "A19", ["C19", "C20"]), new("Random Blood Glucose", "B21", "A21", ["C21"]),
@@ -66,7 +66,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("BUN", "B26", "A26", ["C26", "C27"], FemaleCell: "B27"), new("REMARKS", "B28", "A28", [])
         ],
         "LABHEMA" or "LABHGB" =>
-        [
+        (LaboratoryField[])[
             new("Hemoglobin", "B14", "A14", ["C14", "C15"], FemaleCell: "B15"),
             new("Erythrocyte count", "B16", "A16", ["C16"]), new("Leukocyte count", "B17", "A17", ["C17"]),
             new("Neutrophils", "B19", "A19", ["C19"], Section: "Leukocyte differential"),
@@ -83,7 +83,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("Blood Type", "E21", "D21", [], Column: 1), new("REMARKS", "E25", "D24", [], Column: 1)
         ],
         "LABURIA" =>
-        [
+        (LaboratoryField[])[
             new("Color", "C13", "B13", [], Section: "Physical Examination"),
             new("Transparency", "C14", "A14", [], Section: "Physical Examination"),
             new("pH", "C15", "A15", [], Section: "Physical Examination"),
@@ -108,7 +108,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("REMARKS", "F29", "E29", [], Column: 1)
         ],
         "LABSTOE" =>
-        [
+        (LaboratoryField[])[
             new("Color", "C15", "A15", [], Section: "PHYSICAL EXAMINATION"),
             new("Consistency", "C16", "A16", [], Section: "PHYSICAL EXAMINATION"),
             new("DIRECT FECAL SMEAR", "C17", "A17", [], Unit: FecalSmearUnit),
@@ -119,7 +119,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("REMARKS", "C21", "A21", [])
         ],
         "LABASSS" =>
-        [
+        (LaboratoryField[])[
             new("ONGOING TREATMENT", "C13", "A13", []),
             new("RIGHT EARLOBE", "C16", "A16", [], DescriptionCell: "B16", AfbCell: "D16"),
             new("LEFT EARLOBE", "C17", "A17", [], DescriptionCell: "B17", AfbCell: "D17"),
@@ -130,16 +130,16 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             new("RESULT", "D22", "C22", []),
             new("REMARKS", "C23", "A23", [])
         ],
-        "LABGRAM" => [new("RESULT", "B13", "A13", []), new("REMARKS", "B16", "A16", [])],
+        "LABGRAM" => (LaboratoryField[])[new("RESULT", "B13", "A13", []), new("REMARKS", "B16", "A16", [])],
         "LABIMSER" =>
-        [
+        (LaboratoryField[])[
             new("HBsAG", "D14", "A14", []), new("Rapid Syphilis Test", "D15", "A15", []),
             new("HIV 1/2", "D16", "A16", []), new("Dengue NS1 Antigen", "D17", "A17", []),
             new("Dengue IgG", "D18", "A18", []), new("Dengue IgM", "D19", "A19", []),
             new("Typhidot", "D20", "A20", []), new("Rapid Malaria Test", "D21", "A21", []),
             new("REMARKS", "D22", "A22", [])
         ],
-        "LABCODP" => [new("HBsAg (Hepatitis B Surface Antigen)", "D14", "A14", []), new("HIV 1/2", "D16", "A16", []), new("Rapid Syphilis Test", "D17", "A17", []), new("REMARKS", "D18", "A18", [])],
+        "LABCODP" => (LaboratoryField[])[new("HBsAg (Hepatitis B Surface Antigen)", "D14", "A14", []), new("HIV 1/2", "D16", "A16", []), new("Rapid Syphilis Test", "D17", "A17", []), new("REMARKS", "D18", "A18", [])],
         _ => []
     };
 
@@ -245,7 +245,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             "Hyaline" => LaboratoryReferenceData.List("G", 4, 7), "Coarse Granular" => LaboratoryReferenceData.List("H", 4, 7), "Fine Granular" => LaboratoryReferenceData.List("I", 4, 7),
             "RBC" => LaboratoryReferenceData.List("A", 14, 19), "Pus Cells" => LaboratoryReferenceData.List("B", 14, 19),
             "Mucus Threads" => LaboratoryReferenceData.List("C", 14, 17), "Epithelial Cells" => LaboratoryReferenceData.List("D", 14, 17),
-            "PREGNANCY TEST" => ["POSITIVE", "NEGATIVE"],
+            "PREGNANCY TEST" => (string[])["POSITIVE", "NEGATIVE"],
             _ when field.Section == "Crystals" => LaboratoryReferenceData.List("E", 14, 17),
             _ when field.Section == "Others" => LaboratoryReferenceData.List("F", 14, 17), _ => []
         };
