@@ -8,7 +8,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MRHUMedLIS.App.Services;
 
-/// <summary>Administrator-only data exports, not database/key restoration backups.</summary>
+/// <summary>Vendor-only data exports, not database/key restoration backups.</summary>
 public static class BackupService
 {
     private const int ExcelRows = 1_048_576;
@@ -87,17 +87,17 @@ public static class BackupService
     ];
 
     public static Task ExportLaboratoryAsync(int actorId, string destination) =>
-        ExportAsync(actorId, destination, LaboratorySheets, "LaboratoryDataExported");
+        ExportAsync(actorId, destination, LaboratorySheets, "LaboratoryDataExported", "export the saved laboratory data");
 
     public static Task ExportUsersAsync(int actorId, string destination) =>
-        ExportAsync(actorId, destination, UserSheets, "UserDataExported");
+        ExportAsync(actorId, destination, UserSheets, "UserDataExported", "export the saved accounts and activity log");
 
-    private static async Task ExportAsync(int actorId, string destination, ExportSheet[] sheets, string action)
+    private static async Task ExportAsync(int actorId, string destination, ExportSheet[] sheets, string action, string operation)
     {
         using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         // The immediate transaction pins one snapshot and prevents privilege/data changes until audit commit.
         using var transaction = connection.BeginTransaction(deferred: false);
-        await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
+        await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
         var target = ValidateWorkbookDestination(destination);
         var temporary = Path.Combine(Path.GetDirectoryName(target)!, ".mrhu-export-" + Guid.NewGuid().ToString("N") + ".tmp");
         var ownsTemporary = false;
@@ -180,7 +180,8 @@ public static class BackupService
     {
         using var connection = await SqliteDatabase.OpenConnectionAsync(AppConfig.ConnectionString);
         using var transaction = connection.BeginTransaction(deferred: false);
-        await AuditService.AuthorizeAdministratorAsync(connection, transaction, actorId);
+        // Raw data and the setup copy leave the whole workstation to one account, so the vendor identity alone may take them.
+        await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, "copy the setup files of this workstation");
         var parent = ExistingDirectory(destinationDirectory);
         var scriptSource = Path.Combine(AppContext.BaseDirectory, "Database", "SetupDatabase.ps1");
         if (!File.Exists(scriptSource)) throw new FileNotFoundException("The deployed Database/SetupDatabase.ps1 was not found.", scriptSource);

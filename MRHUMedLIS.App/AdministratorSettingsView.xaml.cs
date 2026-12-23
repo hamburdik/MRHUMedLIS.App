@@ -31,13 +31,18 @@ public sealed partial class AdministratorSettingsView : UserControl
         var actorId = Actor.Id;
         PdfFolderText.Text = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorId));
         // Permanent deletion is unrecoverable, so the section is hidden rather than merely disabled for administrators.
-        if (await Task.Run(() => AdministratorSettingsService.IsPermanentSuperuserAsync(actorId)))
+        var canDelete = await Task.Run(() => AdministratorSettingsService.IsPermanentSuperuserAsync(actorId));
+        if (canDelete)
         {
             DeletionSection.Visibility = Visibility.Visible;
             await LoadDeletionUsersAsync();
             await LoadDeletionEntriesAsync();
         }
         else DeletionSection.Visibility = Visibility.Collapsed;
+        // The raw data exports and the setup copy belong to the vendor account alone, so every other account, the other
+        // seeded superuser included, is handed a Settings page that does not offer them at all.
+        var canExportWorkstationData = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(actorId));
+        VendorExportSection.Visibility = canExportWorkstationData ? Visibility.Visible : Visibility.Collapsed;
         await LoadEditEntriesAsync();
     }
 

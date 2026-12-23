@@ -18,27 +18,31 @@
                         <NumberBox Grid.Column="1" x:Name="GeneratedReportYearInput" Header="Report year" Minimum="1900" Maximum="9999" SpinButtonPlacementMode="Hidden" VerticalAlignment="Center" Width="120"/>
                         <Button Grid.Column="2" x:Name="ExportGeneratedReportButton" Content="Generated report to Excel" Click="ExportGeneratedReportButton_Click" VerticalAlignment="Center"/>
                     </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                        <StackPanel Spacing="3">
-                            <TextBlock Text="LaboratoryEntryDatabase.sql data" FontWeight="SemiBold"/>
-                            <TextBlock Text="Requests, results, signatories, signature data, numbering and laboratory activity." TextWrapping="Wrap" FontSize="13"/>
-                        </StackPanel>
-                        <Button Grid.Column="1" x:Name="ExportLaboratoryButton" Content="Laboratory entries to Excel" Click="ExportLaboratoryButton_Click" VerticalAlignment="Center"/>
-                    </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                        <StackPanel Spacing="3">
-                            <TextBlock Text="UserDatabase.sql data and activity" FontWeight="SemiBold"/>
-                            <TextBlock Text="Accounts without credentials, roles, historical staff attribution and the complete activity log, including deleted users." TextWrapping="Wrap" FontSize="13"/>
-                        </StackPanel>
-                        <Button Grid.Column="1" x:Name="ExportUsersButton" Content="Users and activity to Excel" Click="ExportUsersButton_Click" VerticalAlignment="Center"/>
-                    </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                        <StackPanel Spacing="3">
-                            <TextBlock Text="SetupDatabase.ps1" FontWeight="SemiBold"/>
-                            <TextBlock Text="Copy the setup script with its required configuration to a new folder. The active database and protected encryption key are not copied or moved." TextWrapping="Wrap" FontSize="13"/>
-                        </StackPanel>
-                        <Button Grid.Column="1" x:Name="CopySetupButton" Content="Choose setup backup folder" Click="CopySetupButton_Click" VerticalAlignment="Center"/>
-                    </Grid>
+                    <!-- These three take the raw records and the setup files of the whole workstation, so they belong to
+                         the vendor account rather than to every account that may open Settings. -->
+                    <StackPanel x:Name="VendorExportSection" Spacing="12" Visibility="Collapsed">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="LaboratoryEntryDatabase.sql data" FontWeight="SemiBold"/>
+                                <TextBlock Text="Requests, results, signatories, signature data, numbering and laboratory activity." TextWrapping="Wrap" FontSize="13"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="ExportLaboratoryButton" Content="Laboratory entries to Excel" Click="ExportLaboratoryButton_Click" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="UserDatabase.sql data and activity" FontWeight="SemiBold"/>
+                                <TextBlock Text="Accounts without credentials, roles, historical staff attribution and the complete activity log, including deleted users." TextWrapping="Wrap" FontSize="13"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="ExportUsersButton" Content="Users and activity to Excel" Click="ExportUsersButton_Click" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="SetupDatabase.ps1" FontWeight="SemiBold"/>
+                                <TextBlock Text="Copy the setup script with its required configuration to a new folder. The active database and protected encryption key are not copied or moved." TextWrapping="Wrap" FontSize="13"/>
+                            </StackPanel>
+                            <Button Grid.Column="1" x:Name="CopySetupButton" Content="Choose setup backup folder" Click="CopySetupButton_Click" VerticalAlignment="Center"/>
+                        </Grid>
+                    </StackPanel>
                 </StackPanel>
             </Border>
             <Border Background="White" CornerRadius="6" Padding="18">

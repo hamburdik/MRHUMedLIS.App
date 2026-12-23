@@ -47,6 +47,9 @@ public static class BackupWorkflowTests
             var admin = await UserAsync(connection, "backup_admin", AccountRoles.Administrator);
             var superuser = await UserAsync(connection, "backup_super", AccountRoles.Superuser);
             var permanent = Convert.ToInt32(await ScalarAsync(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'mrhu.superuser';"));
+            // The raw exports and the setup copy belong to the vendor identity, which the application creates on start.
+            DatabaseService.EnsurePermanentAccounts();
+            var vendor = Convert.ToInt32(await ScalarAsync(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'super.admin';"));
             var inactive = await UserAsync(connection, "backup_inactive", AccountRoles.Administrator, "Inactive");
             var pending = await UserAsync(connection, "backup_pending", AccountRoles.Superuser, "Pending");
             var staff = new List<int>();
@@ -64,15 +67,22 @@ public static class BackupWorkflowTests
                 """, ("@user", staff[1]), ("@admin", admin), ("@hash", ResetSentinel),
                 ("@deleted", creator), ("@name", "Historical 雪 Technologist"));
 
-            await runner.RunAsync("Backup: inactive, pending, MLS, missing and deleted actors produce no files or audits", async () =>
+            await runner.RunAsync("Backup: every actor but the vendor account produces no files or audits", async () =>
             {
                 var before = await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;");
                 foreach (var actor in new[] { inactive, pending, staff[1], 0, -1, int.MaxValue, creator })
                 {
-                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(actor, Path.Combine(root, "denied-lab.xlsx")), typeof(InvalidOperationException), "active administrator");
-                    await RejectAsync(() => BackupService.ExportUsersAsync(actor, Path.Combine(root, "denied-users.xlsx")), typeof(InvalidOperationException), "active administrator");
-                    await RejectAsync(() => BackupService.CopySetupFilesAsync(actor, root), typeof(InvalidOperationException), "active administrator");
+                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(actor, Path.Combine(root, "denied-lab.xlsx")), typeof(InvalidOperationException), "active super.admin");
+                    await RejectAsync(() => BackupService.ExportUsersAsync(actor, Path.Combine(root, "denied-users.xlsx")), typeof(InvalidOperationException), "active super.admin");
+                    await RejectAsync(() => BackupService.CopySetupFilesAsync(actor, root), typeof(InvalidOperationException), "active super.admin");
                     await RejectAsync(() => GeneratedReportService.ExportAsync(actor, 2026, Path.Combine(root, "denied-report.xlsx")), typeof(InvalidOperationException), "Administrator or Superuser");
+                }
+                // Settings is open to any administrator, but only the vendor account may take the workstation's raw data.
+                foreach (var actor in new[] { admin, superuser, permanent })
+                {
+                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(actor, Path.Combine(root, "vendor-lab.xlsx")), typeof(InvalidOperationException), "active super.admin");
+                    await RejectAsync(() => BackupService.ExportUsersAsync(actor, Path.Combine(root, "vendor-users.xlsx")), typeof(InvalidOperationException), "active super.admin");
+                    await RejectAsync(() => BackupService.CopySetupFilesAsync(actor, root), typeof(InvalidOperationException), "active super.admin");
                 }
                 Equal(0, Directory.GetFileSystemEntries(root).Length, "Denied calls leave no temporary files or directories");
                 Equal(before, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "Denied audit count");
@@ -182,7 +192,7 @@ public static class BackupWorkflowTests
             {
                 var path = Path.Combine(root, "laboratory.xlsx");
                 var beforeActivity = await RowsAsync(connection, "SELECT * FROM ActivityLog WHERE EntryId IS NOT NULL ORDER BY Id;");
-                await BackupService.ExportLaboratoryAsync(admin, path);
+                await BackupService.ExportLaboratoryAsync(vendor, path);
                 var book = ReadWorkbook(path);
                 EqualNames(["LaboratoryRequests", "LaboratoryResults", "Signatories", "SignatureData", "LaboratoryRequestSerial", "LaboratoryActivity"], book.Keys, "Laboratory sheet names");
                 Check(book["LaboratoryRequests"].Count > 200 && book["LaboratoryResults"].Count > 200, "Exports must not use the 200-row listing.");
@@ -215,7 +225,7 @@ public static class BackupWorkflowTests
                 Equal("0", empty["SignatureByteLength"], "Empty BLOB length");
                 Equal("1", absent["SignatureIsNull"], "NULL signature metadata");
                 Equal<string?>(null, absent["SignatureByteLength"], "NULL signature length");
-                Equal(1L, await AuditCountAsync(connection, admin, "LaboratoryDataExported"), "Laboratory success audit");
+                Equal(1L, await AuditCountAsync(connection, vendor, "LaboratoryDataExported"), "Laboratory success audit");
                 CheckNoSecrets(path);
             });
 
@@ -223,7 +233,7 @@ public static class BackupWorkflowTests
             {
                 var path = Path.Combine(root, "users.XLSX");
                 var activity = await RowsAsync(connection, "SELECT * FROM ActivityLog ORDER BY Id;");
-                await BackupService.ExportUsersAsync(superuser, path);
+                await BackupService.ExportUsersAsync(vendor, path);
                 var book = ReadWorkbook(path);
                 EqualNames(["Users", "Roles", "ActivityLog", "DeletedUserAttribution"], book.Keys, "User workbook sheets");
                 Check(book["Users"].Count > 200 && book["ActivityLog"].Count > 200, "Every account/activity is exported.");
@@ -238,7 +248,7 @@ public static class BackupWorkflowTests
                 CompareRows(await RowsAsync(connection, "SELECT * FROM DeletedUserAttribution ORDER BY UserId;"), book["DeletedUserAttribution"]);
                 Check(book["ActivityLog"].Any(row => row["Id"] == PreciseNumber), "Activity ID retains all 16 digits.");
                 Check(book["ActivityLog"].Any(row => row["ActorUserId"] is null), "Includes system activity.");
-                Equal(1L, await AuditCountAsync(connection, superuser, "UserDataExported"), "Superuser success audit");
+                Equal(1L, await AuditCountAsync(connection, vendor, "UserDataExported"), "Vendor success audit");
                 CheckNoSecrets(path);
             });
 
@@ -249,7 +259,7 @@ public static class BackupWorkflowTests
                 try
                 {
                     var path = Path.Combine(root, "literal-cells.xlsx");
-                    await BackupService.ExportLaboratoryAsync(superuser, path);
+                    await BackupService.ExportLaboratoryAsync(vendor, path);
                     var book = ReadWorkbook(path);
                     Equal(longText, book["LaboratoryRequests"].Single(row => row["EntryId"] == "1")["Specimen"], "32,767-character boundary");
                     Equal(UnicodeText, book["LaboratoryRequests"][0]["PatientName"], "Unicode and formula-looking string");
@@ -270,7 +280,7 @@ public static class BackupWorkflowTests
                 await ExecuteAsync(connection, "UPDATE laboratoryrequest SET Specimen = @text WHERE EntryId = 1;", ("@text", new string('X', 32768)));
                 try
                 {
-                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(admin, Path.Combine(root, "oversize.xlsx")), typeof(InvalidOperationException), "32,767");
+                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(vendor, Path.Combine(root, "oversize.xlsx")), typeof(InvalidOperationException), "32,767");
                     EqualNames(before, Directory.GetFileSystemEntries(root), "No incomplete destination or own temporary file");
                     Equal(audits, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "No audit for oversized cell");
                 }
@@ -291,7 +301,7 @@ public static class BackupWorkflowTests
                 var before = Directory.GetFileSystemEntries(root);
                 try
                 {
-                    await RejectAsync(() => BackupService.ExportUsersAsync(admin, Path.Combine(root, "too-many-rows.xlsx")), typeof(InvalidOperationException), "row limit");
+                    await RejectAsync(() => BackupService.ExportUsersAsync(vendor, Path.Combine(root, "too-many-rows.xlsx")), typeof(InvalidOperationException), "row limit");
                     EqualNames(before, Directory.GetFileSystemEntries(root), "Row-limit failure leaves no destination or temporary file");
                 }
                 finally
@@ -309,11 +319,11 @@ public static class BackupWorkflowTests
                 var before = Directory.GetFileSystemEntries(root);
                 foreach (var export in new Func<int, string, Task>[] { BackupService.ExportUsersAsync, BackupService.ExportLaboratoryAsync })
                 {
-                    await RejectAsync(() => export(admin, existing), typeof(IOException), "already exists");
-                    await RejectAsync(() => export(admin, Path.Combine(root, "wrong.csv")), typeof(ArgumentException), ".xlsx");
-                    await RejectAsync(() => export(admin, Path.Combine(root, "missing", "data.xlsx")), typeof(DirectoryNotFoundException), "already exist");
+                    await RejectAsync(() => export(vendor, existing), typeof(IOException), "already exists");
+                    await RejectAsync(() => export(vendor, Path.Combine(root, "wrong.csv")), typeof(ArgumentException), ".xlsx");
+                    await RejectAsync(() => export(vendor, Path.Combine(root, "missing", "data.xlsx")), typeof(DirectoryNotFoundException), "already exist");
                 }
-                await RejectAsync(() => BackupService.CopySetupFilesAsync(admin, Path.Combine(root, "missing")), typeof(DirectoryNotFoundException), "already exist");
+                await RejectAsync(() => BackupService.CopySetupFilesAsync(vendor, Path.Combine(root, "missing")), typeof(DirectoryNotFoundException), "already exist");
                 Equal("existing destination sentinel", await File.ReadAllTextAsync(existing), "Existing bytes preserved");
                 EqualNames(before, Directory.GetFileSystemEntries(root), "Rejected paths do not create directories or files");
             });
@@ -325,8 +335,8 @@ public static class BackupWorkflowTests
                 var original = await File.ReadAllBytesAsync(source);
                 var keyPath = Path.Combine(configured!, "database-key.bin");
                 var key = await File.ReadAllBytesAsync(keyPath);
-                var first = await BackupService.CopySetupFilesAsync(admin, root);
-                var second = await BackupService.CopySetupFilesAsync(superuser, root);
+                var first = await BackupService.CopySetupFilesAsync(vendor, root);
+                var second = await BackupService.CopySetupFilesAsync(vendor, root);
                 Check(first != second && Path.GetDirectoryName(first) == root && Path.GetDirectoryName(second) == root, "Each copy uses a unique child folder.");
                 foreach (var directory in new[] { first, second })
                 {
@@ -351,8 +361,7 @@ public static class BackupWorkflowTests
                 Check(original.SequenceEqual(remainingScript), "Deployed script remains intact");
                 Check(key.SequenceEqual(remainingKey), "Protected active key stays intact and is not moved");
                 Check(File.Exists(new SqliteConnectionStringBuilder(connection.ConnectionString).DataSource), "Active database was not moved");
-                Equal(1L, await AuditCountAsync(connection, admin, "SetupFilesExported"), "Setup audit");
-                Equal(1L, await AuditCountAsync(connection, superuser, "SetupFilesExported"), "Superuser setup audit");
+                Equal(2L, await AuditCountAsync(connection, vendor, "SetupFilesExported"), "One audit per setup copy");
             });
 
             await runner.RunAsync("Backup: audit insertion failure removes only newly published output and rolls back", async () =>
@@ -366,9 +375,9 @@ public static class BackupWorkflowTests
                     """);
                 try
                 {
-                    await RejectAsync(() => BackupService.ExportUsersAsync(admin, Path.Combine(root, "failed-audit-users.xlsx")), typeof(SqliteException), "backup audit fixture rejection");
-                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(admin, Path.Combine(root, "failed-audit-lab.xlsx")), typeof(SqliteException), "backup audit fixture rejection");
-                    await RejectAsync(() => BackupService.CopySetupFilesAsync(admin, root), typeof(SqliteException), "backup audit fixture rejection");
+                    await RejectAsync(() => BackupService.ExportUsersAsync(vendor, Path.Combine(root, "failed-audit-users.xlsx")), typeof(SqliteException), "backup audit fixture rejection");
+                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(vendor, Path.Combine(root, "failed-audit-lab.xlsx")), typeof(SqliteException), "backup audit fixture rejection");
+                    await RejectAsync(() => BackupService.CopySetupFilesAsync(vendor, root), typeof(SqliteException), "backup audit fixture rejection");
                     EqualNames(before, Directory.GetFileSystemEntries(root), "Audit failure removes newly published files/folders only");
                     Equal(audits, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "Audit insert is rolled back");
                 }
@@ -388,9 +397,9 @@ public static class BackupWorkflowTests
                     """);
                 try
                 {
-                    await RejectAsync(() => BackupService.ExportUsersAsync(admin, Path.Combine(root, "failed-commit-users.xlsx")), typeof(SqliteException), "FOREIGN KEY");
-                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(admin, Path.Combine(root, "failed-commit-lab.xlsx")), typeof(SqliteException), "FOREIGN KEY");
-                    await RejectAsync(() => BackupService.CopySetupFilesAsync(admin, root), typeof(SqliteException), "FOREIGN KEY");
+                    await RejectAsync(() => BackupService.ExportUsersAsync(vendor, Path.Combine(root, "failed-commit-users.xlsx")), typeof(SqliteException), "FOREIGN KEY");
+                    await RejectAsync(() => BackupService.ExportLaboratoryAsync(vendor, Path.Combine(root, "failed-commit-lab.xlsx")), typeof(SqliteException), "FOREIGN KEY");
+                    await RejectAsync(() => BackupService.CopySetupFilesAsync(vendor, root), typeof(SqliteException), "FOREIGN KEY");
                     EqualNames(before, Directory.GetFileSystemEntries(root), "Commit failure removes only its newly created outputs");
                     Equal(audits, await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"), "Failed commit's audit was not recorded");
                     Equal(0L, await ScalarAsync(connection, "SELECT COUNT(*) FROM BackupCommitChild;"), "Deferred constraint fixture insert rolled back");

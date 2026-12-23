@@ -323,7 +323,8 @@ function Check-StaffAccount($username, $loginPassword) {
 }
 function Check-SharedSettings($username, $loginPassword) {
     # Settings is open to any active Administrator or Superuser account, but the workstation license page belongs to
-    # super.admin alone and permanent deletion to the seeded accounts, so this phase proves both stay out of reach.
+    # super.admin alone, and so do the raw data exports and the setup copy, while permanent deletion stays with the
+    # seeded accounts. This phase proves all three groups stay out of reach.
     Login $username $loginPassword
     $tab = Find-Id 'SettingsTab'
     Assert ($tab -and !$tab.Current.IsOffscreen) "Settings is hidden from $username."
@@ -332,8 +333,13 @@ function Check-SharedSettings($username, $loginPassword) {
     $pdfFolder = Get-Text 'PdfFolderText'
     Assert ([IO.Path]::IsPathRooted($pdfFolder)) "$username cannot read the PDF save folder: $pdfFolder"
     # Presence, not visibility: the Settings page is one long scroll, so a lower section starts offscreen.
-    foreach ($id in @('EditEntrySearchInput', 'ExportLaboratoryButton')) {
+    foreach ($id in @('EditEntrySearchInput', 'ExportGeneratedReportButton')) {
         Assert ([bool](Find-Id $id)) "Settings control $id is missing for $username."
+    }
+    # The raw records and the setup files of the whole workstation leave it to one account, so the export section stays
+    # collapsed here rather than merely disabled.
+    foreach ($id in @('ExportLaboratoryButton', 'ExportUsersButton', 'CopySetupButton')) {
+        Assert (!(Find-Id $id)) "Vendor export control $id reached the Settings page for $username."
     }
     # Permanent deletion is not shared with administrators, so its whole section stays out of the page for them.
     foreach ($id in @('DeleteUserButton', 'DeleteEntryButton', 'DeleteUserSearchInput', 'DeleteEntrySearchInput')) {
@@ -690,6 +696,15 @@ function Enter-LicensePage {
     # Both vendor tabs stand on the same account gate, so opening one proves the other stayed offered too.
     Assert ([bool](Find-Id 'SuperAdminTab')) 'The wording tab is hidden from the account that sees the license tab.'
 }
+function Enter-VendorSettings {
+    # The whole workstation leaves through the raw exports and the setup copy, so those rows only stand up in a
+    # super.admin session; every other account, the other seeded superuser included, is handed a collapsed section.
+    Enter-LicensePage
+    Tab 'SettingsTab'
+    foreach ($id in @('ExportLaboratoryButton', 'ExportUsersButton', 'CopySetupButton')) {
+        Assert ([bool](Find-Id $id)) "Vendor export control $id is hidden from super.admin."
+    }
+}
 function Invoke-LicensingScenario {
     # Workstation licensing end to end on its own vendor tab: the About panel, the Device ID + Product ID + validity
     # generator, the machine-bound activation and renewal through the license window, and the super.admin-only override.
@@ -899,6 +914,10 @@ SELECT changes();
     Assert ((Find-Id 'SettingsTab') -and !(Find-Id 'SettingsTab').Current.IsOffscreen) 'Seeded mrhu.superuser cannot see Settings.'
     Assert (!(Find-Id 'SuperAdminTab') -and !(Find-Id 'WorkstationLicenseTab')) 'Seeded mrhu.superuser must not see a vendor tab.'
     Tab 'SettingsTab'
+    # The seeded superuser keeps the deletion section but not the workstation's raw data, which is the vendor's alone.
+    foreach ($id in @('ExportLaboratoryButton', 'ExportUsersButton', 'CopySetupButton')) {
+        Assert (!(Find-Id $id)) "Vendor export control $id reached the Settings page for the seeded superuser."
+    }
     Capture 'settings-overview.png'
     if ($OnlyLicensing) {
         # Licensing needs only the super.admin session and its own page, so it can be exercised without the
@@ -911,12 +930,9 @@ SELECT changes();
         return
     }
     if ($OnlyFolders) {
-        # The two Settings browse buttons need only a superuser session and the Settings page, so the folder picker
-        # can be exercised without the unrelated correction, report-preview and deletion phases that follow it.
-        Invoke-Id 'CopySetupButton'
-        Pick-Path $runDirectory -Folder
-        Ready
-        if (!(Get-ChildItem $runDirectory -Filter 'SetupDatabase.ps1' -Recurse)) { throw 'Setup script was not copied.' }
+        # The PDF folder picker serves every account that opens Settings, so it stays in this session. The setup copy
+        # belongs to super.admin alone and opens its own session below. Both skip the unrelated correction,
+        # report-preview and deletion phases that follow them in the full run.
         Invoke-Id 'BrowsePdfFolderButton'
         Cancel-FolderDialog
         Ready
@@ -929,9 +945,15 @@ SELECT changes();
         Scroll-To 'DeleteEntryButton'
         Write-Output 'PASS the settings page reveals its deletion section.'
         Scroll-To 'ResetPdfFolderButton'
-        Write-Output 'PASS folder picker drives the setup copy, cancellation, and the PDF folder save.'
+        Write-Output 'PASS folder picker drives the cancellation and the PDF folder save.'
+        Enter-VendorSettings
+        Invoke-Id 'CopySetupButton'
+        Pick-Path $runDirectory -Folder
+        Ready
+        if (!(Get-ChildItem $runDirectory -Filter 'SetupDatabase.ps1' -Recurse)) { throw 'Setup script was not copied.' }
         Invoke-Id 'AdminSignOutButton'
         Use-Window 'LoginButton'
+        Write-Output 'PASS the vendor account alone reaches the setup copy.'
         Write-Output "ARTIFACTS=$runDirectory"
         return
     }
@@ -1056,28 +1078,6 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE EntryId=@entry AND Action='LaboratoryResultsUpdated';" @{entry=$correctionEntry}) -eq 1) 'Correction cleanup lost its audit.'
     Write-Output 'PASS stale correction rejection, concurrent value reload, unchanged metadata/report fixtures, and correction fixture cleanup.'
 
-    # Every interaction scrolls its target into view; the added editor displaces these controls.
-    Invoke-Id 'ExportLaboratoryButton'
-    Cancel-Picker
-    Ready
-    if (!(Find-Id 'SettingsResultText').Current.Name.StartsWith('Export Cancelled; no Workbook was Created.')) { throw 'Export cancellation is not reported.' }
-    $labExport = Join-Path $runDirectory 'laboratory.xlsx'
-    Invoke-Id 'ExportLaboratoryButton'
-    Pick-Path $labExport
-    Ready
-    if (!(Test-Path $labExport)) { throw 'Laboratory workbook was not saved.' }
-    $userExport = Join-Path $runDirectory 'users.xlsx'
-    Invoke-Id 'ExportUsersButton'
-    Pick-Path $userExport
-    Ready
-    if (!(Test-Path $userExport)) { throw 'User workbook was not saved.' }
-    Invoke-Id 'CopySetupButton'
-    # The Settings browse buttons use the WinRT FolderPicker, whose dialog only takes a path typed into its name field.
-    Pick-Path $runDirectory -Folder
-    Ready
-    if (!(Get-ChildItem $runDirectory -Filter 'SetupDatabase.ps1' -Recurse)) { throw 'Setup script was not copied.' }
-    Write-Output 'PASS native backup save pickers, export cancellation, and setup folder copy.'
-
     Invoke-Id 'BrowsePdfFolderButton'
     Cancel-FolderDialog
     Ready
@@ -1188,7 +1188,31 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Scroll-To 'ResetPdfFolderButton'
     Invoke-Id 'ResetPdfFolderButton'; Ready
     if ((Get-Text 'PdfFolderText') -ne $oldFolder) { throw 'Desktop default was not restored.' }
-    Enter-LicensePage
+    Enter-VendorSettings
+    # The export rows only exist in this session now, so the save pickers are exercised here rather than beside the
+    # PDF folder controls that every administrator shares.
+    Invoke-Id 'ExportLaboratoryButton'
+    Cancel-Picker
+    Ready
+    if (!(Find-Id 'SettingsResultText').Current.Name.StartsWith('Export Cancelled; no Workbook was Created.')) { throw 'Export cancellation is not reported.' }
+    $labExport = Join-Path $runDirectory 'laboratory.xlsx'
+    Invoke-Id 'ExportLaboratoryButton'
+    Pick-Path $labExport
+    Ready
+    if (!(Test-Path $labExport)) { throw 'Laboratory workbook was not saved.' }
+    $userExport = Join-Path $runDirectory 'users.xlsx'
+    Invoke-Id 'ExportUsersButton'
+    Pick-Path $userExport
+    Ready
+    if (!(Test-Path $userExport)) { throw 'User workbook was not saved.' }
+    Invoke-Id 'CopySetupButton'
+    # The Settings browse buttons use the WinRT FolderPicker, whose dialog only takes a path typed into its name field.
+    Pick-Path $runDirectory -Folder
+    Ready
+    if (!(Get-ChildItem $runDirectory -Filter 'SetupDatabase.ps1' -Recurse)) { throw 'Setup script was not copied.' }
+    Capture 'settings-vendor-exports.png'
+    Write-Output 'PASS vendor save pickers, export cancellation, and setup folder copy.'
+    Tab 'WorkstationLicenseTab'
     Invoke-LicensingScenario
     Tab 'ActivityLogTab'
     Set-Text 'ActivitySearchInput' 'settingscreator'
