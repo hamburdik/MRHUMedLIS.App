@@ -10,7 +10,7 @@
                 <StackPanel Spacing="10">
                     <TextBlock Text="Manage Login Page and Window Wording" FontSize="19" FontWeight="SemiBold"/>
                     <!-- The login page names the clinic before anyone signs in, so these wordings are stored apart from the request page. -->
-                    <TextBlock Text="Rename what this workstation reads on its login page, in the header of its laboratory entry page, and in the name every title bar prints. Type a wording and save it, or reset one wording to the text the application was built with. A wording may also be given its own font, size, bold, italic and colour, which prints wherever that wording shows in the application; a wording that only prints in a window title bar keeps the text Windows itself draws. The labels, buttons, tabs and links of these pages print the text the application ships with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
+                    <TextBlock Text="Rename what this workstation reads on its login page, in the header of its laboratory entry page, and in the name every title bar prints. Type a wording and save it, or reset one wording to the text the application was built with. Each heading carries its own Save Wording and Reset All, which reach only the wordings printed under that heading; the pair at the foot of this card acts on all of them together. A wording may also be given its own font, size, bold, italic and colour, which prints wherever that wording shows in the application; a wording that only prints in a window title bar keeps the text Windows itself draws. The labels, buttons, tabs and links of these pages print the text the application ships with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
                                FontSize="13" TextWrapping="Wrap"/>
                     <StackPanel x:Name="AppWordingGroups" Spacing="14"/>
                     <StackPanel Orientation="Horizontal" Spacing="10">
@@ -26,15 +26,15 @@
             </Border>
             <Border Background="White" CornerRadius="6" Padding="18">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="Manage Patient Laboratory Request Fields" FontSize="19" FontWeight="SemiBold"/>
+                    <TextBlock Text="Manage Patient Laboratory Request Letterhead" FontSize="19" FontWeight="SemiBold"/>
                     <!-- The names are stored per workstation, so the same clinic can read a page its own way without a rebrand. -->
-                    <TextBlock Text="Rename what this workstation reads on the Patient Laboratory Request page. Type a wording and save it, or reset one field to the wording the page was built with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
+                    <TextBlock Text="Rename the letterhead lines this workstation reads at the top of the Patient Laboratory Request page. Type a wording and save it, or reset one line to the wording the page was built with. Reset Letterhead returns these lines and nothing else: a wording renamed for any other part of the page keeps its rename. The tab name, section headings, field labels and notes of that page print the wording the application ships with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
                                FontSize="13" TextWrapping="Wrap"/>
                     <StackPanel x:Name="RequestFieldGroups" Spacing="14"/>
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button x:Name="SaveRequestFieldsButton" Content="Save Wording" IsEnabled="False" Style="{StaticResource AccentButtonStyle}"
                                 Click="SaveRequestFieldsButton_Click" AutomationProperties.AutomationId="SaveRequestFieldsButton"/>
-                        <Button x:Name="ResetRequestFieldsButton" Content="Reset All" Click="ResetRequestFieldsButton_Click"
+                        <Button x:Name="ResetRequestFieldsButton" Content="Reset Letterhead" Click="ResetRequestFieldsButton_Click"
                                 AutomationProperties.AutomationId="ResetRequestFieldsButton"/>
                     </StackPanel>
                     <TextBlock Text="Letterhead Logos" FontSize="15" FontWeight="SemiBold"/>

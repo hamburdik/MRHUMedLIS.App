@@ -175,21 +175,50 @@ public static class WordingStore
         return removed;
     }
 
-    /// <summary>Removes every override of one set. Returns how many wordings went back to their designed wording.</summary>
-    public static async Task<int> ResetAllAsync(WordingSet set, int actorId, string operation, string action)
+    /// <summary>
+    /// Removes every override of one set, including a row an older build left behind. Returns how many wordings went
+    /// back to their designed wording.
+    /// </summary>
+    public static Task<int> ResetAllAsync(WordingSet set, int actorId, string operation, string action) =>
+        ResetStoredAsync(set, actorId, null, operation, action);
+
+    /// <summary>
+    /// Removes the overrides of the wordings one group names and leaves every other wording of that set standing, so a
+    /// manager that files its wordings in sections resets the section an operator is looking at. The section is read
+    /// from the catalog rather than from a key prefix, because a wording is not bound to the section it is filed under.
+    /// </summary>
+    public static Task<int> ResetGroupAsync(WordingSet set, int actorId, string group, string operation, string action)
+    {
+        if (!set.Groups.Any(entry => string.Equals(entry.Key, group, StringComparison.Ordinal)))
+            throw new InvalidOperationException($"Unknown section of {set.Noun}.");
+        return ResetStoredAsync(set, actorId, set.InGroup(group).Select(field => field.Key).ToList(), operation, action);
+    }
+
+    /// <summary>
+    /// Removes the stored wordings of one set, or only the named ones, audited as one change. A stored row that the
+    /// named list does not mention keeps printing, because the page reads it rather than this card.
+    /// </summary>
+    private static async Task<int> ResetStoredAsync(WordingSet set, int actorId, IReadOnlyList<string>? keys,
+        string operation, string action)
     {
         var removed = await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
         {
             await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
             var stored = await ReadStoredAsync(connection, transaction, set);
-            using var command = new SqliteCommand(
-                "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, @length) = @prefix;", connection, transaction);
-            command.Parameters.Add("@length", SqliteType.Integer).Value = set.PrefixLength;
-            command.Parameters.Add("@prefix", SqliteType.Text).Value = set.Prefix;
-            await command.ExecuteNonQueryAsync();
-            if (stored.Count > 0) await AuditService.RecordAsync(connection, transaction, actorId, action,
-                details: Summarize(stored.Keys.Select(set.Row).Select(row => row + " reset").ToList()));
-            return stored.Count;
+            var scoped = keys is null
+                ? stored.Keys.ToList()
+                : stored.Keys.Where(key => keys.Contains(key, StringComparer.Ordinal)).ToList();
+            if (scoped.Count == 0) return 0;
+            using var command = new SqliteCommand("DELETE FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
+            var keyParameter = command.Parameters.Add("@key", SqliteType.Text);
+            foreach (var key in scoped)
+            {
+                keyParameter.Value = set.SettingKey(key);
+                await command.ExecuteNonQueryAsync();
+            }
+            await AuditService.RecordAsync(connection, transaction, actorId, action,
+                details: Summarize(scoped.Select(set.Row).Select(row => row + " reset").ToList()));
+            return scoped.Count;
         });
         Forget(set);
         return removed;

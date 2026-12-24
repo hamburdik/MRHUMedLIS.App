@@ -53,7 +53,9 @@
     </UserControl.Resources>
     <Grid x:Name="DashboardRoot" AutomationProperties.Name="Laboratory dashboard">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="14" Padding="0,0,8,14">
+            <!-- The bar of an auto scrollbar is drawn over the page rather than beside it, so the content keeps a gutter
+                 wider than the bar. Without it the refresh action and the right edge of every card sit under the bar. -->
+            <StackPanel Spacing="14" Padding="0,0,26,14">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Spacing="4">
                         <TextBlock Text="Laboratory Dashboard" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>

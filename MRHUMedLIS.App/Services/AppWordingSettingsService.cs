@@ -48,6 +48,13 @@ public static class AppWordingSettingsService
     public static Task<int> ResetAllAsync(int actorId) =>
         WordingStore.ResetAllAsync(AppWordingCatalog.Set, actorId, ResetOperation, "ApplicationWordingsReset");
 
+    /// <summary>
+    /// Removes the overrides of one section of this workstation's wording and leaves every other section standing, so
+    /// resetting the login page cannot take the name of the windows with it.
+    /// </summary>
+    public static Task<int> ResetGroupAsync(int actorId, string group) =>
+        WordingStore.ResetGroupAsync(AppWordingCatalog.Set, actorId, group, ResetOperation, "ApplicationWordingsReset");
+
     /// <summary>Stored settings key of the typography of one wording, kept apart from the wording rows.</summary>
     public static string StyleSettingKey(string key) => AppWordingCatalog.StyleSettingKey(key);
 

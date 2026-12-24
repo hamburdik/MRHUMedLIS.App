@@ -5,10 +5,12 @@ param(
 )
 # Drives the Patient Laboratory Request page on an isolated database. Laboratory staff read the page with the
 # wordings it was built with and have no way to change them. The vendor super.admin account opens the manager on
-# its own tab, renames the tab name, a patient field heading, a section band and the letterhead clinic line,
-# saves them, and the very next staff session reads the renamed page. One row is reset on its own, a chosen seal
-# replaces the shipped one through the image picker and returns after a reset, and Reset All puts every wording
-# back. No laboratory record, account row or schema object is touched by any of it.
+# its own tab, where only the letterhead lines of the page are offered -- the tab name, section headings, field
+# labels and notes print the wording the application ships with -- renames four of them, saves them, and the very
+# next staff session reads the renamed letterhead. One row is reset on its own, a chosen seal replaces the shipped
+# one through the image picker and returns after a reset, and Reset Letterhead puts those lines back while a rename
+# stored for any other part of the page keeps printing. No laboratory record, account row or schema object is touched
+# by any of it.
 $ErrorActionPreference = 'Stop'
 $AppPath = [IO.Path]::GetFullPath($AppPath)
 $HarnessPath = [IO.Path]::GetFullPath($HarnessPath)
@@ -36,6 +38,7 @@ public static class RequestSmokeNative {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr h, uint flags);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -58,15 +61,22 @@ $logoDirectory = Join-Path $dataDirectory 'Letterhead'
 $storedLogo = Join-Path $logoDirectory 'letterhead-municipality.img'
 $prefix = 'patient_request_field.'
 
-$tabKey = 'page.title'; $firstKey = 'field.firstName'; $bandKey = 'band.patientInformation'; $clinicKey = 'letterhead.clinic'
-$designedTab = 'Patient Laboratory Request'
-$designedFirst = 'First Name'
-$designedBand = 'PATIENT INFORMATION'
+# Only the letterhead lines of the page are offered on the manager, so every rename this run makes comes from that group.
+$municipalityKey = 'letterhead.municipality'; $officeKey = 'letterhead.office'
+$addressKey = 'letterhead.address'; $clinicKey = 'letterhead.clinic'
+$designedMunicipality = 'Municipality of Malungon'
+$designedOffice = 'Municipal Health Office'
+$designedAddress = 'Imelda St., Poblacion, Malungon, Sarangani Province'
 $designedClinic = 'MALUNGON RHU CLINICAL LABORATORY'
-$renamedTab = 'Laboratory Request Form'
-$renamedFirst = 'Given Name'
-$renamedBand = 'PATIENT DETAILS'
+$designedEmail = 'malungon.mho@gmail.com'
+$renamedMunicipality = 'Municipality of Smokeville'
+$renamedOffice = 'Regional Health Office'
+$renamedAddress = 'Smoke Street 1, Poblacion, Smokeville'
 $renamedClinic = 'SMOKE RHU CLINICAL LABORATORY'
+# The groups the manager no longer offers. Their wordings still print on the page, but nobody can rename them here.
+$hiddenRows = @('RequestField_page_title', 'RequestField_band_patientInformation', 'RequestField_field_firstName',
+    'RequestField_column_test', 'RequestField_note_footer')
+$hiddenGroups = @('Name of the page', 'Section headings', 'Patient information fields', 'Request and test rows', 'Guidance notes')
 
 function Assert([bool]$ok, [string]$message) { if (!$ok) { throw $message } }
 function Wait-For([scriptblock]$condition, [string]$description, [int]$seconds = 30, [int]$intervalMs = 100) {
@@ -133,8 +143,14 @@ function App-Windows($app = $script:process) {
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id))
 }
 function Window-With([string]$id, $app = $script:process) {
+    # A window the workstation dismissed keeps publishing its control tree for a moment after it is gone, and the hand
+    # taken to that corpse reads an empty rectangle that no capture can be cut from, so only a window the desktop is
+    # really showing answers here. The handoff waits, so a page that arrives a second later is the one that is followed.
     foreach ($candidate in (App-Windows $app)) {
-        try { if (Find-Id $id $candidate) { return $candidate } }
+        try {
+            if (!([RequestSmokeNative]::IsWindowVisible([IntPtr]$candidate.Current.NativeWindowHandle))) { continue }
+            if (Find-Id $id $candidate) { return $candidate }
+        }
         catch [Windows.Automation.ElementNotAvailableException] { }
     }
 }
@@ -292,7 +308,7 @@ function Enter-SuperAdminPage {
     Wait-Card
 }
 function Wait-Card {
-    try { [void](Wait-For { Find-Id (Field-Id $tabKey) } 'the request field manager' 30) }
+    try { [void](Wait-For { Find-Id (Field-Id $municipalityKey) } 'the request field manager' 30) }
     catch { Write-Output 'Controls of the super.admin window:'; Dump-Controls $window; throw }
 }
 function Dump-Controls($root) {
@@ -440,11 +456,11 @@ FROM Roles WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologis
 
     # The page first reads exactly as it was built, and the manager is nowhere in reach of laboratory staff.
     Login $staff 'SignOutButton'
-    Assert ((Entry-Text 'RequestEntryTab') -ceq $designedTab) 'The request tab does not carry its designed name.'
+    Assert ((Entry-Text 'LetterheadMunicipalityText') -ceq $designedMunicipality) 'The letterhead does not carry its designed municipality line.'
     Assert ((Entry-Text 'LetterheadClinicText') -ceq $designedClinic) 'The letterhead does not carry its designed clinic line.'
-    Assert ((Entry-Text 'PatientInformationBandText') -ceq $designedBand) 'The patient section does not carry its designed heading.'
-    Assert ((Find-Name $designedFirst) -and !(Find-Name $renamedFirst)) 'A patient field heading is not the designed one.'
-    Assert (!(Find-Id 'RequestField_page_title') -and !(Find-Id 'SuperAdminTab')) 'Laboratory staff can reach the field manager.'
+    Assert ((Entry-Text 'LetterheadAddressText') -ceq $designedAddress) 'The letterhead does not carry its designed address line.'
+    Assert ((Entry-Text 'LetterheadOfficeText') -ceq $designedOffice) 'The letterhead does not carry its designed office line.'
+    Assert (!(Find-Id 'RequestField_letterhead_municipality') -and !(Find-Id 'SuperAdminTab')) 'Laboratory staff can reach the field manager.'
     Assert ((Entry-Text 'DraftNoticeText') -like 'Draft request and findings only*') 'The page notice is not the designed one.'
     Write-Output 'PASS Laboratory staff read the request page with the wordings it was built with.'
     Sign-Out 'SignOutButton'
@@ -459,42 +475,50 @@ SELECT changes();
     $superUserId = [int](Invoke-OwnedSql "SELECT Id FROM Users WHERE Username COLLATE BINARY='super.admin';")
     Login ([pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword })
     Enter-SuperAdminPage
-    Assert ((Get-FieldWording $tabKey) -ceq $designedTab) 'The manager does not start from the wording the page was built with.'
-    Assert ((Get-FieldWording $firstKey) -ceq $designedFirst) 'A patient field heading is missing from the manager.'
-    Assert ((Get-FieldWording $bandKey) -ceq $designedBand) 'A section heading is missing from the manager.'
-    Assert ((Get-FieldWording $clinicKey) -ceq $designedClinic) 'A letterhead line is missing from the manager.'
+    Assert ((Get-FieldWording $municipalityKey) -ceq $designedMunicipality) 'The manager does not start from the wording the page was built with.'
+    Assert ((Get-FieldWording $officeKey) -ceq $designedOffice) 'A letterhead office line is missing from the manager.'
+    Assert ((Get-FieldWording $addressKey) -ceq $designedAddress) 'A letterhead address line is missing from the manager.'
+    Assert ((Get-FieldWording $clinicKey) -ceq $designedClinic) 'A letterhead clinic line is missing from the manager.'
+    # The withdrawn groups are gone from the card rather than merely scrolled past, so a stored rename cannot hide on a
+    # row nobody can reach any more.
+    Assert ((Find-Name 'Letterhead of the page') -ne $null) 'The letterhead group does not head the manager.'
+    foreach ($group in $hiddenGroups) { Assert ((Find-Name $group) -eq $null) "The withdrawn group $group still heads the manager." }
+    foreach ($row in $hiddenRows) { Assert ((Find-Id $row) -eq $null) "The withdrawn wording $row is still offered on the manager." }
     Assert (!(Find-Id 'SaveRequestFieldsButton').Current.IsEnabled) 'Saving without a change must not be offered.'
-    Assert (!(Find-Id ('RequestFieldReset_' + ($firstKey -replace '\.','_'))).Current.IsEnabled) 'A field that was never renamed cannot be reset.'
+    Assert (!(Find-Id ('RequestFieldReset_' + ($officeKey -replace '\.','_'))).Current.IsEnabled) 'A line that was never renamed cannot be reset.'
     Assert ((Find-Id 'RequestLogoState_municipality').Current.Name -ceq 'Shows MALUNGON.png, the image shipped with the application.') `
         'The seal row does not name the shipped image.'
     Assert (!(Find-Id 'RequestLogoReset_municipality').Current.IsEnabled) 'The shipped seal cannot be reset before it is replaced.'
     Save-Shot '01-manager-designed-wordings.png'
-    Write-Output 'PASS The manager of the request page shows every field with its designed wording.'
+    Write-Output 'PASS The manager offers the letterhead lines of the page with their designed wording and nothing else.'
 
-    # Four wordings of the page are renamed at once, and the manager says what it saved.
-    Set-FieldWording $tabKey $renamedTab
-    Set-FieldWording $firstKey $renamedFirst
-    Set-FieldWording $bandKey $renamedBand
+    # Four letterhead lines are renamed at once, and the manager says what it saved.
+    Set-FieldWording $municipalityKey $renamedMunicipality
+    Set-FieldWording $officeKey $renamedOffice
+    Set-FieldWording $addressKey $renamedAddress
     Set-FieldWording $clinicKey $renamedClinic
     [void](Wait-For { (Find-Id 'SaveRequestFieldsButton').Current.IsEnabled } 'the save action to wake' 20)
-    Assert ((Find-Id ('RequestFieldReset_' + ($tabKey -replace '\.','_'))).Current.IsEnabled) 'A staged rename cannot be reset.'
+    Assert ((Find-Id ('RequestFieldReset_' + ($municipalityKey -replace '\.','_'))).Current.IsEnabled) 'A staged rename cannot be reset.'
     Invoke-Id 'SaveRequestFieldsButton'
     $saved = Wait-ManagerStatus '4 wordings were saved*' 'the manager to report four saved wordings'
     Assert ($saved -like '*opens after this shows them*') "The save notice does not say when the page changes: $saved"
-    Assert ((Stored-Count) -eq 4) 'Each renamed field stores its own settings row.'
+    Assert ((Stored-Count) -eq 4) 'Each renamed line stores its own settings row.'
     $audit = [string](Invoke-OwnedSql "SELECT Details FROM ActivityLog WHERE Action = 'PatientRequestFieldsUpdated' ORDER BY Id DESC LIMIT 1;")
-    Assert ($audit -clike ('*' + $renamedTab + '*')) "The audit line does not name the new tab wording: $audit"
-    Assert ($audit -clike '*Request tab name*') "The audit line does not name the field: $audit"
+    Assert ($audit -clike ('*' + $renamedMunicipality + '*')) "The audit line does not name the new municipality line: $audit"
+    Assert ($audit -clike '*Municipality line*') "The audit line does not name the row: $audit"
     Write-Output 'PASS The vendor account saves four wordings of the page in one audited change.'
 
     # The renamed page is what the next laboratory staff session shows.
     Sign-Out 'AdminSignOutButton'
     Login $staff 'SignOutButton'
-    Assert ((Entry-Text 'RequestEntryTab') -ceq $renamedTab) 'The request tab kept its designed name instead of the rename.'
+    Assert ((Entry-Text 'LetterheadMunicipalityText') -ceq $renamedMunicipality) 'The municipality line kept its designed text instead of the rename.'
     Assert ((Entry-Text 'LetterheadClinicText') -ceq $renamedClinic) 'The letterhead clinic line was not renamed on the page.'
-    Assert ((Entry-Text 'PatientInformationBandText') -ceq $renamedBand) 'The patient section heading was not renamed on the page.'
-    Assert ((Find-Name $renamedFirst) -and !(Find-Name $designedFirst)) 'The patient field heading was not renamed on the page.'
-    Assert ((Find-Name 'Last Name') -ne $null) 'An untouched patient field lost its designed wording.'
+    Assert ((Entry-Text 'LetterheadAddressText') -ceq $renamedAddress) 'The letterhead address line was not renamed on the page.'
+    Assert ((Entry-Text 'LetterheadOfficeText') -ceq $renamedOffice) 'The letterhead office line was not renamed on the page.'
+    Assert ((Entry-Text 'LetterheadEmailText') -ceq $designedEmail) 'An untouched letterhead line lost its designed wording.'
+    # The groups the manager no longer offers still print the wording the application was built with.
+    Assert ((Entry-Text 'RequestEntryTab') -ceq 'Patient Laboratory Request') 'The request tab name is not the wording the application ships with.'
+    Assert ((Entry-Text 'PatientInformationBandText') -ceq 'PATIENT INFORMATION') 'The patient section heading is not the wording the application ships with.'
     Save-Shot '02-staff-renamed-page.png'
     Write-Output 'PASS A renamed request page prints the new wordings for the staff who encodes it.'
     Sign-Out 'SignOutButton'
@@ -502,17 +526,17 @@ SELECT changes();
     # The manager echoes what was saved, and one row goes back on its own.
     Login ([pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword })
     Enter-SuperAdminPage
-    Assert ((Get-FieldWording $tabKey) -ceq $renamedTab) 'The manager forgets a stored rename.'
-    $caption = Find-NameLike ('Request tab name*the page was built with*' + $designedTab + '*')
+    Assert ((Get-FieldWording $municipalityKey) -ceq $renamedMunicipality) 'The manager forgets a stored rename.'
+    $caption = Find-NameLike ('Municipality line*the page was built with*' + $designedMunicipality + '*')
     if (!$caption) { Dump-Names }
-    Assert ($caption -ne $null) 'A renamed field stops telling the manager what the page was built with.'
-    Invoke-Id ('RequestFieldReset_' + ($firstKey -replace '\.','_'))
-    $reset = Wait-ManagerStatus 'First name prints the wording the page was built with again*' 'one field to return to its designed wording'
-    Assert ($reset -clike ('*' + 'First name' + '*')) "The reset notice does not name the field: $reset"
-    Assert ((Stored-Count) -eq 3) 'Resetting one field left more than one row behind.'
-    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($prefix + $firstKey)}) -eq 0) `
-        'The reset field kept its settings row.'
-    Write-Output 'PASS One reset returns one field and leaves the other renames stored.'
+    Assert ($caption -ne $null) 'A renamed line stops telling the manager what the page was built with.'
+    Invoke-Id ('RequestFieldReset_' + ($officeKey -replace '\.','_'))
+    $reset = Wait-ManagerStatus 'Office line prints the wording the page was built with again*' 'one line to return to its designed wording'
+    Assert ($reset -clike ('*' + 'Office line' + '*')) "The reset notice does not name the line: $reset"
+    Assert ((Stored-Count) -eq 3) 'Resetting one line left more than one row behind.'
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($prefix + $officeKey)}) -eq 0) `
+        'The reset line kept its settings row.'
+    Write-Output 'PASS One reset returns one line and leaves the other renames stored.'
 
     # A chosen image replaces the shipped seal on this workstation, then goes back through the same row.
     $sourcePng = Join-Path $dataDirectory 'chosen-seal.png'
@@ -561,28 +585,47 @@ SELECT changes();
     # The page still reads its wordings after the seal made a round trip, which is what the request page must survive.
     Sign-Out 'AdminSignOutButton'
     Login $staff 'SignOutButton'
-    Assert ((Entry-Text 'RequestEntryTab') -ceq $renamedTab) 'The seal round trip broke the renamed request page.'
-    Assert ((Entry-Text 'PatientInformationBandText') -ceq $renamedBand) 'A reset of one field took another rename with it.'
-    Assert ((Find-Name $designedFirst) -and !(Find-Name $renamedFirst)) 'A reset field did not print its designed wording again.'
+    Assert ((Entry-Text 'LetterheadMunicipalityText') -ceq $renamedMunicipality) 'The seal round trip broke the renamed letterhead.'
+    Assert ((Entry-Text 'LetterheadAddressText') -ceq $renamedAddress) 'A reset of one line took another rename with it.'
+    Assert ((Entry-Text 'LetterheadOfficeText') -ceq $designedOffice) 'A reset line did not print its designed wording again.'
     Write-Output 'PASS The request page still reads its wordings after a seal is chosen and reset.'
     Sign-Out 'SignOutButton'
 
-    # Reset All puts every wording back, says so, and leaves the other workstation settings standing.
+    # Reset Letterhead returns only the lines this card shows. A rename stored for a group the card no longer offers keeps
+    # its row and keeps printing, because nothing on the card displays it and a reset nobody can see the result of would
+    # take away wording the vendor never chose to change there.
+    $survivorKey = 'field.firstName'
+    $survivorText = 'Given Name'
+    Assert ((Invoke-OwnedSql @'
+INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @value);
+SELECT changes();
+'@ @{key=($prefix + $survivorKey); value=$survivorText}) -eq 1) 'Could not store a rename outside the letterhead lines.'
     Login ([pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword })
     Enter-SuperAdminPage
+    Assert ((Find-Id 'ResetRequestFieldsButton').Current.Name -ceq 'Reset Letterhead') 'The bulk reset is not named for the lines it clears.'
     Invoke-Id 'ResetRequestFieldsButton'
-    $all = Wait-ManagerStatus '3 wordings print the wording the page was built with again*' 'every wording to return'
-    Assert ($all -clike '*3 wordings*') "Reset All did not count the renamed wordings: $all"
-    Assert ((Stored-Count) -eq 0) 'Reset All left a wording row behind.'
-    Assert ((Get-FieldWording $tabKey) -ceq $designedTab -and (Get-FieldWording $firstKey) -ceq $designedFirst) `
+    $all = Wait-ManagerStatus '3 wordings print the wording the page was built with again*' 'the letterhead lines to return'
+    Assert ($all -clike '*3 wordings*') "The letterhead reset did not count only the renamed lines: $all"
+    Assert ((Stored-Count) -eq 1) 'The letterhead reset deleted a rename of another group.'
+    Assert ((Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($prefix + $survivorKey)}) -ceq $survivorText) `
+        'The letterhead reset rewrote a wording outside the lines it shows.'
+    Assert ((Get-FieldWording $municipalityKey) -ceq $designedMunicipality -and (Get-FieldWording $officeKey) -ceq $designedOffice) `
         'The manager still shows a rename that was reset.'
     Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE Action = 'PatientRequestFieldsReset';") -eq 1) `
-        'Reset All is not audited once.'
+        'The letterhead reset is not audited once.'
     Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM laboratoryrequest;") -eq 0) 'The request page manager wrote a laboratory record.'
     Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM Users;") -eq $usersBefore) 'The request page manager added or removed an account.'
     Assert ((Invoke-OwnedSql "SELECT group_concat(name, '|') FROM (SELECT name FROM sqlite_master ORDER BY name);") -ceq $schemaBefore) `
         'Renaming a field of the page changed the schema.'
-    Write-Output 'PASS Reset All returns every field and touches no record, account or schema object.'
+    Write-Output 'PASS Reset Letterhead returns only the lines the card shows and touches no record, account or schema object.'
+
+    # The rename the card no longer offers is still what the staff page prints, so the reset really stopped at the letterhead.
+    Sign-Out 'AdminSignOutButton'
+    Login $staff 'SignOutButton'
+    Assert ((Entry-Text 'PatientFirstNameInput') -ceq $survivorText) 'A rename outside the letterhead lines stopped printing after the reset.'
+    Assert ((Entry-Text 'LetterheadMunicipalityText') -ceq $designedMunicipality) 'The letterhead reset did not reach the page itself.'
+    Save-Shot '07-letterhead-reset-leaves-other-renames.png'
+    Sign-Out 'SignOutButton'
 
     # An ordinary superuser cannot reach the manager at all, so the wordings stay the vendor's to set.
     $superuserName = 'mrhu.superuser'
@@ -591,10 +634,10 @@ SELECT changes();
 UPDATE Users SET PasswordHash=@hash WHERE Username COLLATE BINARY='mrhu.superuser' AND AccountStatus='Active';
 SELECT changes();
 '@ @{hash=[BCrypt.Net.BCrypt]::HashPassword($superuserPassword,12)}) -eq 1) 'The seeded superuser account must be active.'
-    Sign-Out 'AdminSignOutButton'
+    # The letterhead reset check above already returned to the login page, so this session signs in from there.
     Login ([pscustomobject]@{ Id=0; Name=$superuserName; Password=$superuserPassword })
     Assert ((Find-Id 'SuperAdminTab') -eq $null) 'The manager tab is offered to an account that is not super.admin.'
-    Assert ((Find-Id 'RequestField_page_title') -eq $null) 'The field manager is reachable without super.admin.'
+    Assert ((Find-Id 'RequestField_letterhead_municipality') -eq $null) 'The field manager is reachable without super.admin.'
     Write-Output 'PASS A superuser that is not the vendor account never reaches the request page manager.'
     Write-Output 'REQUEST FIELDS DESKTOP SMOKE PASSED'
 } finally {

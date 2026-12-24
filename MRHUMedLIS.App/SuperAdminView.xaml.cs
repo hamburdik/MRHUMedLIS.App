@@ -46,7 +46,8 @@ public sealed partial class SuperAdminView : UserControl
     /// <summary>
     /// One renameable set as the manager sees it: its catalog, the panel it is painted into, the rows it currently
     /// holds, and the words it uses when it speaks. Both cards are built the same way, so a wording gains a rename by
-    /// adding one catalog line rather than by adding markup nobody can reach after the page loses its text.
+    /// adding one catalog line rather than by adding markup nobody can reach after the page loses its text. A card that
+    /// files its wordings in sections is built with a save and a reset under each heading, held in GroupSaves by group.
     /// </summary>
     private sealed record WordingCard(
         WordingSet Set,
@@ -56,14 +57,19 @@ public sealed partial class SuperAdminView : UserControl
         Dictionary<string, ReportFieldStyle> Styles,
         string IdPrefix,
         string ScopeName,
+        string ResetScope,
         string Noun,
         string NothingTarget,
         string OpenedTarget,
         Button SaveButton,
-        TextBlock ResultText);
+        TextBlock ResultText,
+        Dictionary<string, Button> GroupSaves);
 
     /// <summary>A set that is renamed but never restyled reads its typography from here, which stays empty.</summary>
     private static readonly Dictionary<string, ReportFieldStyle> NoStyles = new(StringComparer.Ordinal);
+
+    /// <summary>A card without section actions never fills this, so it shares one empty dictionary.</summary>
+    private static readonly Dictionary<string, Button> NoGroupSaves = new(StringComparer.Ordinal);
 
     private Dictionary<string, string> _requestStored = new(StringComparer.Ordinal);
     private Dictionary<string, bool> _requestLogos = new(StringComparer.Ordinal);
@@ -71,17 +77,19 @@ public sealed partial class SuperAdminView : UserControl
     private Dictionary<string, string> _appStored = new(StringComparer.Ordinal);
     private Dictionary<string, ReportFieldStyle> _appStyles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TextBox> _appInputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> _appGroupSaves = new(StringComparer.Ordinal);
     private bool _loadingWordings;
 
     private WordingCard RequestCard => new(
         RequestFieldCatalog.Set, RequestFieldGroups, _requestStored, _requestInputs, NoStyles, "RequestField",
-        "the Patient Laboratory Request page", "page", "The page",
-        "A Patient Laboratory Request page that opens after this", SaveRequestFieldsButton, RequestFieldsResultText);
+        "the Patient Laboratory Request page", "the letterhead lines of the page", "page", "The page",
+        "A Patient Laboratory Request page that opens after this", SaveRequestFieldsButton, RequestFieldsResultText,
+        NoGroupSaves);
 
     private WordingCard AppCard => new(
         AppWordingCatalog.Set, AppWordingGroups, _appStored, _appInputs, _appStyles, "AppWording",
-        "this workstation", "application", "The application",
-        "A window that opens after this", SaveAppWordingsButton, AppWordingsResultText);
+        "this workstation", "this workstation", "application", "The application",
+        "A window that opens after this", SaveAppWordingsButton, AppWordingsResultText, _appGroupSaves);
 
     private async Task LoadRequestFieldsAsync()
     {
@@ -97,7 +105,8 @@ public sealed partial class SuperAdminView : UserControl
         var actorId = Actor.Id;
         _appStored = await Task.Run(() => AppWordingSettingsService.ReadAsync(actorId));
         _appStyles = await Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
-        BuildWordingGroups(AppCard, key => ResetAppWordingAsync(key));
+        BuildWordingGroups(AppCard, key => ResetAppWordingAsync(key),
+            group => SaveAppWordingGroupAsync(group), group => ResetAppWordingGroupAsync(group));
         UpdateWordingActions(AppCard, SaveAppWordingsButton);
     }
 
@@ -108,20 +117,27 @@ public sealed partial class SuperAdminView : UserControl
     private void BuildRequestFields()
     {
         _loadingWordings = true;
-        BuildWordingGroups(RequestCard, key => ResetRequestFieldAsync(key));
+        // Only the letterhead lines of the request page are offered any more. The rest of the page prints its designed
+        // wording, and a rename stored before this group was withdrawn still shows, because the page reads the stored
+        // wording rather than this card.
+        BuildWordingGroups(RequestCard, key => ResetRequestFieldAsync(key), null, null,
+            RequestFieldCatalog.LetterheadGroup);
         RequestLogoRows.Children.Clear();
         foreach (var slot in ReportLetterhead.Slots) RequestLogoRows.Children.Add(BuildLogoRow(slot));
         _loadingWordings = false;
         UpdateRequestFieldActions();
     }
 
-    private void BuildWordingGroups(WordingCard card, Func<string, Task> reset)
+    private void BuildWordingGroups(WordingCard card, Func<string, Task> reset,
+        Func<string, Task>? saveGroup = null, Func<string, Task>? resetGroup = null, params string[] onlyGroups)
     {
         _loadingWordings = true;
         card.Host.Children.Clear();
         card.Inputs.Clear();
+        card.GroupSaves.Clear();
         foreach (var (key, title) in card.Set.Groups)
         {
+            if (onlyGroups.Length > 0 && !onlyGroups.Contains(key, StringComparer.Ordinal)) continue;
             var fields = card.Set.InGroup(key).ToList();
             if (fields.Count == 0) continue;
             var group = new StackPanel { Spacing = 10 };
@@ -140,9 +156,33 @@ public sealed partial class SuperAdminView : UserControl
                 group.Children.Add(note);
             }
             foreach (var field in fields) group.Children.Add(BuildWordingRow(card, field, reset));
+            if (saveGroup is not null && resetGroup is not null) group.Children.Add(BuildGroupActions(card, key, title, saveGroup, resetGroup));
             card.Host.Children.Add(group);
         }
         _loadingWordings = false;
+    }
+
+    /// <summary>
+    /// The save and the reset of one section, held under the rows they act on, so renaming the login page cannot save or
+    /// undo a wording of the windows beside it. The reset of a section is offered whether or not it carries a rename,
+    /// because the notice says what it found either way.
+    /// </summary>
+    private StackPanel BuildGroupActions(WordingCard card, string group, string title,
+        Func<string, Task> saveGroup, Func<string, Task> resetGroup)
+    {
+        var save = new Button { Content = "Save Wording", MinWidth = 118, IsEnabled = false };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(save, card.IdPrefix + "GroupSave_" + group);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(save, "Save the wordings of " + title);
+        var reset = new Button { Content = "Reset All", MinWidth = 96 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(reset, card.IdPrefix + "GroupReset_" + group);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(reset, "Reset the wordings of " + title);
+        save.Click += async (_, _) => await RunWordingsAsync(card.ResultText, () => saveGroup(group));
+        reset.Click += async (_, _) => await RunWordingsAsync(card.ResultText, () => resetGroup(group));
+        card.GroupSaves[group] = save;
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        actions.Children.Add(save);
+        actions.Children.Add(reset);
+        return actions;
     }
 
     private FrameworkElement BuildWordingRow(WordingCard card, WordingDescriptor field, Func<string, Task> reset)
@@ -265,6 +305,35 @@ public sealed partial class SuperAdminView : UserControl
         AppWordingsResultText.Text = ResetNotice(card, wording.Row, removed);
     }
 
+    /// <summary>
+    /// Stores the wordings of one section that the vendor staged. A wording of another section keeps what is typed in
+    /// its box without committing it, so saving the login page cannot publish a half-typed name of a window.
+    /// </summary>
+    private async Task SaveAppWordingGroupAsync(string group)
+    {
+        var actorId = Actor.Id;
+        var card = AppCard;
+        var staged = card.Set.InGroup(group).ToDictionary(
+            field => field.Key, field => (string?)card.Inputs[field.Key].Text, StringComparer.Ordinal);
+        var changed = await Task.Run(() => AppWordingSettingsService.SaveAsync(actorId, staged));
+        await LoadAppWordingsAsync();
+        AppWordingsResultText.Text = SavedNotice(card, changed, card.Set.GroupTitle(group));
+    }
+
+    /// <summary>
+    /// Puts the wordings of one section back and leaves every other section as the vendor set it, so undoing the login
+    /// page does not take the name of the windows with it.
+    /// </summary>
+    private async Task ResetAppWordingGroupAsync(string group)
+    {
+        var actorId = Actor.Id;
+        var card = AppCard;
+        foreach (var field in card.Set.InGroup(group)) card.Inputs[field.Key].Text = field.Designed;
+        var removed = await Task.Run(() => AppWordingSettingsService.ResetGroupAsync(actorId, group));
+        await LoadAppWordingsAsync();
+        AppWordingsResultText.Text = ResetAllNotice(card, removed, card.Set.GroupTitle(group));
+    }
+
     private FrameworkElement BuildLogoRow(string slot)
     {
         var replaced = _requestLogos.TryGetValue(slot, out var stored) && stored;
@@ -327,23 +396,35 @@ public sealed partial class SuperAdminView : UserControl
     private void UpdateWordingActions(WordingCard card, Button save)
     {
         if (_loadingWordings) return;
-        save.IsEnabled = card.Inputs.Any(entry =>
-            !string.Equals(WordingSet.Normalize(entry.Value.Text),
-                card.Set.Effective(entry.Key, card.Stored), StringComparison.Ordinal));
+        save.IsEnabled = card.Inputs.Any(entry => StandsForChange(card, entry.Key, entry.Value));
+        foreach (var entry in card.GroupSaves)
+            entry.Value.IsEnabled = card.Set.InGroup(entry.Key).Any(field =>
+                card.Inputs.TryGetValue(field.Key, out var box) && StandsForChange(card, field.Key, box));
     }
 
-    /// <summary>What a save did, said the way both cards say it: the wording shows in a window that opens after this.</summary>
-    private static string SavedNotice(WordingCard card, int changed) => changed switch
+    /// <summary>Whether the text of one wording box differs from the wording it prints now.</summary>
+    private static bool StandsForChange(WordingCard card, string key, TextBox box) =>
+        !string.Equals(WordingSet.Normalize(box.Text), card.Set.Effective(key, card.Stored), StringComparison.Ordinal);
+
+    /// <summary>
+    /// What a save did, said the way both cards say it: the wording shows in a window that opens after this. A save of
+    /// one section names the section, because the wordings it left alone are the ones the vendor did not commit.
+    /// </summary>
+    private static string SavedNotice(WordingCard card, int changed, string? group = null) => (group is null ? "" : group + ": ") + changed switch
     {
         0 => $"Nothing was saved. {card.NothingTarget} already prints these wordings.",
         1 => $"One wording was saved. {card.OpenedTarget} shows it.",
         _ => $"{changed} wordings were saved. {card.OpenedTarget} shows them."
     };
 
-    /// <summary>What a reset of the whole set did, counting the wordings that went back to their designed text.</summary>
-    private static string ResetAllNotice(WordingCard card, int removed) => removed == 0
-        ? $"No wording of {card.ScopeName} was renamed on this workstation. Every wording already prints its designed text."
-        : $"{removed} wording{(removed == 1 ? "" : "s")} print the wording the {card.Noun} was built with again.";
+    /// <summary>What a reset did, counting the wordings that went back to their designed text.</summary>
+    private static string ResetAllNotice(WordingCard card, int removed, string? group = null) => removed == 0
+        ? group is null
+            ? $"Nothing was reset. No wording of {card.ResetScope} carries a rename, so every wording prints its designed text."
+            : $"{group}: nothing was reset. No wording of this section carries a rename, so every wording prints its designed text."
+        : (group is null ? "" : group + ": ")
+            + removed + (removed == 1 ? " wording prints" : " wordings print")
+            + $" the wording the {card.Noun} was built with again.";
 
     private static string ResetNotice(WordingCard card, string row, bool removed) => removed
         ? $"{row} prints the wording the {card.Noun} was built with again."
@@ -364,7 +445,7 @@ public sealed partial class SuperAdminView : UserControl
         var actorId = Actor.Id;
         var card = RequestCard;
         foreach (var entry in card.Inputs) entry.Value.Text = RequestFieldCatalog.Designed(entry.Key);
-        var removed = await Task.Run(() => RequestFieldSettingsService.ResetAllAsync(actorId));
+        var removed = await Task.Run(() => RequestFieldSettingsService.ResetLetterheadAsync(actorId));
         await LoadRequestFieldsAsync();
         RequestFieldsResultText.Text = ResetAllNotice(card, removed);
     });

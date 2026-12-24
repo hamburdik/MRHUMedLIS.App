@@ -274,6 +274,40 @@ public static class AppWordingWorkflowTests
                 "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
+        await Case(runner, "App wording: a section reset leaves the other sections renamed", async () =>
+        {
+            Equal(4, await AppWordingSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
+            {
+                ["login.brandFirst"] = "Bato",
+                ["login.brandSecond"] = "RHU Bato",
+                [AppWordingCatalog.ApplicationNameKey] = "Bato Town Laboratory",
+                ["title.login"] = "Sign In"
+            }));
+            var auditBefore = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
+            Equal(2, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.BrandGroup),
+                "Resetting the login page must return both of the wordings it prints.");
+            var quiet = await AppWordingSettingsService.ReadWorkstationAsync();
+            Equal(2, quiet.Count, "A section reset took a wording of another section with it.");
+            Equal("Malungon", AppWordingCatalog.Effective("login.brandFirst", quiet),
+                "A reset section did not fall back to the wording the application was built with.");
+            Equal("Bato Town Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, quiet));
+            Equal("Sign In", AppWordingCatalog.ModuleTitle("login", quiet));
+            Equal(0L, Convert.ToInt64(await ScalarAsync(connection, """
+                SELECT COUNT(*) FROM ApplicationSettings
+                WHERE SettingKey IN ('application_wording.login.brandFirst', 'application_wording.login.brandSecond');
+                """)), "A section reset left a row of its own section behind.");
+            Equal(auditBefore + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "A section reset is not audited once.");
+            Equal(0, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.BrandGroup),
+                "Nothing renamed in the section means nothing reset.");
+            Equal(auditBefore + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "An empty reset is not audited as a change.");
+            await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetGroupAsync(superAdmin, "windows"));
+            await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetGroupAsync(staff, AppWordingCatalog.BrandGroup));
+            Equal(2, await AppWordingSettingsService.ResetAllAsync(superAdmin),
+                "This case must leave no renamed wording for the next one.");
+        });
+
         await Case(runner, "App wording: renaming the face writes settings rows and no schema", async () =>
         {
             var schemaBefore = await ScalarAsync(connection,

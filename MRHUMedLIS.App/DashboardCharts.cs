@@ -271,18 +271,24 @@ public sealed class DashboardSeriesChart : UserControl
 
     private void DrawLabels(double slot, Func<int, double> XFor, double bottom)
     {
-        // Category names are longer than a day, so the column chart gets wider two-line slots than the time series do.
-        var wanted = _kind == DashboardSeriesKind.Column ? 84 : 62;
-        var stride = Math.Max(1, (int)Math.Ceiling(_slices.Count * (double)wanted / Math.Max(1, slot * _slices.Count)));
+        var isColumn = _kind == DashboardSeriesKind.Column;
+        // A category name reads on two wrapped lines, so a column chart keeps a label under every bar instead of thinning
+        // them out; the dates of a time series stay on one line and are thinned, and only a column slot too narrow for
+        // two readable words falls back to thinning. A label never leaves its own slot, so neighbours cannot collide,
+        // and the smaller type keeps most names breaking between words with the whole name left in the tooltip.
+        var stride = isColumn
+            ? (slot >= 40 ? 1 : Math.Max(1, (int)Math.Ceiling(84 / Math.Max(1, slot))))
+            : Math.Max(1, (int)Math.Ceiling(62 / Math.Max(1, slot)));
+        var labelWidth = Math.Max(isColumn ? 40 : 34, slot * stride - (isColumn ? 2 : 6));
         for (var index = 0; index < _slices.Count; index += stride)
         {
             var slice = _slices[index];
             var label = new TextBlock
             {
-                FontSize = 11, Foreground = Brush(0x667085), TextAlignment = TextAlignment.Center,
-                Width = Math.Max(34, slot * stride - 6), Text = slice.Label
+                FontSize = isColumn ? 10 : 11, Foreground = Brush(0x667085), TextAlignment = TextAlignment.Center,
+                Width = labelWidth, Text = slice.Label
             };
-            if (_kind == DashboardSeriesKind.Column)
+            if (isColumn)
             {
                 label.TextWrapping = TextWrapping.Wrap;
                 label.MaxLines = 2;

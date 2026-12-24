@@ -31,7 +31,12 @@ public static class RequestFieldSettingsService
     public static Task<bool> ResetAsync(int actorId, string fieldKey) =>
         WordingStore.ResetAsync(RequestFieldCatalog.Set, actorId, fieldKey, ResetOperation, "PatientRequestFieldReset");
 
-    /// <summary>Removes every override of the page. Returns how many fields went back to their designed wording.</summary>
-    public static Task<int> ResetAllAsync(int actorId) =>
-        WordingStore.ResetAllAsync(RequestFieldCatalog.Set, actorId, ResetOperation, "PatientRequestFieldsReset");
+    /// <summary>
+    /// Removes the overrides of the letterhead lines, which are the only wordings the manager shows. A rename of any
+    /// other part of the page stands, because nothing on that card displays it and a reset nobody can see the result of
+    /// would take away wording the vendor never chose to change there.
+    /// </summary>
+    public static Task<int> ResetLetterheadAsync(int actorId) =>
+        WordingStore.ResetGroupAsync(RequestFieldCatalog.Set, actorId, RequestFieldCatalog.LetterheadGroup,
+            ResetOperation, "PatientRequestFieldsReset");
 }

@@ -206,32 +206,45 @@ public static class RequestFieldsWorkflowTests
             Equal("PATIENT INFORMATION", RequestFieldCatalog.Effective("band.patientInformation", stored));
         });
 
-        await runner.RunAsync("Request fields: reset all returns every field and touches no other setting", async () =>
+        await runner.RunAsync("Request fields: the letterhead reset leaves every other rename standing", async () =>
         {
             await ExecuteAsync(connection, """
                 INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES ('PdfOutputDirectory', @directory)
                 ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
                 """, ("@directory", isolatedDirectory));
-            // A wording an older build left behind for a field the page no longer prints must never be applied.
+            // A wording an older build left behind for text the page no longer prints is never applied, and a reset of its
+            // group leaves it standing too, because the reset returns the wordings the catalog still names.
             await ExecuteAsync(connection, """
-                INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES ('patient_request_field.field.gone', 'Ghost')
+                INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES
+                    ('patient_request_field.field.gone', 'Ghost'),
+                    ('patient_request_field.letterhead.gone', 'Ghost Line')
                 ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
                 """);
             var stored = await RequestFieldSettingsService.ReadAsync(staff);
             Check(!stored.ContainsKey("field.gone"), "A wording for a field the page no longer prints is ignored.");
+            Equal(1, await RequestFieldSettingsService.SaveAsync(superAdmin,
+                new Dictionary<string, string?> { ["letterhead.municipality"] = "Municipality of Smokeville" }));
             var auditBefore = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
-            var removed = await RequestFieldSettingsService.ResetAllAsync(superAdmin);
-            Equal(2, removed, "Reset all returns the fields this workstation renamed.");
-            Equal(0, (await RequestFieldSettingsService.ReadAsync(staff)).Count);
-            Equal("First Name", RequestFieldCatalog.Effective("field.firstName", await RequestFieldSettingsService.ReadAsync(staff)));
+            var removed = await RequestFieldSettingsService.ResetLetterheadAsync(superAdmin);
+            Equal(1, removed, "The letterhead reset returns the letterhead lines this workstation renamed.");
+            stored = await RequestFieldSettingsService.ReadAsync(staff);
+            Check(!stored.ContainsKey("letterhead.municipality"), "A reset letterhead line keeps its override.");
+            Equal("Municipality of Malungon", RequestFieldCatalog.Effective("letterhead.municipality", stored));
+            Equal("Given Name", RequestFieldCatalog.Effective("field.firstName", stored), "A rename outside the letterhead is left alone.");
+            Equal("Provisional record only.", RequestFieldCatalog.Effective("note.footer", stored), "A note outside the letterhead is left alone.");
+            Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
+                "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 33) = 'patient_request_field.letterhead.';")),
+                "The letterhead reset does not leave exactly the row of a wording the catalog no longer names.");
+            Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
+                "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = 'patient_request_field.field.gone';")),
+                "The letterhead reset reached a wording of another group.");
             Equal(1L, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = 'PdfOutputDirectory';")));
-            Equal(0L, Convert.ToInt64(await ScalarAsync(connection,
-                "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';")));
             Equal(auditBefore + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")));
-            Equal(0, await RequestFieldSettingsService.ResetAllAsync(superAdmin), "Nothing renamed means nothing reset.");
+            Equal(0, await RequestFieldSettingsService.ResetLetterheadAsync(superAdmin), "Nothing renamed means nothing reset.");
             Equal(auditBefore + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
-                "An empty reset all is not audited as a change.");
-            foreach (var actor in denied) await RejectAsync<InvalidOperationException>(() => RequestFieldSettingsService.ResetAllAsync(actor));
+                "An empty reset is not audited as a change.");
+            foreach (var actor in denied) await RejectAsync<InvalidOperationException>(() => RequestFieldSettingsService.ResetLetterheadAsync(actor));
+            await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
         await runner.RunAsync("Request fields: renaming the page writes one settings row and no schema", async () =>
@@ -246,7 +259,7 @@ public static class RequestFieldsWorkflowTests
             Equal(entriesBefore, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM laboratoryrequest;")));
             var stored = await RequestFieldSettingsService.ReadAsync(staff);
             Equal("Years", RequestFieldCatalog.Effective("field.age", stored));
-            Equal(1, await RequestFieldSettingsService.ResetAllAsync(superAdmin));
+            Equal(true, await RequestFieldSettingsService.ResetAsync(superAdmin, "field.age"));
             Equal(schemaBefore, (await LabRequestTests.ReadRowsAsync(connection, "SELECT type, name, sql FROM sqlite_master ORDER BY type, name;")).ToJsonString());
             Equal(entriesBefore, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM laboratoryrequest;")));
         });
@@ -261,9 +274,12 @@ public static class RequestFieldsWorkflowTests
             Check(details.Length <= 1000, "The audit line must fit the activity log column: " + details.Length);
             Check(details.Contains("more", StringComparison.Ordinal), "The rest of a long rename list is counted, not cut off silently.");
             Equal(RequestFieldCatalog.All.Count, (await RequestFieldSettingsService.ReadAsync(staff)).Count);
-            Equal(RequestFieldCatalog.All.Count, await RequestFieldSettingsService.ResetAllAsync(superAdmin),
-                "Resetting every field must remove the row of each renamed field.");
-            Equal(0, (await RequestFieldSettingsService.ReadAsync(staff)).Count);
+            var letterheadLines = RequestFieldCatalog.Set.InGroup(RequestFieldCatalog.LetterheadGroup).Count();
+            Equal(letterheadLines, await RequestFieldSettingsService.ResetLetterheadAsync(superAdmin),
+                "The letterhead reset must remove the row of each renamed line.");
+            Equal(RequestFieldCatalog.All.Count - letterheadLines, (await RequestFieldSettingsService.ReadAsync(staff)).Count,
+                "A rename outside the letterhead survives the reset of the lines the manager shows.");
+            await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
         await runner.RunAsync("Request fields: an audit line of one rename quotes what the field reads now", async () =>
@@ -279,7 +295,7 @@ public static class RequestFieldsWorkflowTests
                 SELECT Details FROM ActivityLog WHERE Action = 'PatientRequestFieldsUpdated' ORDER BY Id DESC LIMIT 1;
                 """)) ?? string.Empty;
             Check(details.Contains("designed wording", StringComparison.Ordinal), "A taken-back rename says the field prints as designed: " + details);
-            Equal(0, await RequestFieldSettingsService.ResetAllAsync(superAdmin));
+            Equal(0, await RequestFieldSettingsService.ResetLetterheadAsync(superAdmin));
             await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
