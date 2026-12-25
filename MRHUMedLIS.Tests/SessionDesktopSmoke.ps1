@@ -15,6 +15,11 @@ if ($PdfOutputDirectory) {
     if (!(Test-Path -LiteralPath $PdfOutputDirectory -PathType Container)) { throw 'PdfOutputDirectory must already exist.' }
     $PdfOutputDirectory = (Resolve-Path -LiteralPath $PdfOutputDirectory).Path
 }
+if ($Idle) {
+    # The ten-minute expiry needs two signed-in sessions, but only one app process may hold the workstation
+    # lease, so this case stays unreachable until it is reworked onto windows of a single instance.
+    throw 'The -Idle case still launches a second app process, which the workstation lease refuses. Rework it onto one instance first.'
+}
 foreach ($path in @($AppPath, $HarnessPath)) {
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Build the app and standalone SessionTests harness first. Missing: $path" }
 }
@@ -39,6 +44,7 @@ public static class SessionSmokeNative {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetWindow(System.IntPtr h, uint command);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr h, uint flags);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindow(System.IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true)] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] public static extern int DwmFlush();
@@ -61,7 +67,7 @@ $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
 $dataDirectory = Join-Path $tempRoot ('MRHUSession_' + $runId)
 $markerPath = Join-Path $dataDirectory '.session-smoke-owner'
 $ownedApps = [Collections.Generic.List[object]]::new()
-$process = $window = $secret = $lockProcess = $null
+$process = $window = $secret = $null
 $ownsDirectory = $false
 $accounts = @{}
 
@@ -247,19 +253,22 @@ function Post-Close {
     Assert ($handle -ne [IntPtr]::Zero -and [SessionSmokeNative]::IsWindow($handle) -and $ownerId -eq $process.Id) 'Refusing WM_CLOSE to an unrelated window.'
     Assert ([SessionSmokeNative]::PostMessage($handle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)) 'WM_CLOSE could not be posted.'
 }
-function Start-App {
+function Launch-App {
     Assert ($env:MRHUMEDLIS_DATA_DIRECTORY -ceq $dataDirectory -and $ownsDirectory) 'Isolated database environment was lost.'
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = $AppPath
     $start.WorkingDirectory = [IO.Path]::GetDirectoryName($AppPath)
     $start.UseShellExecute = $false
     $start.EnvironmentVariables['MRHUMEDLIS_DATA_DIRECTORY'] = $dataDirectory
-    $app = [Diagnostics.Process]::Start($start)
+    [Diagnostics.Process]::Start($start)
+}
+function Start-App {
+    $app = Launch-App
     $ownedApps.Add([pscustomobject]@{ Process=$app; Started=$app.StartTime.ToUniversalTime().Ticks })
     Use-Window 'LoginButton' $app
     $app
 }
-function Login($account, [switch]$Administrator, [switch]$ExpectBlocked) {
+function Login($account, [switch]$Administrator) {
     Use-Window 'LoginButton'
     [void](Wait-For { (Find-Id 'LoginButton').Current.IsEnabled } 'login ready')
     Set-Value (Find-Id 'UsernameInput') $account.Name
@@ -273,15 +282,6 @@ function Login($account, [switch]$Administrator, [switch]$ExpectBlocked) {
     Set-Value (Find-Id 'CaptchaInput') $captcha
     $captcha = $null
     Invoke-Id 'LoginButton'
-    if ($ExpectBlocked) {
-        [void](Wait-For { Find-Name 'Login Error' } 'duplicate session rejected')
-        $messages = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
-            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))
-        Assert (@($messages | Where-Object { $_.Current.Name -like '*already signed in to another app window*' }).Count -gt 0) 'Login was not rejected for session ownership.'
-        Invoke-Id 'CloseButton'
-        [void](Wait-For { (Find-Id 'LoginButton').Current.IsEnabled } 'blocked login ready')
-        return
-    }
     if ($Administrator) {
         Use-Window 'AdminSignOutButton'
         [void](Wait-For { $s = Find-Id 'AdminStatusText'; $s -and $s.Current.Name -eq 'Ready' -and (Find-Id 'AdminSignOutButton').Current.IsEnabled } 'administrator ready')
@@ -314,11 +314,19 @@ function Resume-Choice([ValidateSet('Resume entry', 'Start new entry', 'Sign out
         Use-Window 'LoginButton'
     } else {
         Invoke-Name $choice
-        [void](Wait-For { !(Find-Name 'Resume saved entry?') -and (Find-Id 'RequestEntryTab').Current.IsEnabled } 'resume choice finished')
+        [void](Wait-For {
+            if (Find-Name 'Resume saved entry?') { return $false }
+            # A resumed entry whose collected stamp was never edited asks for it again, exactly as a fresh
+            # laboratory choice does, and the page stays disabled while that window stands.
+            if (Find-Id 'ReceivedDetailsDateInput') { return $true }
+            $tab = Find-Id 'RequestEntryTab'
+            $null -ne $tab -and $tab.Current.IsEnabled
+        } 'resume choice finished')
         if ($choice -ceq 'Start new entry') {
             # A fresh start lands on the Laboratory Dashboard, so bring the request form back for the fixture.
             Show-RequestForm 'SubmitEntryButton'
         }
+        if (Find-Id 'ReceivedDetailsDateInput') { Expect-ReceivedDetails $choice }
         [void](Wait-For { (Find-Id 'SubmitEntryButton').Current.IsEnabled -and (Find-Id 'ClearEntryButton').Current.IsEnabled } 'request form ready' 30)
     }
 }
@@ -474,9 +482,16 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     Assert-GoldenDraft $golden
     Write-Output 'PASS Manual sign-out stores actual patient, editable combos, skin site and result input.'
 
-    # Exit from LOGIN, not from the entry form, then start a brand-new owned process.
+    # Exit from LOGIN, not from the entry form, then start a brand-new owned process. Closing the login page
+    # hides it so overdue monitoring keeps running, which the tray smoke covers through the tray Exit item, so
+    # this owned process is stopped here to free the workstation lease for the next launch.
+    $loginHandle = [IntPtr]$window.Current.NativeWindowHandle
     Post-Close
-    Assert ($manualApp.WaitForExit(15000)) 'Login window close did not exit the first app.'
+    [void](Wait-For { ![SessionSmokeNative]::IsWindowVisible($loginHandle) } 'login close hid the window')
+    $manualApp.Refresh()
+    Assert (!$manualApp.HasExited) 'Login close must hide the window to the tray with monitoring still running.'
+    $manualApp.Kill()
+    Assert ($manualApp.WaitForExit(15000)) 'First app did not stop after its login close hid the window.'
     $manualApp = Start-App
     Assert ((Draft-Payload $accounts.mls) -ceq $golden) 'Restart changed the persisted draft.'
     Login $accounts.other
@@ -502,41 +517,38 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     Assert-NoDraft $accounts.mls
     Write-Output 'PASS Secondary Start new entry deletes the database draft and resets the form.'
 
+    # Closing the page never discards it: the window hides with the process alive, a relaunch wakes it, and only
+    # sign out puts the entry in the database for the next login to resume.
     Type-Value (Find-Id 'PatientFirstNameInput') 'Native Close Draft'
     $entryHandle = [IntPtr]$window.Current.NativeWindowHandle
-    $lockProcess = Start-SqliteWriteLock
-    try {
-        Post-Close
-        [void](Wait-For {
-            Assert (!$lockProcess.HasExited) 'Write-lock fixture exited before close could await save.'
-            Assert (!(Window-With 'LoginButton')) 'Native close returned to login before the locked save completed.'
-            $button = Find-Id 'SignOutButton'
-            $button -and !$button.Current.IsEnabled
-        } 'native close pending its draft save' 8)
-        Assert ([SessionSmokeNative]::IsWindow($entryHandle)) 'Native close destroyed the entry before save completed.'
-        foreach ($id in 'SignOutButton','ClearEntryButton','SubmitEntryButton','FormScrollViewer') {
-            Assert (!(Find-Id $id).Current.IsEnabled) "Pending close left $id enabled."
-        }
-    } finally {
-        Stop-SqliteWriteLock $lockProcess
-        $lockProcess = $null
-    }
-    Use-Window 'LoginButton'
-    [void](Wait-For { ![SessionSmokeNative]::IsWindow($entryHandle) } 'entry closes after draft save')
-    Assert (@(App-Windows).Count -eq 1) 'Native close left duplicate windows.'
+    Post-Close
+    [void](Wait-For { $manualApp.Refresh(); !$manualApp.HasExited -and ![SessionSmokeNative]::IsWindowVisible($entryHandle) } 'native close hid the entry page')
+    Assert (!(Window-With 'LoginButton')) 'Hiding the entry page opened a login window of its own.'
+    $relaunch = Launch-App
+    if (!$relaunch.WaitForExit(30000)) { $relaunch.Kill(); throw 'Relaunch of the hidden page kept running instead of waking it.' }
+    Assert ($relaunch.ExitCode -eq 0) "Relaunch of the hidden page exited $($relaunch.ExitCode) instead of 0."
+    $relaunch.Dispose()
+    Use-Window 'SubmitEntryButton' $manualApp
+    Assert ([SessionSmokeNative]::IsWindowVisible($entryHandle)) 'Relaunch did not wake the hidden entry page.'
+    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Native Close Draft') 'Hiding the page discarded the typed name.'
+    Write-Output 'PASS Native close hides the entry page with its entry intact and a relaunch wakes that page.'
+    Sign-Out
     $closeDraft = Draft-Payload $accounts.mls
-    Assert ((ConvertFrom-Json $closeDraft).FirstName -ceq 'Native Close Draft') 'Native close lost the draft.'
+    Assert ((ConvertFrom-Json $closeDraft).FirstName -ceq 'Native Close Draft') 'Sign out after a closed page lost the draft.'
     Login $accounts.mls
     Resume-Choice 'Resume entry'
-    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Native Close Draft') 'Native-close draft did not resume.'
-    Write-Output 'PASS WM_CLOSE awaits the locked save, returns one login window, and draft resumes.'
+    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Native Close Draft') 'Closed-session draft did not resume.'
+    Write-Output 'PASS Entry closed to the tray then signed out resumes under the same name at the next login.'
 
-    $competingApp = Start-App
-    Login $accounts.mls -ExpectBlocked
-    Assert ((Draft-Payload $accounts.mls) -ceq $closeDraft) 'Blocked duplicate login changed the saved draft.'
-    Post-Close
-    Assert ($competingApp.WaitForExit(15000)) 'Blocked duplicate login app did not close.'
+    # The workstation lease belongs to the running process, so a relaunch hands off to it and quits rather than
+    # opening a second window over the signed-in account.
+    $relaunch = Launch-App
+    if (!$relaunch.WaitForExit(30000)) { $relaunch.Kill(); throw 'Relaunch kept running instead of handing off to the leased instance.' }
+    Assert ($relaunch.ExitCode -eq 0) "Relaunch exited $($relaunch.ExitCode) instead of 0 after handing off."
+    $relaunch.Dispose()
     Use-Window 'SubmitEntryButton' $manualApp
+    Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Native Close Draft') 'Hand-off discarded the signed-in entry.'
+    Assert ((Draft-Payload $accounts.mls) -ceq $closeDraft) 'Refused relaunch changed the saved draft.'
     Type-Value (Find-Id 'PatientFirstNameInput') 'Revoked Session Draft'
     $null = Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Inactive' WHERE Id=@id;" @{id=$accounts.mls.Id}
     Sign-Out
@@ -545,7 +557,7 @@ SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE
     Login $accounts.mls
     Resume-Choice 'Resume entry'
     Assert ((Get-Value (Find-Id 'PatientFirstNameInput')) -ceq 'Revoked Session Draft') 'Reactivated account did not recover its draft.'
-    Write-Output 'PASS Duplicate account login is blocked; deactivated session can sign out and preserve its draft.'
+    Write-Output 'PASS Relaunch hands off to the leased instance; deactivated session can sign out and preserve its draft.'
 
     Invoke-Id 'ClearEntryButton'
     [void](Wait-For { (Get-Value (Find-Id 'PatientFirstNameInput')) -ceq '' -and (Find-Id 'ClearEntryButton').Current.IsEnabled } 'clear finished')
@@ -637,8 +649,13 @@ VALUES(@entry,1,'','RIGHT EARLOBE','0','','','','','NEGATIVE FOR ACID FAST BACIL
         Sign-Out -Administrator
         Write-Output 'PASS Native PDF preview, full laboratory filename with/without middle initial, cancellation, duplicate protection, and export audits.'
     }
+    $loginHandle = [IntPtr]$window.Current.NativeWindowHandle
     Post-Close
-    Assert ($manualApp.WaitForExit(15000)) 'Manual test app did not exit from login.'
+    [void](Wait-For { ![SessionSmokeNative]::IsWindowVisible($loginHandle) } 'final login close hid the window')
+    $manualApp.Refresh()
+    Assert (!$manualApp.HasExited) 'The final login close must hide to the tray like every other one.'
+    $manualApp.Kill()
+    Assert ($manualApp.WaitForExit(15000)) 'Manual test app did not stop after its final login close hid the window.'
 
     if ($Idle) {
         $mlsApp = Start-App
@@ -710,9 +727,6 @@ VALUES(@entry,1,'','RIGHT EARLOBE','0','','','','','NEGATIVE FOR ACID FAST BACIL
     # Keep the isolated directory if any owned process cannot be stopped safely.
     $cleanupErrors = [Collections.Generic.List[string]]::new()
     try {
-        if ($lockProcess) {
-            try { Stop-SqliteWriteLock $lockProcess } catch { $cleanupErrors.Add($_.Exception.Message) }
-        }
         foreach ($owned in $ownedApps) {
             $app = $owned.Process
             try {
