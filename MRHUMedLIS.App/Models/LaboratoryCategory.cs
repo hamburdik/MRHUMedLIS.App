@@ -145,23 +145,28 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
 
     public ObservableCollection<LabTestRow> CreateRows()
     {
-        if (Code == "LABMAHP")
+        var rows = Code == "LABMAHP" ? MaternalHealthRows() : Fields.Select(CreateRow).ToList();
+        // Maternal health borrows the urinalysis rows, so the panel that hosts them rather than their source
+        // template decides how wide the stacked remarks boxes sit.
+        foreach (var row in rows) row.IsHalfWidthTable = HasTwoColumns;
+        return new ObservableCollection<LabTestRow>(rows);
+    }
+
+    private List<LabTestRow> MaternalHealthRows()
+    {
+        var rows = All.Single(category => category.Code == "LABHGB").CreateRows()
+            .Where(row => row.Test == "Hemoglobin").ToList();
+        // Historical maternal rows must not follow the revised entry-only serology panel.
+        rows.AddRange(new LabTestRow[]
         {
-            var rows = All.Single(category => category.Code == "LABHGB").CreateRows()
-                .Where(row => row.Test == "Hemoglobin").ToList();
-            // Historical maternal rows must not follow the revised entry-only serology panel.
-            rows.AddRange(new LabTestRow[]
-            {
-                new() { Test = "HBsAg (Hepatitis B Surface Antigen)", ResultChoices = LaboratoryReferenceData.SerologyResults },
-                new() { Test = "Blood Type", ResultChoices = LaboratoryReferenceData.BloodTypes },
-                new() { Test = "Rapid Syphilis Test", ResultChoices = LaboratoryReferenceData.SerologyResults }
-            });
-            rows.AddRange(All.Single(category => category.Code == "LABCLCH").CreateRows()
-                .Where(row => row.Test == "Random Blood Glucose"));
-            rows.AddRange(All.Single(category => category.Code == "LABURIA").CreateRows());
-            return new ObservableCollection<LabTestRow>(rows);
-        }
-        return new ObservableCollection<LabTestRow>(Fields.Select(CreateRow));
+            new() { Test = "HBsAg (Hepatitis B Surface Antigen)", ResultChoices = LaboratoryReferenceData.SerologyResults },
+            new() { Test = "Blood Type", ResultChoices = LaboratoryReferenceData.BloodTypes },
+            new() { Test = "Rapid Syphilis Test", ResultChoices = LaboratoryReferenceData.SerologyResults }
+        });
+        rows.AddRange(All.Single(category => category.Code == "LABCLCH").CreateRows()
+            .Where(row => row.Test == "Random Blood Glucose"));
+        rows.AddRange(All.Single(category => category.Code == "LABURIA").CreateRows());
+        return rows;
     }
 
     public static LabTestRow CreateAdditionalFecalSmearRow() => new()
@@ -201,6 +206,7 @@ public sealed record LaboratoryCategory(string Code, string Name, string Templat
             IsRemovableRow = Code == "LABSTOE" && field.Test == FecalOccultBloodTest,
             IsSkinSlitSmearSite = isSkinSlitSmearSite,
             IsUnitEditable = Code == "LABSTOE" && field.Unit == FecalSmearUnit,
+            IsRemarksStatement = IsRemarks(field.Test),
             ReferenceRange = string.Join("\n", references),
             MaleLimits = male is null && female is null ? common : Limits(male ?? string.Empty),
             FemaleLimits = male is null && female is null ? common : Limits(female ?? string.Empty),

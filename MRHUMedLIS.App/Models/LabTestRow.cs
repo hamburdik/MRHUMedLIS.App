@@ -50,7 +50,21 @@ public sealed class LabTestRow : INotifyPropertyChanged
     public bool HasAfbField { get; init; }
     public IReadOnlyList<string> DescriptionChoices { get; init; } = [];
     public IReadOnlyList<string> AfbFieldChoices { get; init; } = [];
-    public bool HasReferenceRangeColumn => !IsSkinSlitSmearSite;
+
+    // The closing remarks line carries no workbook reference range, so its two boxes stack down the row
+    // instead of spreading across the test/result/reference columns.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsRemarksStatement { get; init; }
+    public bool HasSideBySideColumns => !IsRemarksStatement;
+    public bool StacksResultBelowTest => IsRemarksStatement;
+    public bool HasReferenceRangeColumn => !IsSkinSlitSmearSite && !IsRemarksStatement;
+
+    // Half-width panels share the table with a second column, so their remarks boxes reach further out to
+    // stay about as wide as the boxes in a full-width panel.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsHalfWidthTable { get; set; }
+    public int RemarksBoxColumn => IsHalfWidthTable ? 1 : 3;
+    public int RemarksBoxColumnSpan => IsHalfWidthTable ? 8 : 4;
 
     private string _differentialTotal = string.Empty;
 

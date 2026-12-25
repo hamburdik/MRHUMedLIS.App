@@ -76,7 +76,9 @@ internal static class WorkbookModelTests
                     // Maternal health inherits the urinalysis rows, so its remarks line carries the same flag.
                     var expected = category.Code is "LABGRAM" or "LABCLCH" or "LABHEMA" or "LABHGB" or "LABURIA" or "LABMAHP" && row.Test == "REMARKS";
                     Equal(expected, row.IsBoldResult);
-                    Check(!System.Text.Json.JsonSerializer.Serialize(row).Contains("\"IsBoldResult\"", StringComparison.Ordinal), "Presentation flags must not change serialized results or submission hashes.");
+                    var serialized = System.Text.Json.JsonSerializer.Serialize(row);
+                    foreach (var flag in new[] { "IsBoldResult", "IsRemarksStatement", "IsHalfWidthTable" })
+                        Check(!serialized.Contains($"\"{flag}\"", StringComparison.Ordinal), "Presentation flags must not change serialized results or submission hashes.");
                 }
                 if (LaboratoryCategory.EntryOptions.Contains(category))
                 {
@@ -93,6 +95,14 @@ internal static class WorkbookModelTests
             {
                 var rows = category.CreateRows();
                 Check(LaboratoryCategory.IsRemarks(rows[^1].Test), $"{category.Code} must end with its remarks line.");
+                // The remarks line has no workbook reference range, so it drops out of the three-column layout.
+                var remarks = rows[^1];
+                Check(remarks is { IsRemarksStatement: true, HasSideBySideColumns: false, HasReferenceRangeColumn: false },
+                    $"{category.Code} remarks line must stack alone without reference limits.");
+                Check(remarks.IsHalfWidthTable == category.HasTwoColumns && remarks.RemarksBoxColumnSpan == (category.HasTwoColumns ? 8 : 4) &&
+                    remarks.RemarksBoxColumn * 2 + remarks.RemarksBoxColumnSpan == 10,
+                    $"{category.Code} remarks boxes must stay centered and widen only in a half-width table.");
+                Check(rows.Take(rows.Count - 1).All(row => !row.IsRemarksStatement), $"{category.Code} must flag only its remarks line.");
                 if (category.Code != "LABMAHP")
                     Check(category.Fields.Count(field => LaboratoryCategory.IsRemarks(field.Test)) == 1,
                         $"{category.Code} must carry exactly one remarks line.");
