@@ -6,7 +6,9 @@ param(
 # Drives the login page and the windows of this workstation on an isolated database. Laboratory staff read every
 # fixed wording as it was built and cannot reach a manager. The vendor super.admin account opens the wording card on
 # its own tab, above the Patient Laboratory Request card, and renames the login brand line, the application name of
-# every title bar, the header of the entry page and one window title. The same card gives the brand line and that
+# every title bar, the header of the entry page and the one window bar that header prints beside. The bars of the
+# other windows name the work in hand, so the card offers them no heading and no row and each window titles itself.
+# The same card gives the brand line and that
 # header a font, a size, a weight and a colour of the printed sheet, which the login page and the entry page then
 # print, while a window title is offered no typography at all, and the labels, buttons and tabs of the face are not
 # offered a row either. Reset All puts every name back and leaves both chosen typography rows standing, and each
@@ -84,9 +86,12 @@ $styledFont = 'Georgia'; $styledSize = '9.5'; $styledColour = 'Black'
 $styledRow = 'font=Georgia;size=9.5;bold=1;colour=#111111'
 $brandRow = 'First line of the clinic name'
 $roleRow = 'Laboratory entry header'
-# Wordings an earlier build offered for the standing controls of the face, which the manager no longer names.
-$retiredWordings = @('login.username', 'login.signIn', 'tab.laboratoryEntries', 'button.signOut', 'header.administrator')
-$retiredRows = @('Username label', 'Login button', 'Laboratory entries tab', 'Sign out button', 'Administrator header')
+# Wordings an earlier build offered for the standing controls of the face and for the bars of the other windows, which
+# the manager no longer names.
+$retiredWordings = @('login.username', 'login.signIn', 'tab.laboratoryEntries', 'button.signOut', 'header.administrator',
+    'title.login', 'title.dashboard', 'title.report')
+$retiredRows = @('Username label', 'Login button', 'Laboratory entries tab', 'Sign out button', 'Administrator header',
+    'Login window', 'Administrator window', 'Report preview window')
 
 function Assert([bool]$ok, [string]$message) { if (!$ok) { throw $message } }
 function Wait-For([scriptblock]$condition, [string]$description, [int]$seconds = 30, [int]$intervalMs = 100) {
@@ -547,22 +552,23 @@ SELECT changes();
     Assert ($heading -ne $null) 'The wording card has no heading of its own.'
     Show-Control $heading
     Assert ($heading.Current.BoundingRectangle.Height -gt 0) 'The heading of the wording card never comes into view.'
-    Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and title bar of the laboratory entry page') -and (Find-Name 'Window titles')) `
-        'The wording card is missing one of its three groups.'
-    # Both halves of the title bar of the entry window stand under the header of that page, before the other titles.
+    Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and title bar of the laboratory entry page')) `
+        'The wording card is missing one of its two groups.'
+    Assert (!(Find-Name 'Window titles')) 'The card still offers the bars of windows that title themselves.'
+    # Both halves of the title bar of the entry window stand under the header of that page, and the card ends there.
     $rows = Row-Order @('AppWording_login_brandFirst', 'AppWording_header_entryRole', 'AppWording_title_entry', 'AppWording_app_name', 'AppWording_title_login')
     Assert ($rows['AppWording_header_entryRole'] -gt $rows['AppWording_login_brandFirst'] -and
         $rows['AppWording_title_entry'] -gt $rows['AppWording_header_entryRole'] -and
         $rows['AppWording_app_name'] -gt $rows['AppWording_title_entry'] -and
-        $rows['AppWording_title_login'] -gt $rows['AppWording_app_name']) `
+        $rows['AppWording_title_login'] -lt 0) `
         "The title bar wordings of the entry window do not print under its header: $($rows['AppWording_header_entryRole']) $($rows['AppWording_title_entry']) $($rows['AppWording_app_name']) $($rows['AppWording_title_login'])"
     # The standing controls of the face are not wordings the vendor may rename, so the card offers them no row at all.
     foreach ($retired in $retiredWordings) {
-        Assert (!(Find-Id ('AppWording_' + ($retired -replace '\.', '_')))) "The manager renames a standing control: $retired"
-        Assert (!(Find-Id ('AppWordingStyle_' + ($retired -replace '\.', '_')))) "The manager restyles a standing control: $retired"
+        Assert (!(Find-Id ('AppWording_' + ($retired -replace '\.', '_')))) "The manager renames a wording the face no longer offers: $retired"
+        Assert (!(Find-Id ('AppWordingStyle_' + ($retired -replace '\.', '_')))) "The manager restyles a wording the face no longer offers: $retired"
     }
     foreach ($row in $retiredRows) {
-        Assert (!(Find-NameLike ($row + '*'))) "The manager still names a standing control: $row"
+        Assert (!(Find-NameLike ($row + '*'))) "The manager still names a wording the face no longer offers: $row"
     }
     Assert ((Get-AppWording $appNameKey) -ceq $designedApp) 'The manager does not start from the name the application was built with.'
     Assert ((Get-AppWording $brandKey) -ceq $designedBrand) 'A login wording is missing from the manager.'
@@ -777,7 +783,8 @@ SELECT changes();
     Set-AppWording $roleKey $renamedRole
     [void](Wait-For { (Find-Id 'AppWordingGroupSave_brand').Current.IsEnabled } 'the login page save to wake' 20)
     Assert ((Find-Id 'AppWordingGroupSave_header').Current.IsEnabled) 'The section of a staged wording does not offer its save.'
-    Assert (!(Find-Id 'AppWordingGroupSave_title').Current.IsEnabled) 'A section nobody typed in offers its save.'
+    Assert (!(Find-Id 'AppWordingGroupSave_title') -and !(Find-Id 'AppWordingGroupReset_title')) `
+        'The card still offers a section for the window bars that title themselves.'
     Invoke-Id 'AppWordingGroupSave_brand'
     $savedBrand = Wait-AppStatus 'Login page: One wording was saved*' 'the login page to report its own save'
     Assert ($savedBrand -clike 'Login page:*') "The section notice does not say which section it saved: $savedBrand"

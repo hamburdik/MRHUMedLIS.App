@@ -27,7 +27,7 @@ public sealed partial class AdministratorWindow : Window
     public AdministratorWindow(User user)
     {
         InitializeComponent();
-        WindowBranding.Apply(this, "dashboard");
+        WindowBranding.Apply(this, "Dashboard");
         _actor = user;
         // The dashboard names this clinic in its identity line, so a workstation that renamed the application reads
         // its own name the moment an administrator opens it. The standing controls of the page print the text the

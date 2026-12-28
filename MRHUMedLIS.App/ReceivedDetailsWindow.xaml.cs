@@ -24,7 +24,7 @@ public sealed partial class ReceivedDetailsWindow : Window
         DateTimeOffset? date, TimeSpan time)
     {
         InitializeComponent();
-        WindowBranding.Apply(this, "requestDetails");
+        WindowBranding.Apply(this, "Date and Time Collected");
         ReceivedDetailsBandText.Text = bandText;
         ReceivedDetailsDateInput.Header = fieldHeader;
         ReceivedDetailsNoteText.Text = noteText;

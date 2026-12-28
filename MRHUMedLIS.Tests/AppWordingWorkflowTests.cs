@@ -26,6 +26,18 @@ public static class AppWordingWorkflowTests
     ];
 
     /// <summary>
+    /// Wordings an earlier build offered for the title bar of every window, which the manager no longer renames. A bar
+    /// that names the work in hand says nothing about the clinic, so each window prints the text it was built for and
+    /// only the laboratory entry bar, which sits beside the header the vendor does rename, stays a wording. A
+    /// workstation that renamed one of these keeps its settings row, which the read must ignore.
+    /// </summary>
+    private static readonly string[] RetiredTitleWordings =
+    [
+        "title.login", "title.dashboard", "title.register", "title.report", "title.license", "title.requestDetails",
+        "title.session"
+    ];
+
+    /// <summary>
     /// Runs one case against the database rather than the window cache: this suite stores settings rows with raw SQL,
     /// which the rows a previous case left cached cannot know about.
     /// </summary>
@@ -69,7 +81,7 @@ public static class AppWordingWorkflowTests
 
         await Case(runner, "App wording: the catalog names every wording of the face once", () =>
         {
-            Check(AppWordingCatalog.All.Count >= 11, "The catalog must reach the clinic name, the entry header and the title bars.");
+            Check(AppWordingCatalog.All.Count >= 5, "The catalog must reach the clinic name, the entry header and its title bar.");
             Equal(AppWordingCatalog.All.Count, AppWordingCatalog.All.Select(wording => wording.Key).Distinct(StringComparer.Ordinal).Count(),
                 "Two wordings cannot share one key.");
             Equal(AppWordingCatalog.All.Count, AppWordingCatalog.Groups.Sum(group => AppWordingCatalog.InGroup(group.Key).Count()),
@@ -99,20 +111,18 @@ public static class AppWordingWorkflowTests
                 Check(AppWordingCatalog.Validate(key, "Anything") is not null, $"{key} cannot be renamed any more.");
                 Check(AppWordingCatalog.Set.ValidateStyleKey(key) is not null, $"{key} cannot be restyled any more.");
             }
+            foreach (var key in RetiredTitleWordings)
+            {
+                Check(AppWordingCatalog.Find(key) is null, $"{key} titles a window that names its own work, so the manager must not print it.");
+                Check(AppWordingCatalog.Validate(key, "Anything") is not null, $"{key} cannot be renamed any more.");
+                Check(AppWordingCatalog.Set.ValidateStyleKey(key) is not null, $"{key} cannot be restyled any more.");
+            }
         });
 
-        await Case(runner, "App wording: every window the application brands has a title wording", () =>
+        await Case(runner, "App wording: the entry bar is the one title the vendor renames", () =>
         {
             var none = new Dictionary<string, string>(StringComparer.Ordinal);
-            Equal("Login", AppWordingCatalog.ModuleTitle("login", none));
-            Equal("Laboratory Entry", AppWordingCatalog.ModuleTitle("entry", none));
-            Equal("Dashboard", AppWordingCatalog.ModuleTitle("dashboard", none));
-            Equal("Create Account", AppWordingCatalog.ModuleTitle("register", none));
-            Equal("PDF Preview", AppWordingCatalog.ModuleTitle("report", none));
-            Equal("License Activation", AppWordingCatalog.ModuleTitle("license", none));
-            Equal("Session expired; finishing sign-out", AppWordingCatalog.ModuleTitle("session", none));
-            Equal("Somewhere New", AppWordingCatalog.ModuleTitle("Somewhere New", none),
-                "A window nobody catalogued still prints the text it was handed.");
+            Equal("Laboratory Entry", AppWordingCatalog.Effective("title.entry", none));
             // The entry window is renamed beside the header it prints above, not among the other title bars.
             Equal(AppWordingCatalog.HeaderGroup, AppWordingCatalog.Find("title.entry")!.Group,
                 "The laboratory entry title bar belongs with the header of that page.");
@@ -122,15 +132,14 @@ public static class AppWordingWorkflowTests
                 "The application name is renamed beside the title bar it prints in.");
             Check(AppWordingCatalog.IsStyleable(AppWordingCatalog.ApplicationNameKey),
                 "The application name prints as text the application owns, so it is restyled too.");
-            Check(AppWordingCatalog.InGroup(AppWordingCatalog.TitleGroup).All(field => !field.Styleable),
-                "The remaining group holds only native title bars, which no chosen typography can reach.");
+            Check(AppWordingCatalog.Groups.Count == 2, "The card holds a heading nobody may rename: " +
+                string.Join(", ", AppWordingCatalog.Groups.Select(group => group.Title)));
             var stored = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [AppWordingCatalog.ApplicationNameKey] = "RHU Laboratory",
                 ["title.entry"] = "Encoding Room"
             };
-            Equal("Encoding Room", AppWordingCatalog.ModuleTitle("entry", stored));
-            Equal("Login", AppWordingCatalog.ModuleTitle("login", stored), "A renamed module leaves the others standing.");
+            Equal("Encoding Room", AppWordingCatalog.Effective("title.entry", stored));
             Equal("RHU Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, stored));
         });
 
@@ -180,8 +189,7 @@ public static class AppWordingWorkflowTests
             var quiet = await AppWordingSettingsService.ReadWorkstationAsync();
             Equal(4, quiet.Count);
             Equal("RHU Clinical Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, quiet));
-            Equal("Request Encoding", AppWordingCatalog.ModuleTitle("entry", quiet));
-            Equal("Login", AppWordingCatalog.ModuleTitle("login", quiet), "A window that was not renamed keeps its own wording.");
+            Equal("Request Encoding", AppWordingCatalog.Effective("title.entry", quiet));
             Equal("Laboratory Staff", AppWordingCatalog.Effective("header.entryRole", await AppWordingSettingsService.ReadAsync(staff)));
             var setting = await ScalarAsync(connection, "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = @key;",
                 ("@key", AppWordingSettingsService.SettingKey(AppWordingCatalog.ApplicationNameKey)));
@@ -240,7 +248,7 @@ public static class AppWordingWorkflowTests
             Equal(true, await AppWordingSettingsService.ResetAsync(superAdmin, "title.entry"));
             var quiet = await AppWordingSettingsService.ReadWorkstationAsync();
             Equal(3, quiet.Count);
-            Equal("Laboratory Entry", AppWordingCatalog.ModuleTitle("entry", quiet));
+            Equal("Laboratory Entry", AppWordingCatalog.Effective("title.entry", quiet));
             Equal("RHU Clinical Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, quiet));
             Equal(false, await AppWordingSettingsService.ResetAsync(superAdmin, "title.entry"), "Resetting a wording that stands as designed removes nothing.");
             Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
@@ -281,7 +289,7 @@ public static class AppWordingWorkflowTests
                 ["login.brandFirst"] = "Bato",
                 ["login.brandSecond"] = "RHU Bato",
                 [AppWordingCatalog.ApplicationNameKey] = "Bato Town Laboratory",
-                ["title.login"] = "Sign In"
+                ["title.entry"] = "Encoding Desk"
             }));
             var auditBefore = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
             Equal(2, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.BrandGroup),
@@ -291,7 +299,7 @@ public static class AppWordingWorkflowTests
             Equal("Malungon", AppWordingCatalog.Effective("login.brandFirst", quiet),
                 "A reset section did not fall back to the wording the application was built with.");
             Equal("Bato Town Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, quiet));
-            Equal("Sign In", AppWordingCatalog.ModuleTitle("login", quiet));
+            Equal("Encoding Desk", AppWordingCatalog.Effective("title.entry", quiet));
             Equal(0L, Convert.ToInt64(await ScalarAsync(connection, """
                 SELECT COUNT(*) FROM ApplicationSettings
                 WHERE SettingKey IN ('application_wording.login.brandFirst', 'application_wording.login.brandSecond');
@@ -317,7 +325,7 @@ public static class AppWordingWorkflowTests
             {
                 ["app.name"] = "Barangay Laboratory",
                 ["login.brandFirst"] = "Malungon Town",
-                ["title.report"] = "Report Sheet"
+                ["title.entry"] = "Report Sheet"
             }));
             Equal(0L, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM laboratoryrequest;")),
                 "Renaming a window wrote a laboratory record.");
@@ -338,7 +346,11 @@ public static class AppWordingWorkflowTests
                 SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingsUpdated' ORDER BY Id DESC LIMIT 1;
                 """)) ?? string.Empty;
             Check(details.Length <= 1000, $"One rename of the whole face must fit the activity log column: {details.Length} characters");
-            Check(details.EndsWith(" more", StringComparison.Ordinal), "The audit line counts the wordings it could not name.");
+            // A face small enough to name whole is named whole; a longer one is counted at the end of the line.
+            var parts = details.Split("; ", StringSplitOptions.None);
+            var counted = parts[^1].EndsWith(" more", StringComparison.Ordinal);
+            Equal(AppWordingCatalog.All.Count, counted ? parts.Length - 1 : parts.Length,
+                "The audit line must name every wording it saved, or count the ones it had to leave out.");
             var rows = await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};");
             Equal(AppWordingCatalog.All.Count, Convert.ToInt32(rows));
             Equal(AppWordingCatalog.All.Count, await AppWordingSettingsService.ResetAllAsync(superAdmin),
@@ -449,13 +461,17 @@ public static class AppWordingWorkflowTests
                     AppWordingSettingsService.SaveStyleAsync(superAdmin, "app.name", style));
                 Check(error.Message.Length > 0, $"A refusal must say why {why} cannot print.");
             }
-            foreach (var key in new[] { "title.entry", "title.dashboard", "title.license" })
+            Check(!AppWordingCatalog.IsStyleable("title.entry"), "title.entry prints where the chosen typography cannot reach.");
+            var bar = await RejectAsync<InvalidOperationException>(() =>
+                AppWordingSettingsService.SaveStyleAsync(superAdmin, "title.entry", new ReportFieldStyle { FontFamily = "Georgia" }));
+            Check(bar.Message.Contains("prints where the typeface", StringComparison.Ordinal),
+                    $"A refusal must name the text that cannot be restyled: {bar.Message}");
+            foreach (var key in RetiredTitleWordings)
             {
-                Check(!AppWordingCatalog.IsStyleable(key), $"{key} prints where the chosen typography cannot reach.");
-                var error = await RejectAsync<InvalidOperationException>(() =>
+                var retired = await RejectAsync<InvalidOperationException>(() =>
                     AppWordingSettingsService.SaveStyleAsync(superAdmin, key, new ReportFieldStyle { FontFamily = "Georgia" }));
-                Check(error.Message.Contains("prints where the typeface", StringComparison.Ordinal),
-                        $"A refusal must name the text that cannot be restyled: {error.Message}");
+                Check(retired.Message.Contains("application wording", StringComparison.Ordinal),
+                        $"A title that left the catalog is refused as a wording the face does not print: {retired.Message}");
             }
             var unknown = await RejectAsync<InvalidOperationException>(() =>
                 AppWordingSettingsService.SaveStyleAsync(superAdmin, "login.nope", new ReportFieldStyle { FontFamily = "Georgia" }));
@@ -560,11 +576,11 @@ public static class AppWordingWorkflowTests
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
         });
 
-        await Case(runner, "App wording: a row for a control the catalog no longer names is ignored", async () =>
+        await Case(runner, "App wording: a row for a wording the catalog no longer names is ignored", async () =>
         {
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
-            foreach (var key in new[] { "login.signIn", "button.signOut", "header.administrator" })
+            foreach (var key in new[] { "login.signIn", "button.signOut", "header.administrator", "title.login" })
             {
                 await ExecuteAsync(connection, """
                     INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, @value)
@@ -580,13 +596,16 @@ public static class AppWordingWorkflowTests
             Equal(0, (await AppWordingSettingsService.ReadAsync(staff)).Count);
             Equal(0, AppWordingSettingsService.ReadStylesForWindow().Count,
                 "A leftover typography for text the manager no longer offers cannot reach a window.");
-            Equal(3L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")),
+            Equal(4L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")),
                 "Ignoring a leftover row is not removing one.");
-            Equal(3L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};")));
+            Equal(4L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {stylePrefixFilter};")));
             // The manager cannot stage one of these keys either, so a rename of the face cannot revive a retired row.
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveAsync(superAdmin,
                 new Dictionary<string, string?> { ["login.signIn"] = "ENTER" }));
+            await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveAsync(superAdmin,
+                new Dictionary<string, string?> { ["title.login"] = "Sign In" }));
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetAsync(superAdmin, "login.signIn"));
+            await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetAsync(superAdmin, "title.login"));
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveStyleAsync(superAdmin,
                 "button.signOut", new ReportFieldStyle { FontFamily = "Verdana" }));
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");

@@ -2,11 +2,12 @@ namespace MRHUMedLIS.App.Models;
 
 /// <summary>
 /// Every fixed wording outside the request form that names this clinic to its staff: the clinic name on the login
-/// page, the header of the laboratory entry page, and the name and module every window title bar prints. These are the
-/// wordings an operator reads before any request exists, so they are stored apart from the Patient Laboratory Request
-/// page and read without a signed in account. The standing controls of the face — an input label, a button, a tab, a
-/// link — are deliberately not here: they print the text the application ships with. A module that the application
-/// never brands still prints the text it was handed, so a new window is never titled with a key nobody catalogued.
+/// page, and the header of the laboratory entry page with the name and the title bar that header prints beside. These
+/// are the wordings an operator reads before any request exists, so they are stored apart from the Patient Laboratory
+/// Request page and read without a signed in account. The standing controls of the face — an input label, a button, a
+/// tab, a link — are deliberately not here: they print the text the application ships with. So are the title bars of
+/// the other windows, which name the work in hand rather than the clinic, so each of those windows hands its own text
+/// to the bar and a new window is titled without anything being catalogued first.
 /// </summary>
 public static class AppWordingCatalog
 {
@@ -24,15 +25,13 @@ public static class AppWordingCatalog
 
     public const string BrandGroup = "brand";
     public const string HeaderGroup = "header";
-    public const string TitleGroup = "title";
 
     public const string ApplicationNameKey = "app.name";
 
     public static readonly IReadOnlyList<(string Key, string Title)> Groups =
     ((string Key, string Title)[])[
         (BrandGroup, "Login page"),
-        (HeaderGroup, "Top header and title bar of the laboratory entry page"),
-        (TitleGroup, "Window titles")
+        (HeaderGroup, "Top header and title bar of the laboratory entry page")
     ];
 
     public static readonly IReadOnlyList<WordingDescriptor> All =
@@ -44,15 +43,7 @@ public static class AppWordingCatalog
         // reads the bar the way the operator will. The bar itself prints in Windows' own text, so the module wording
         // is renamed here but never restyled, while the application name is restyled wherever it prints as text.
         new("title.entry", HeaderGroup, "Title bar of the laboratory entry window", "Laboratory Entry", Styleable: false),
-        new(ApplicationNameKey, HeaderGroup, "Application name", "Malungon RHU Clinical Laboratory"),
-        // A native title bar prints in Windows' own text, so these wordings are renamed but never restyled.
-        new("title.login", TitleGroup, "Login window", "Login", Styleable: false),
-        new("title.dashboard", TitleGroup, "Administrator window", "Dashboard", Styleable: false),
-        new("title.register", TitleGroup, "Create account window", "Create Account", Styleable: false),
-        new("title.report", TitleGroup, "Report preview window", "PDF Preview", Styleable: false),
-        new("title.license", TitleGroup, "License activation window", "License Activation", Styleable: false),
-        new("title.requestDetails", TitleGroup, "Date and time collected window", "Date and Time Collected", Styleable: false),
-        new("title.session", TitleGroup, "Session expired window", "Session expired; finishing sign-out", Styleable: false)
+        new(ApplicationNameKey, HeaderGroup, "Application name", "Malungon RHU Clinical Laboratory")
     ];
 
     /// <summary>The application wordings as the shared wording engine sees them: their own namespace and length limit.</summary>
@@ -79,14 +70,4 @@ public static class AppWordingCatalog
     public static string Normalize(string? value) => WordingSet.Normalize(value);
 
     public static string? Validate(string key, string? value) => Set.Validate(key, value);
-
-    /// <summary>
-    /// What a window title bar prints after the application name: the stored module wording, the designed one, or the
-    /// text the caller handed when no wording was catalogued for that window.
-    /// </summary>
-    public static string ModuleTitle(string module, IReadOnlyDictionary<string, string> stored)
-    {
-        var key = "title." + module;
-        return Find(key) is null ? module : Effective(key, stored);
-    }
 }

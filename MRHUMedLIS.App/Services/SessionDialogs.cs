@@ -30,7 +30,7 @@ public static class SessionDialogs
             }
         }
         root.Visibility = Visibility.Collapsed;
-        window.AppWindow.Title = WindowBranding.Title("session", AppWordingSettingsService.ReadForWindow());
+        window.AppWindow.Title = WindowBranding.Title("Session expired; finishing sign-out", AppWordingSettingsService.ReadForWindow());
     }
 
     private static void HideDialogs(DependencyObject element)

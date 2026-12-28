@@ -48,7 +48,7 @@ public sealed partial class LabEntryWindow : Window
     public LabEntryWindow(User user)
     {
         InitializeComponent();
-        WindowBranding.Apply(this, "entry");
+        WindowBranding.ApplyEntry(this);
         _user = user;
         _userId = user.Id;
         AdministrationButton.Visibility = user.RoleName == AccountRoles.Superuser ? Visibility.Visible : Visibility.Collapsed;

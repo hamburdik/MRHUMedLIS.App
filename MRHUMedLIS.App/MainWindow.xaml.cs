@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         AccountSession.End();
-        WindowBranding.Apply(this, "login");
+        WindowBranding.Apply(this, "Login");
         ApplyLoginWording(AppWordingSettingsService.ReadForWindow(), AppWordingSettingsService.ReadStylesForWindow());
         // The clinic's own seal and logo stand on the login page too, although nobody has signed in to read them.
         _ = ApplyLoginLogosAsync();
@@ -89,7 +89,7 @@ public sealed partial class MainWindow : Window
     private void RefreshLoginWording()
     {
         var stored = AppWordingSettingsService.ReadForWindow();
-        AppWindow.Title = WindowBranding.Title("login", stored);
+        AppWindow.Title = WindowBranding.Title("Login", stored);
         ApplyLoginWording(stored, AppWordingSettingsService.ReadStylesForWindow());
     }
 
