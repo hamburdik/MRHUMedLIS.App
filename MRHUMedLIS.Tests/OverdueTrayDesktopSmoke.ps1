@@ -1,8 +1,8 @@
 param(
     [string]$AppPath = (Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe')
 )
-# Overdue tray smoke. Creates one fixture account and two fixture requests, and stops only the process it
-# starts. The fixture password and the alerted-entry ledger are restored, never printed.
+# Overdue tray smoke. Creates one fixture account and two fixture requests on a disposable database of its own, and
+# stops only the process it starts. The workstation keeps its records; the fixture password is never printed.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
@@ -53,6 +53,9 @@ $entries = @()
 $startedAt = Get-Date
 $process = $null
 $failures = [Collections.Generic.List[string]]::new()
+$originalDirectory = $env:MRHUMEDLIS_DATA_DIRECTORY
+$dataDirectory = Join-Path ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')) ('MRHUTray_' + [Guid]::NewGuid().ToString('N'))
+$ownsDirectory = $false
 $script:window = $null
 $script:windowHandle = [IntPtr]::Zero
 
@@ -216,6 +219,17 @@ function Capture-NotificationArea([string]$path) {
 }
 
 try {
+    # The monitor this smoke watches counts the requests of whichever database the workstation opens, so the run keeps
+    # its own: the fixture accounts, their overdue entries, the alert banners and the alerted-entry ledger all sit in a
+    # throwaway database that leaves with the run instead of settling in the clinic records.
+    if (Test-Path -LiteralPath $dataDirectory) { throw 'Unique temporary directory already exists.' }
+    [void][IO.Directory]::CreateDirectory($dataDirectory)
+    $ownsDirectory = $true
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $dataDirectory
+    $secret = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
+    $databasePath = [IO.Path]::GetFullPath((Invoke-SqliteScalar "SELECT file FROM pragma_database_list WHERE name='main';"))
+    if ([IO.Path]::GetDirectoryName($databasePath) -ine $dataDirectory) { throw 'Harness did not use the isolated database.' }
     $ledgerBefore = Invoke-SqliteScalar "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey='LaboratoryOverdueAlertedEntries';"
     $id = Invoke-SqliteScalar @'
 INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus)
@@ -411,6 +425,10 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     [void]$process.WaitForExit(20000)
     $process.Refresh()
     Check $process.HasExited 'Exit from the tray stops the background monitor and the process'
+    # The manual sign out above already wrote the one logout for this account, and the window that carried it is
+    # retired, so an exit from the login page has no session left to record.
+    Check ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@id AND Action='Logout';" @{id=$users.super.Id}) -eq 1) `
+        'exiting at the login page records no second logout for the signed out account'
     $script:process = $null
 }
 finally {
@@ -447,6 +465,13 @@ DELETE FROM Users WHERE Id=@id AND Username=@name;
 COMMIT;
 '@ @{id=$user.Id; name=$user.Name})
     }
+    if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) {
+        # The accounts, requests, audit rows and the alerted-entry ledger leave with the database file and its key.
+        Remove-Item -LiteralPath $dataDirectory -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $dataDirectory) { Write-Output "CLEANUP_INCOMPLETE $dataDirectory" }
+        else { Write-Output 'CLEANUP isolated database and its protected key removed' }
+    }
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $originalDirectory
 }
 if ($failures.Count) { throw "$($failures.Count) overdue tray assertion(s) failed: $($failures -join '; ')" }
-Write-Output 'PASS overdue tray desktop smoke; fixture account, requests and ledger restored.'
+Write-Output 'PASS overdue tray desktop smoke; fixture account, requests and ledger left with the run database.'

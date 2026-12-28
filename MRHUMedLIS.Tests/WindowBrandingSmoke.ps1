@@ -5,7 +5,9 @@ param(
 # Tests real HWND titles, WM_GETICON and executable resources. Only this run's process and exact-ID fixtures are changed.
 # The titles are the ones the application was built with, so the run opens a disposable database of its own instead of
 # the workstation's: a clinic that renamed its own name on the vendor card would otherwise fail every title assertion,
-# and no row of the workstation database is read or written by this script.
+# and no row of the workstation database is read or written by this script. The cases that close the login page expect
+# what the workstation does with it today: the page hides while the process keeps its monitor alive, and a relaunch
+# finds that same page again instead of opening a second session.
 $ErrorActionPreference = 'Stop'
 if (!$AppPath) { $AppPath = Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe' }
 $AppPath = [IO.Path]::GetFullPath($AppPath)
@@ -22,6 +24,7 @@ using System.Security.Cryptography;
 using System.Text;
 public static class BrandingNative {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder text, int count);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int index);
@@ -68,6 +71,7 @@ $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
 $dataDirectory = Join-Path $tempRoot ('MRHUBranding_' + $runId)
 $ownsDirectory = $false
 $runStarted = $null
+$registerHandle = [IntPtr]::Zero
 function Invoke-OwnedSql([string]$Sql, $parameters = @{}) {
     # Every row this run reads or writes belongs to its own database; the workstation's must stay untouched.
     if (!$ownsDirectory -or $env:MRHUMEDLIS_DATA_DIRECTORY -cne $dataDirectory) {
@@ -137,6 +141,33 @@ function Check-Window($module) {
         }
     }
 }
+function Try-Wait([scriptblock]$condition, [int]$seconds = 15) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (& $condition) { return $true }
+        if ($timer.Elapsed.TotalSeconds -lt $seconds) { Start-Sleep -Milliseconds 200 }
+    } while ($timer.Elapsed.TotalSeconds -lt $seconds)
+    $false
+}
+# Closing the login page hides it, because the overdue monitor of a workstation keeps running with no window open, so
+# the way back is the relaunch an operator reaches for: it finds the window that is already there instead of signing
+# in a second time. The bar of the woken page is checked again, because a page that stayed in memory has to print the
+# name of this workstation as freshly as one that was opened anew.
+function Close-Login-And-Wake([IntPtr]$handle) {
+    [void][BrandingNative]::SendMessage($handle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
+    $hid = Try-Wait { !$process.HasExited -and [BrandingNative]::IsWindow($handle) -and ![BrandingNative]::IsWindowVisible($handle) } 20
+    Check $hid 'closing the login window hides it with the process alive'
+    if (!$hid) { return }
+    $second = Start-Process -FilePath $AppPath -PassThru
+    try {
+        [void](Try-Wait { $second.HasExited } 30)
+        Use-Window 'LoginButton'; Check-Window 'Login'
+    } finally {
+        # Only the instance this function started, and only while it is still holding the lease it never won.
+        if (!$second.HasExited) { Stop-Process -Id $second.Id; $second.WaitForExit() }
+        Write-Output "CLEANUP wake instance $($second.Id) exited"
+    }
+}
 try {
     $appName = [IO.Path]::GetFileNameWithoutExtension($AppPath)
     if (Get-Process -Name $appName -ErrorAction SilentlyContinue) {
@@ -175,18 +206,17 @@ try {
         Check ($left.Height -gt 0 -and [Math]::Abs($left.Height - $right.Height) -le 1 -and [Math]::Abs($left.Y - $right.Y) -le 1) 'rendered login logos have equal heights and vertical alignment'
     }
     if ($Case -eq 'LoginClose') {
-        [void][BrandingNative]::SendMessage([IntPtr]$window.Current.NativeWindowHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
-        Check ($process.WaitForExit(5000)) 'closing the login window exits the process instead of hiding it'
+        Close-Login-And-Wake ([IntPtr]$window.Current.NativeWindowHandle)
         if ($failures.Count) { throw "$($failures.Count) native branding assertion(s) failed." }
         return
     }
     Invoke-Id 'CreateAccountLink'
-    Use-Window 'RegisterButton'; Check-Window 'Create Account'
+    Use-Window 'RegisterButton'; $registerHandle = [IntPtr]$window.Current.NativeWindowHandle; Check-Window 'Create Account'
     if ($Case -eq 'LoginRegistration') {
         [void](Wait-For { (Find-Id 'RoleInput').Current.IsEnabled } 'registration roles available')
         Invoke-Id 'CancelButton'; Use-Window 'LoginButton'
-        [void][BrandingNative]::SendMessage([IntPtr]$window.Current.NativeWindowHandle, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)
-        Check ($process.WaitForExit(5000)) 'closing login after registration navigation leaves no hidden windows'
+        Check (Try-Wait { ![BrandingNative]::IsWindow($registerHandle) } 20) 'the cancelled registration window is destroyed, not parked'
+        Close-Login-And-Wake ([IntPtr]$window.Current.NativeWindowHandle)
     }
     if ($Case -eq 'All') {
         $roles = (Find-Id 'RoleInput').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)

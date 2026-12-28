@@ -29,6 +29,17 @@ $process = $null
 $fixturePdfs = [Collections.Generic.List[string]]::new()
 $fixtureFolders = @()
 $exitFailure = $null
+$originalDirectory = $env:MRHUMEDLIS_DATA_DIRECTORY
+$dataDirectory = Join-Path ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')) ('MRHUAdminWorkflow_' + [Guid]::NewGuid().ToString('N'))
+$ownsDirectory = $false
+function Invoke-OwnedSql([string]$Sql, $parameters = @{}) {
+    # Every row this run reads or writes, the vendor password hash included, belongs to its own database. The guard is
+    # what keeps a run that lost its directory from changing the account the workstation signs in with.
+    if (!$ownsDirectory -or $env:MRHUMEDLIS_DATA_DIRECTORY -cne $dataDirectory) {
+        throw 'Refusing SQL outside this run''s disposable database.'
+    }
+    Invoke-SqliteScalar $Sql $parameters
+}
 function Wait-For([scriptblock]$condition, [string]$description = 'desktop state', [int]$seconds = 30) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do { $result = & $condition } while (!$result -and $timer.Elapsed.TotalSeconds -lt $seconds)
@@ -330,7 +341,7 @@ function Entries-Ready {
     [void](Wait-For { $s=Find-Id 'EntriesStatusText'; $s -and $s.Current.Name -eq 'Ready' } 'laboratory entries action completion')
 }
 function Get-Released($id) {
-    Invoke-SqliteScalar "SELECT COALESCE(strftime('%Y-%m-%dT%H:%M:%S',DateTimeReleased),'NULL') FROM laboratoryrequest WHERE EntryId=@id" @{id=$id}
+    Invoke-OwnedSql "SELECT COALESCE(strftime('%Y-%m-%dT%H:%M:%S',DateTimeReleased),'NULL') FROM laboratoryrequest WHERE EntryId=@id" @{id=$id}
 }
 function Get-PatientIdPattern($code) { "^MRHU-$code-[0-9A-Z]{6,}$" }
 function Assert-PatientIdShape($patientId, $code) {
@@ -338,17 +349,31 @@ function Assert-PatientIdShape($patientId, $code) {
     if (@($patientId.Split('-')).Count -ne 3) { throw "Patient ID '$patientId' must carry exactly three dash-separated segments." }
 }
 try {
+    # This run hands the vendor account a disposable password, approves accounts, edits and deletes them, and archives
+    # PDFs, so it opens a database of its own and refuses to start while another instance holds the workstation lease.
+    if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($AppPath)) -ErrorAction SilentlyContinue) {
+        throw 'Another MRHUMedLIS instance is running and holds the single-instance lease. Close it before this smoke.'
+    }
+    if (Test-Path -LiteralPath $dataDirectory) { throw 'Unique temporary directory already exists.' }
+    [void][IO.Directory]::CreateDirectory($dataDirectory)
+    $ownsDirectory = $true
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $dataDirectory
+    $secret = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
+    $databasePath = [IO.Path]::GetFullPath((Invoke-OwnedSql "SELECT file FROM pragma_database_list WHERE name='main';"))
+    if ([IO.Path]::GetDirectoryName($databasePath) -ine $dataDirectory) { throw 'Harness did not use the isolated database.' }
+    $runStarted = (Get-Date).ToUniversalTime()
     foreach ($label in @('admin','mls','super')) {
         $role = if ($label -eq 'admin') { 'Laboratory Administrator' } elseif ($label -eq 'super') { 'Superuser' } else { 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' }
         $status = if ($label -eq 'pending') { 'Pending' } else { 'Active' }
         $name=$fixture+'_'+$label
-        $id=Invoke-SqliteScalar 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Desktop'',''Verification'',@email,@hash,RoleId,@status FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$name;email=$name+'@example.invalid';hash=$hash;status=$status;role=$role}
+        $id=Invoke-OwnedSql 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Desktop'',''Verification'',@email,@hash,RoleId,@status FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$name;email=$name+'@example.invalid';hash=$hash;status=$status;role=$role}
         if (!$id) { throw "Missing migrated role: $role" }
         $users[$label]=@{Id=[int]$id;Name=$name}
     }
     function New-FixtureEntry($code, $userId, $section, $test, $result) {
         $submission = [Guid]::NewGuid().ToString()
-        $id = Invoke-SqliteScalar @'
+        $id = Invoke-OwnedSql @'
 BEGIN IMMEDIATE;
 INSERT INTO laboratoryrequest
 (PatientId,PatientName,PatientAddress,DateOfBirth,Sex,CivilStatus,PhysicianId,DateTimeReceived,DateTimeReleased,Specimen,CreatedByUserId,FirstName,MiddleName,LastName,Suffix,LaboratoryCode,SerialNumber,SubmissionId,PayloadHash)
@@ -360,7 +385,7 @@ SELECT EntryId,1,@section,@test,@result,'mmol/L','Entered range','3','6','','' F
 COMMIT;
 SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
 '@ @{code=$code;user=$userId;received=$fixtureReceived;section=$section;test=$test;result=$result;submission=$submission;payload=('A'*64)}
-        $patient = Invoke-SqliteScalar 'SELECT PatientId FROM laboratoryrequest WHERE EntryId=@id' @{id=$id}
+        $patient = Invoke-OwnedSql 'SELECT PatientId FROM laboratoryrequest WHERE EntryId=@id' @{id=$id}
         if ($patient -cnotmatch "^MRHU-$code-$id-\d{5}$") { throw "Fixture Patient ID does not use the laboratory request number: $patient" }
         @{Id=[int]$id;PatientId=$patient}
     }
@@ -392,13 +417,13 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     (Wait-For { Find-Name 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' } 'public registration role').GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Capture 'administrator-registration.png'
     Invoke-Id 'RegisterButton'
-    $pendingId=Wait-For { Invoke-SqliteScalar 'SELECT Id FROM Users WHERE Username=@name' @{name=$pendingName} } 'public registration committed'
+    $pendingId=Wait-For { Invoke-OwnedSql 'SELECT Id FROM Users WHERE Username=@name' @{name=$pendingName} } 'public registration committed'
     $users.pending=@{Id=[int]$pendingId;Name=$pendingName}
     [void](Wait-For { Find-Name 'Registration submitted. You can sign in after administrator approval.' } 'SMTP-free registration approval message')
     Capture 'administrator-registration-success.png'
-    $registeredHash=Invoke-SqliteScalar 'SELECT PasswordHash FROM Users WHERE Id=@id' @{id=$pendingId}
+    $registeredHash=Invoke-OwnedSql 'SELECT PasswordHash FROM Users WHERE Id=@id' @{id=$pendingId}
     if ($registeredHash -notmatch '^\$2[aby]\$12\$' -or ![BCrypt.Net.BCrypt]::Verify($password,$registeredHash)) { throw 'Registration did not preserve BCrypt cost-12 password hashing.' }
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$pendingId}) -ne 'Pending') { throw 'Public registration bypassed administrator approval.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$pendingId}) -ne 'Pending') { throw 'Public registration bypassed administrator approval.' }
     Invoke-Name 'OK'
     Use-Window 'LoginButton'
     Write-Output 'PASS actual registration works without SMTP, preserves validation and BCrypt, and requires approval.'
@@ -444,15 +469,15 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     if ((Find-Id 'AdminStatusText').Current.Name -ne $waiting.Current.Name) { throw 'The status bar and the tenure message box disagree about the refusal.' }
     # The refused line stays in the status bar until the next action, so this waits for the dialog to close only.
     Invoke-Name 'OK'
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.pending.Id}) -ne 'Pending') { throw 'The approval refused for tenure activated the account.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.pending.Id}) -ne 'Pending') { throw 'The approval refused for tenure activated the account.' }
     Write-Output 'PASS a Laboratory Administrator younger than two weeks is refused with a message box.'
     # The wait is counted from the account creation, so the fixture steps its own creation back instead of waiting.
-    [void](Invoke-SqliteScalar "UPDATE Users SET CreatedAt=strftime('%Y-%m-%d %H:%M:%f','now','-15 days') WHERE Id=@id; SELECT 1;" @{id=$users.admin.Id})
+    [void](Invoke-OwnedSql "UPDATE Users SET CreatedAt=strftime('%Y-%m-%d %H:%M:%f','now','-15 days') WHERE Id=@id; SELECT 1;" @{id=$users.admin.Id})
     Search-User $users.pending.Name
     Invoke-Id 'ApproveUserButton'
     Invoke-Name 'Confirm'
     Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.pending.Id}) -ne 'Active') { throw 'Account approval was not persisted.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.pending.Id}) -ne 'Active') { throw 'Account approval was not persisted.' }
     Write-Output 'PASS administrator approves a pending MLS account.'
 
     Invoke-Id 'NewUserButton'
@@ -463,10 +488,10 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Set-Text 'AdminEmailInput' ($addedName+'@example.invalid')
     Set-Text 'AdminInitialPasswordInput' $password
     Invoke-Id 'SaveUserButton'
-    $addedId=Wait-For { Invoke-SqliteScalar 'SELECT Id FROM Users WHERE Username=@name' @{name=$addedName} } 'administrator-created account'
+    $addedId=Wait-For { Invoke-OwnedSql 'SELECT Id FROM Users WHERE Username=@name' @{name=$addedName} } 'administrator-created account'
     $users['added']=@{Id=[int]$addedId;Name=$addedName}
     Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$addedId}) -ne 'Active') { throw 'Administrator-created account is not active.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$addedId}) -ne 'Active') { throw 'Administrator-created account is not active.' }
     Write-Output 'PASS administrator adds an approved account.'
 
     Search-User $users.mls.Name
@@ -492,18 +517,18 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Write-Output 'PASS the accounts card rings what an administrator may act on and leaves the locked text flat.'
     Search-User $users.mls.Name
     Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -eq 'Active') { throw 'Account was not deactivated.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -eq 'Active') { throw 'Account was not deactivated.' }
     Search-User $users.mls.Name
     # The standing is a named pair now, so an inactive account offers only the way back and the ring follows that button.
     if ((Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'Deactivate stays open on an inactive account.' }
     if (!(Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'Reactivate is closed on an inactive account.' }
     if ((Get-RingCount 'ReactivateUserButton') -lt 80) { throw 'Reactivate is not ringed on an inactive account.' }
     Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -ne 'Active') { throw 'Reactivate did not bring the account back.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -ne 'Active') { throw 'Reactivate did not bring the account back.' }
     Search-User $users.mls.Name
     if ((Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'Reactivate stays open on an active account.' }
     if ((Get-RingCount 'ReactivateUserButton') -gt 20) { throw 'Reactivate wears the ring on an active account.' }
-    if ((Invoke-SqliteScalar 'SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id' @{id=$entryId}) -ne 1) { throw 'Deactivation removed the medical record.' }
+    if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id' @{id=$entryId}) -ne 1) { throw 'Deactivation removed the medical record.' }
     Capture 'administrator-users.png'
     Write-Output 'PASS an administrator works an MLS account without editing it, and deactivation preserves laboratory records.'
 
@@ -560,8 +585,8 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Invoke-Id 'SaveReleasedButton'; Ready
     $adminReleased=$fixtureReceived.Date.AddHours(13).AddMinutes(45)
     if ((Get-Released $entryId) -ne $adminReleased.ToString('yyyy-MM-ddTHH:mm:ss')) { throw "Wrong saved release: $(Get-Released $entryId)" }
-    if ((Invoke-SqliteScalar "SELECT strftime('%Y-%m-%dT%H:%M:%S',DateTimeReceived) FROM laboratoryrequest WHERE EntryId=@id" @{id=$entryId}) -ne $fixtureReceived.ToString('yyyy-MM-ddTHH:mm:ss')) { throw 'Saving the release changed the received date/time.' }
-    if ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryReleasedUpdated'" @{user=$users.admin.Id;entry=$entryId}) -ne 1) { throw 'Release edit was not audited exactly once.' }
+    if ((Invoke-OwnedSql "SELECT strftime('%Y-%m-%dT%H:%M:%S',DateTimeReceived) FROM laboratoryrequest WHERE EntryId=@id" @{id=$entryId}) -ne $fixtureReceived.ToString('yyyy-MM-ddTHH:mm:ss')) { throw 'Saving the release changed the received date/time.' }
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryReleasedUpdated'" @{user=$users.admin.Id;entry=$entryId}) -ne 1) { throw 'Release edit was not audited exactly once.' }
     Select-Row 'LaboratoryEntriesList' $patientId
     [void](Wait-For { Find-Name $adminReleased.ToString('yyyy-MM-dd HH:mm') (Find-Id 'LaboratoryEntriesList') } 'released details')
     Write-Output 'PASS administrator Laboratory Entries shows the Patient ID and entered-by name, rejects missing or early releases, and saves an audited release.'
@@ -581,7 +606,7 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Close-PreviewSave $pdfPath
     Use-Window 'UsersTab'; Ready
     if ((Get-Item -LiteralPath $pdfPath).Length -lt 1000) { throw "The archived PDF at $pdfPath is empty." }
-    if ((Invoke-SqliteScalar $pdfAudit @{user=$users.admin.Id;entry=$entryId}) -ne 1) { throw 'The PDF archived on close was not audited exactly once.' }
+    if ((Invoke-OwnedSql $pdfAudit @{user=$users.admin.Id;entry=$entryId}) -ne 1) { throw 'The PDF archived on close was not audited exactly once.' }
     $firstPdfHash=(Get-FileHash $pdfPath -Algorithm SHA256).Hash
     # The second preview of the same entry already has a stored PDF, so the close guard asks nothing and writes nothing:
     # the dated folder keeps one file and the original bytes stay untouched. Driving the Save PDF picker itself,
@@ -595,7 +620,7 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     $archived = @(Get-ChildItem -LiteralPath $dailyPath -File -Filter '*.pdf' |
         Where-Object { $_.Name.StartsWith('Verification,Desktop,M._CLINICAL CHEMISTRY', [StringComparison]::Ordinal) })
     if ($archived.Count -ne 1) { throw "A preview with a stored PDF left more than one archive: $($archived.Name -join ', ')" }
-    if ((Invoke-SqliteScalar $pdfAudit @{user=$users.admin.Id;entry=$entryId}) -ne 1) { throw 'A preview that saved nothing was audited as a PDF save.' }
+    if ((Invoke-OwnedSql $pdfAudit @{user=$users.admin.Id;entry=$entryId}) -ne 1) { throw 'A preview that saved nothing was audited as a PDF save.' }
     Write-Output "PDF_PATH=$pdfPath"
     Write-Output 'PASS closing the preview archives the entry in the dated folder once and a repeat preview leaves that PDF alone.'
     Use-Window 'UsersTab'; Ready
@@ -622,7 +647,7 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     # The entry page opens on its Laboratory Dashboard now, so bring the request form forward for the fixture.
     Show-RequestForm 'SubmitEntryButton'
     Use-Window 'SubmitEntryButton'
-    $serial = Invoke-SqliteScalar @'
+    $serial = Invoke-OwnedSql @'
 SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE LaboratoryCode = 'LABCLCH'), 0),
            COALESCE((SELECT MAX(LastSerial) FROM LaboratoryRequestSerial WHERE LaboratoryCode = 'LABCLCH'), 0)) + 1;
 '@
@@ -652,7 +677,7 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     Invoke-Id 'SaveReleasedButton'; Entries-Ready
     $mlsReleased=$fixtureReceived.Date.AddHours(14).AddMinutes(30)
     if ((Get-Released $mlsEntry.Id) -ne $mlsReleased.ToString('yyyy-MM-ddTHH:mm:ss')) { throw "MLS release was not saved: $(Get-Released $mlsEntry.Id)" }
-    if ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryReleasedUpdated'" @{user=$users.mls.Id;entry=$mlsEntry.Id}) -ne 1) { throw 'MLS release edit was not audited.' }
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryReleasedUpdated'" @{user=$users.mls.Id;entry=$mlsEntry.Id}) -ne 1) { throw 'MLS release edit was not audited.' }
     Select-Row 'LaboratoryEntriesList' $mlsEntry.PatientId
     [void](Wait-For { (Find-Id 'ReprintPdfButton').Current.IsEnabled } 'MLS PDF preview')
     Capture 'mls-laboratory-entries.png'
@@ -665,7 +690,7 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     Capture 'mls-pdf-preview.png'
     Close-PreviewSave $mlsPdfPath
     Use-Window 'RequestEntryTab'; Entries-Ready
-    if ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryPdfReprinted'" @{user=$users.mls.Id;entry=$mlsEntry.Id}) -ne 1) { throw 'MLS PDF save was not audited.' }
+    if ((Invoke-OwnedSql "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@user AND EntryId=@entry AND Action='LaboratoryPdfReprinted'" @{user=$users.mls.Id;entry=$mlsEntry.Id}) -ne 1) { throw 'MLS PDF save was not audited.' }
     Show-RequestForm 'PatientIdInput'
     [void](Wait-For { (Get-Text 'PatientIdInput') -ceq $preview } 'MLS draft preview restored')
     Write-Output 'PASS MLS Laboratory Entries lists other staff entries, saves an audited release only on Save Edit Released Date/Time, and previews the PDF.'
@@ -697,16 +722,16 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     Set-Text 'AdminFirstNameInput' 'EditedDesktop'
     Invoke-Id 'SaveUserButton'
     Ready
-    if ((Invoke-SqliteScalar 'SELECT FirstName FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -ne 'EditedDesktop') { throw 'Superuser account edit was not persisted.' }
+    if ((Invoke-OwnedSql 'SELECT FirstName FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -ne 'EditedDesktop') { throw 'Superuser account edit was not persisted.' }
     Write-Output 'PASS a Superuser edits the account text an administrator may only read, without a password field.'
     # A superuser rank the vendor issued is open to the superusers beside it, its text and its stored password, while
     # the rank itself and the rows that carry a vendor identity name stay the vendor's. Three active ranks is the
     # system limit, and only super.admin lifts it, so the workstation now holds four and the fifth is refused.
     $peerName=$fixture+'_peer'
-    $peerId=[int](Invoke-SqliteScalar 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Peer'',''Rank'',@email,@hash,RoleId,''Active'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$peerName;email=$peerName+'@example.invalid';hash=$hash;role='Superuser'})
+    $peerId=[int](Invoke-OwnedSql 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Peer'',''Rank'',@email,@hash,RoleId,''Active'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$peerName;email=$peerName+'@example.invalid';hash=$hash;role='Superuser'})
     $users.peer=@{Id=$peerId;Name=$peerName}
     $dormantName=$fixture+'_dormant'
-    $dormantId=[int](Invoke-SqliteScalar 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Dormant'',''Rank'',@email,@hash,RoleId,''Inactive'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$dormantName;email=$dormantName+'@example.invalid';hash=$hash;role='Superuser'})
+    $dormantId=[int](Invoke-OwnedSql 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Dormant'',''Rank'',@email,@hash,RoleId,''Inactive'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$dormantName;email=$dormantName+'@example.invalid';hash=$hash;role='Superuser'})
     $users.dormant=@{Id=$dormantId;Name=$dormantName}
     Search-User $peerName
     if (!(Find-Id 'AdminFirstNameInput').Current.IsEnabled -or !(Find-Id 'SaveUserButton').Current.IsEnabled) { throw 'A Superuser cannot open the saved details of another superuser account.' }
@@ -717,8 +742,8 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     Set-Text 'AdminInitialPasswordInput' $newPassword
     Invoke-Id 'SaveUserButton'
     Ready
-    if ((Invoke-SqliteScalar 'SELECT FirstName FROM Users WHERE Id=@id' @{id=$peerId}) -ne 'PeerEdited') { throw 'A peer superuser text edit was not persisted.' }
-    $peerHash=[string](Invoke-SqliteScalar 'SELECT PasswordHash FROM Users WHERE Id=@id' @{id=$peerId})
+    if ((Invoke-OwnedSql 'SELECT FirstName FROM Users WHERE Id=@id' @{id=$peerId}) -ne 'PeerEdited') { throw 'A peer superuser text edit was not persisted.' }
+    $peerHash=[string](Invoke-OwnedSql 'SELECT PasswordHash FROM Users WHERE Id=@id' @{id=$peerId})
     if (![BCrypt.Net.BCrypt]::Verify($newPassword,$peerHash)) { throw 'A peer superuser password was not stored.' }
     Search-User 'mrhu.superuser'
     if ((Find-Id 'AdminFirstNameInput').Current.IsEnabled -or (Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'AdminInitialPasswordInput')) { throw 'A vendor identity row opens for an ordinary Superuser.' }
@@ -737,13 +762,13 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     if ($capped.Current.Name -notmatch 'super\.admin') { throw 'The superuser limit message does not name the account that can add a rank.' }
     if ((Find-Id 'AdminStatusText').Current.Name -ne $capped.Current.Name) { throw 'The status bar and the superuser limit message box disagree about the refusal.' }
     Invoke-Name 'OK'
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$dormantId}) -ne 'Inactive') { throw 'The refused reactivation activated the peer rank.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$dormantId}) -ne 'Inactive') { throw 'The refused reactivation activated the peer rank.' }
     Write-Output 'PASS a superuser account past the three the system allows is refused with a message box naming super.admin.'
     $adminRole='Laboratory Administrator'
-    $seats=[int](Invoke-SqliteScalar "SELECT COUNT(*) FROM Users u JOIN Roles r ON r.RoleId=u.RoleId WHERE r.RoleName=@role AND u.AccountStatus='Active';" @{role=$adminRole})
+    $seats=[int](Invoke-OwnedSql "SELECT COUNT(*) FROM Users u JOIN Roles r ON r.RoleId=u.RoleId WHERE r.RoleName=@role AND u.AccountStatus='Active';" @{role=$adminRole})
     for ($seat=$seats; $seat -lt 3; $seat++) {
         $limitName=$fixture+'_limit'+$seat
-        $limitId=Invoke-SqliteScalar 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Seat'',''Fixture'',@email,@hash,RoleId,''Active'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$limitName;email=$limitName+'@example.invalid';hash=$hash;role=$adminRole}
+        $limitId=Invoke-OwnedSql 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Seat'',''Fixture'',@email,@hash,RoleId,''Active'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$limitName;email=$limitName+'@example.invalid';hash=$hash;role=$adminRole}
         $users[('limit'+$seat)]=@{Id=[int]$limitId;Name=$limitName}
     }
     $refusedName=$fixture+'_overlimit'
@@ -770,8 +795,8 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     if ($notice.Current.Name -notmatch 'mshc\.superuser' -or $notice.Current.Name -notmatch 'super\.admin') { throw 'The limit message does not name the accounts that can add an administrator.' }
     if ((Find-Id 'AdminStatusText').Current.Name -ne $notice.Current.Name) { throw 'The status bar and the message box disagree about the refusal.' }
     Invoke-Name 'OK'
-    if ([int](Invoke-SqliteScalar 'SELECT COUNT(*) FROM Users WHERE Username=@name;' @{name=$refusedName}) -ne 0) { throw 'The refused administrator account was created anyway.' }
-    $held=[int](Invoke-SqliteScalar "SELECT COUNT(*) FROM Users u JOIN Roles r ON r.RoleId=u.RoleId WHERE r.RoleName=@role AND u.AccountStatus='Active';" @{role=$adminRole})
+    if ([int](Invoke-OwnedSql 'SELECT COUNT(*) FROM Users WHERE Username=@name;' @{name=$refusedName}) -ne 0) { throw 'The refused administrator account was created anyway.' }
+    $held=[int](Invoke-OwnedSql "SELECT COUNT(*) FROM Users u JOIN Roles r ON r.RoleId=u.RoleId WHERE r.RoleName=@role AND u.AccountStatus='Active';" @{role=$adminRole})
     if ($held -ne 3) { throw "Expected three active administrator accounts after the refusal, found $held." }
     Invoke-Id 'RefreshUsersButton'; Ready
     Write-Output 'PASS the fourth Laboratory Administrator is refused with a message box naming the vendor accounts.'
@@ -779,7 +804,7 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     # over one another account holds, and switch the account behind it off. Its own row stays closed even to it.
     $vendorPassword='Vendor!26-'+[Guid]::NewGuid().ToString('N')
     $vendorHash=[BCrypt.Net.BCrypt]::HashPassword($vendorPassword,12)
-    [void](Invoke-SqliteScalar "UPDATE Users SET PasswordHash=@hash WHERE Username COLLATE BINARY='super.admin'; SELECT 1;" @{hash=$vendorHash})
+    [void](Invoke-OwnedSql "UPDATE Users SET PasswordHash=@hash WHERE Username COLLATE BINARY='super.admin'; SELECT 1;" @{hash=$vendorHash})
     Invoke-Id 'AdminSignOutButton'
     Login 'super.admin' $vendorPassword
     Use-Window 'AdminSignOutButton'
@@ -800,7 +825,7 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     $identityOption.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
     Invoke-Id 'SaveUserButton'
     Ready
-    $identityId=[int](Invoke-SqliteScalar 'SELECT Id FROM Users WHERE Username COLLATE BINARY=@name;' @{name=$identityName})
+    $identityId=[int](Invoke-OwnedSql 'SELECT Id FROM Users WHERE Username COLLATE BINARY=@name;' @{name=$identityName})
     if ($identityId -le 0) { throw 'super.admin cannot create an account under a vendor identity name that no account holds.' }
     $users['identity']=@{Id=$identityId;Name=$identityName}
     Capture 'vendor-identity-created.png'
@@ -817,44 +842,44 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     # name the accounts able to lift them arrive as a message box.
     $refused=Wait-For { $s=Find-Id 'AdminStatusText'; if ($s -and $s.Current.Name -match 'taken|held') { $s } } 'held identity refusal' 45
     if ($refused.Current.Name -match 'reserved') { throw "A held vendor identity is answered as a reservation: $($refused.Current.Name)" }
-    if ([int](Invoke-SqliteScalar "SELECT COUNT(*) FROM Users WHERE Username COLLATE NOCASE='mrhu.superuser';") -ne 1) { throw 'The refused identity clone added a second account.' }
+    if ([int](Invoke-OwnedSql "SELECT COUNT(*) FROM Users WHERE Username COLLATE NOCASE='mrhu.superuser';") -ne 1) { throw 'The refused identity clone added a second account.' }
     Write-Output 'PASS a vendor identity another account holds is refused with the reason it is refused.'
     Search-User 'mrhu.superuser'
     if (!(Find-Id 'AdminUsernameInput').Current.IsEnabled -or !(Find-Id 'SaveUserButton').Current.IsEnabled) { throw 'The vendor account cannot type over a username that carries a vendor identity.' }
-    $seededId=[int](Invoke-SqliteScalar 'SELECT Id FROM Users WHERE Username COLLATE BINARY=@name;' @{name='mrhu.superuser'})
+    $seededId=[int](Invoke-OwnedSql 'SELECT Id FROM Users WHERE Username COLLATE BINARY=@name;' @{name='mrhu.superuser'})
     $movedName=$fixture+'_moved'
     Set-Text 'AdminUsernameInput' $movedName
     Invoke-Id 'SaveUserButton'
     Ready
-    if ((Invoke-SqliteScalar 'SELECT Username FROM Users WHERE Id=@id;' @{id=$seededId}) -cne $movedName) { throw 'The vendor rename of the account holding a vendor identity did not save.' }
+    if ((Invoke-OwnedSql 'SELECT Username FROM Users WHERE Id=@id;' @{id=$seededId}) -cne $movedName) { throw 'The vendor rename of the account holding a vendor identity did not save.' }
     Search-User $movedName
     Set-Text 'AdminUsernameInput' 'mrhu.superuser'
     Invoke-Id 'SaveUserButton'
     Ready
-    if ((Invoke-SqliteScalar 'SELECT Username FROM Users WHERE Id=@id;' @{id=$seededId}) -cne 'mrhu.superuser') { throw 'The vendor identity did not return to the account it was moved off.' }
+    if ((Invoke-OwnedSql 'SELECT Username FROM Users WHERE Id=@id;' @{id=$seededId}) -cne 'mrhu.superuser') { throw 'The vendor identity did not return to the account it was moved off.' }
     Capture 'vendor-identity-renamed.png'
     Write-Output 'PASS super.admin renames the account that holds a vendor identity and puts the name back.'
     Search-User 'mrhu.superuser'
     if (!(Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'super.admin cannot switch off the account holding a vendor identity.' }
     Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$seededId}) -ne 'Inactive') { throw 'super.admin did not deactivate the account holding a vendor identity.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$seededId}) -ne 'Inactive') { throw 'super.admin did not deactivate the account holding a vendor identity.' }
     Search-User 'mrhu.superuser'
     if ((Find-Id 'DeactivateUserButton').Current.IsEnabled -or !(Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'The standing pair does not turn with the vendor identity it holds.' }
     Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$seededId}) -ne 'Active') { throw 'super.admin did not bring the account holding a vendor identity back.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$seededId}) -ne 'Active') { throw 'super.admin did not bring the account holding a vendor identity back.' }
     Search-User $users.super.Name
     if (!(Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'super.admin cannot switch off an ordinary superuser account.' }
     Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$users.super.Id}) -ne 'Inactive') { throw 'super.admin did not deactivate another superuser account.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$users.super.Id}) -ne 'Inactive') { throw 'super.admin did not deactivate another superuser account.' }
     Search-User $users.super.Name
     Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$users.super.Id}) -ne 'Active') { throw 'super.admin did not reactivate another superuser account.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$users.super.Id}) -ne 'Active') { throw 'super.admin did not reactivate another superuser account.' }
     Write-Output 'PASS super.admin deactivates and brings back the accounts that carry a superuser rank.'
     # The rank past the three the system allows is the vendor account's to bring back, which is exactly what the
     # ordinary refusal above named it for.
     Search-User $dormantName
     Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
-    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$dormantId}) -ne 'Active') { throw 'super.admin cannot reactivate a superuser account past the limit.' }
+    if ((Invoke-OwnedSql 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$dormantId}) -ne 'Active') { throw 'super.admin cannot reactivate a superuser account past the limit.' }
     Search-User 'super.admin'
     if ((Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled -or (Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'The vendor account can edit or switch its own row.' }
     Capture 'vendor-own-row.png'
@@ -884,7 +909,7 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     $confirm.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($identityName)
     Invoke-Name 'Delete Permanently'
     Ready
-    if ([int](Invoke-SqliteScalar 'SELECT COUNT(*) FROM Users WHERE Id=@id;' @{id=$identityId}) -ne 0) { throw 'The deleted superuser account stayed in the workstation.' }
+    if ([int](Invoke-OwnedSql 'SELECT COUNT(*) FROM Users WHERE Id=@id;' @{id=$identityId}) -ne 0) { throw 'The deleted superuser account stayed in the workstation.' }
     [void]$users.Remove('identity')
     Set-Text 'DeleteUserSearchInput' 'super.admin'
     Invoke-Id 'FindDeleteUserButton'; Ready
@@ -928,10 +953,10 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     foreach ($file in $fixturePdfs) { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
     foreach ($folder in $fixtureFolders) { if ((Test-Path -LiteralPath $folder) -and !(Get-ChildItem -LiteralPath $folder -Force)) { Remove-Item -LiteralPath $folder } }
     foreach ($user in $users.Values) {
-        if ((Invoke-SqliteScalar 'SELECT COUNT(*) FROM Users WHERE Id=@id AND Username=@name;' @{id=$user.Id;name=$user.Name}) -ne 1) {
+        if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM Users WHERE Id=@id AND Username=@name;' @{id=$user.Id;name=$user.Name}) -ne 1) {
             throw 'Fixture identity changed; refusing cleanup.'
         }
-        [void](Invoke-SqliteScalar @'
+        [void](Invoke-OwnedSql @'
 BEGIN IMMEDIATE;
 DELETE FROM PasswordResetRequests WHERE UserId=@id AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
 DELETE FROM ActivityLog WHERE (ActorUserId=@id OR TargetUserId=@id) AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
@@ -941,5 +966,21 @@ DELETE FROM Users WHERE Id=@id AND Username=@name;
 COMMIT;
 '@ @{id=$user.Id;name=$user.Name})
     }
+    # The WinUI host can hand a window to a second process, so any instance of this exact build that started after this
+    # run began is stopped as well. Nothing the operator had already opened is touched.
+    if ($runStarted) {
+        foreach ($orphan in (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($AppPath)) -ErrorAction SilentlyContinue)) {
+            if ($orphan.StartTime -lt $runStarted) { continue }
+            if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($orphan.Id)").ExecutablePath -ne (Resolve-Path -LiteralPath $AppPath).Path) { continue }
+            Stop-Process -Id $orphan.Id -ErrorAction SilentlyContinue
+        }
+    }
+    if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) {
+        # The accounts, records, audits, exports and the changed vendor hash leave with the database file and its key.
+        Remove-Item -LiteralPath $dataDirectory -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $dataDirectory) { Write-Output "CLEANUP_INCOMPLETE $dataDirectory" }
+        else { Write-Output 'CLEANUP isolated database and its protected key removed' }
+    }
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $originalDirectory
     if ($exitFailure) { throw $exitFailure }
 }

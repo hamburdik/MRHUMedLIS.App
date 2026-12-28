@@ -35,6 +35,9 @@ $failures = [Collections.Generic.List[string]]::new()
 $entryId = $null
 $fixturePdfs = [Collections.Generic.List[string]]::new()
 $fixtureFolders = @()
+$originalDirectory = $env:MRHUMEDLIS_DATA_DIRECTORY
+$dataDirectory = Join-Path ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\','/')) ('MRHULifecycle_' + [Guid]::NewGuid().ToString('N'))
+$ownsDirectory = $false
 function Wait-For([scriptblock]$condition,[string]$description = 'desktop state',[int]$seconds = 20) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do { $result = & $condition } while (!$result -and $timer.Elapsed.TotalSeconds -lt $seconds)
@@ -179,6 +182,22 @@ function Registration-Form($name) {
     $role.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
 }
 try {
+    # The titles this smoke reads are the ones the application was built with, and its fixtures are accounts, entries
+    # and audit rows, so the run opens a disposable database of its own. A clinic that renamed its own name on the
+    # vendor card would otherwise fail the title assertions, and an interrupted run would leave its fixtures behind in
+    # the records the workstation keeps.
+    if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($AppPath)) -ErrorAction SilentlyContinue) {
+        throw 'Another MRHUMedLIS instance is running and holds the single-instance lease. Close it before this smoke.'
+    }
+    if (Test-Path -LiteralPath $dataDirectory) { throw 'Unique temporary directory already exists.' }
+    [void][IO.Directory]::CreateDirectory($dataDirectory)
+    $ownsDirectory = $true
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $dataDirectory
+    $secret = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
+    $databasePath = [IO.Path]::GetFullPath((Invoke-SqliteScalar "SELECT file FROM pragma_database_list WHERE name='main';"))
+    if ([IO.Path]::GetDirectoryName($databasePath) -ine $dataDirectory) { throw 'Harness did not use the isolated database.' }
+    $runStarted = (Get-Date).ToUniversalTime()
     $id = Invoke-SqliteScalar @'
 INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus)
 SELECT @name,'Lifecycle','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE RoleName='Superuser' RETURNING Id;
@@ -370,6 +389,22 @@ DELETE FROM Users WHERE Id=@id AND Username=@name;
 COMMIT;
 '@ @{id=$user.Id;name=$user.Name})
     }
+    # The WinUI host can hand a window to a second process, so any instance of this exact build that started after this
+    # run began is stopped too. Nothing older, and no window the operator had already opened, is touched.
+    if ($runStarted) {
+        foreach ($orphan in (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($AppPath)) -ErrorAction SilentlyContinue)) {
+            if ($orphan.StartTime -lt $runStarted) { continue }
+            if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($orphan.Id)").ExecutablePath -ne $AppPath) { continue }
+            Stop-Process -Id $orphan.Id -ErrorAction SilentlyContinue
+        }
+    }
+    if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) {
+        # Every account, entry, draft and audit row this run wrote leaves with the database file and its key.
+        Remove-Item -LiteralPath $dataDirectory -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $dataDirectory) { Write-Output "CLEANUP_INCOMPLETE $dataDirectory" }
+        else { Write-Output 'CLEANUP isolated database and its protected key removed' }
+    }
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $originalDirectory
 }
 if ($failures.Count) { throw "$($failures.Count) lifecycle regression assertion(s) failed: $($failures -join '; ')" }
 Write-Output 'PASS desktop lifecycle smoke; exact-ID fixtures removed.'

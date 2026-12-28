@@ -115,7 +115,11 @@ function Capture($name) {
     [void][RecoveryDesktop]::SetForegroundWindow($process.MainWindowHandle)
     $button = Find-Name 'OK'
     if (!$button) { $button = Find-Id 'RequestResetButton' }
-    $button.SetFocus()
+    # A disabled button, or one whose peer cannot take focus, refuses SetFocus. The picture is of that very state, so
+    # the refusal is recorded and the capture goes on instead of ending a run whose assertions all passed.
+    $focused = $false
+    if ($button) { try { $button.SetFocus(); $focused = $true } catch [Exception] { Write-Output "INFO screenshot focus skipped: $($_.Exception.Message)" } }
+    if (!$focused) { [void][RecoveryDesktop]::SetForegroundWindow($process.MainWindowHandle) }
     [void][RecoveryDesktop]::DwmFlush()
     $r = $window.Current.BoundingRectangle
     $bitmap = [Drawing.Bitmap]::new([int]$r.Width, [int]$r.Height)
