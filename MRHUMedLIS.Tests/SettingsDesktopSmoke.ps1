@@ -819,6 +819,7 @@ try {
     $env:MRHUMEDLIS_DATA_DIRECTORY = $dataDirectory
     $secret = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N')) -AsPlainText -Force
     & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
+    Set-SmokePdfDirectory $pdfDirectory
     $password = 'Ui!26-' + [Guid]::NewGuid().ToString('N')
     $hash = [BCrypt.Net.BCrypt]::HashPassword($password, 12)
     $users = @{}

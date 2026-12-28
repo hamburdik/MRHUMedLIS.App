@@ -362,6 +362,7 @@ try {
     & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
     $databasePath = [IO.Path]::GetFullPath((Invoke-OwnedSql "SELECT file FROM pragma_database_list WHERE name='main';"))
     if ([IO.Path]::GetDirectoryName($databasePath) -ine $dataDirectory) { throw 'Harness did not use the isolated database.' }
+    Set-SmokePdfDirectory (Join-Path $dataDirectory 'reports')
     $runStarted = (Get-Date).ToUniversalTime()
     foreach ($label in @('admin','mls','super')) {
         $role = if ($label -eq 'admin') { 'Laboratory Administrator' } elseif ($label -eq 'super') { 'Superuser' } else { 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' }

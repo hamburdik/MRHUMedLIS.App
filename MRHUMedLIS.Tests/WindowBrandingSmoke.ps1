@@ -181,6 +181,7 @@ try {
     & (Join-Path $PSScriptRoot '../MRHUMEDLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
     $databasePath = [IO.Path]::GetFullPath((Invoke-OwnedSql "SELECT file FROM pragma_database_list WHERE name='main';"))
     if ([IO.Path]::GetDirectoryName($databasePath) -ine $dataDirectory) { throw 'Harness did not use the isolated database.' }
+    Set-SmokePdfDirectory (Join-Path $dataDirectory 'reports')
     $large = $small = [IntPtr]::Zero
     try {
         $count = [BrandingNative]::ExtractIconEx($AppPath, 0, [ref]$large, [ref]$small, 1)

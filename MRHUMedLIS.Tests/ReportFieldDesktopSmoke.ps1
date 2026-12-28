@@ -569,6 +569,7 @@ try {
     & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
     $databasePath = [IO.Path]::GetFullPath((Invoke-SqliteScalar "SELECT file FROM pragma_database_list WHERE name='main';"))
     Assert ([IO.Path]::GetDirectoryName($databasePath) -ieq $dataDirectory) 'Harness did not use the isolated database.'
+    Set-SmokePdfDirectory (Join-Path $dataDirectory 'reports')
 
     $password = 'Report!26-' + [Guid]::NewGuid().ToString('N')
     $adminId = [int](Invoke-SqliteScalar @'
@@ -880,6 +881,10 @@ SELECT changes();
     Assert (Test-Path -LiteralPath $pdf.Path) 'The exported PDF is missing.'
     $bytes = [IO.File]::ReadAllBytes($pdf.Path)
     Assert ($bytes.Length -gt 1000 -and [Text.Encoding]::ASCII.GetString($bytes,0,5) -ceq '%PDF-') 'The exported file is not a nonempty PDF.'
+    # The workstation files reports under its own archive, so a run that wrote there would leave synthetic patients
+    # beside the released reports of real people. The run names its own folder, and this is what keeps it honest.
+    Assert ($pdf.Path.StartsWith((Join-Path $dataDirectory 'reports'), [StringComparison]::OrdinalIgnoreCase)) `
+        "The report was filed outside this run's folder: $($pdf.Path)"
     Assert ($pdf.Suggested -like '*Ehidio*') "The suggested PDF name is '$($pdf.Suggested)'."
     if ($PdfOutputDirectory) {
         $output = Join-Path $PdfOutputDirectory ([IO.Path]::GetFileName($pdf.Path))

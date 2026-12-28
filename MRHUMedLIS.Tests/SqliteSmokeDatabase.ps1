@@ -122,3 +122,22 @@ function Stop-SqliteWriteLock([Diagnostics.Process]$Process) {
         $Process.Dispose()
     }
 }
+
+# Reports file away under the operator's own Documents folder unless the workstation names a folder of its own, so a
+# run that opens a preview leaves its synthetic PDFs in the live archive beside the real reports. The run names its own
+# folder through the same setting the Settings page writes, so every export sits inside the directory the run deletes.
+# The harness answers against whichever data directory the environment names, so the write is refused unless that
+# directory is a disposable one under the temporary root.
+function Set-SmokePdfDirectory([string]$directory) {
+    if ([string]::IsNullOrWhiteSpace($directory)) { throw 'A PDF folder is required.' }
+    $data = $env:MRHUMEDLIS_DATA_DIRECTORY
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
+    if ([string]::IsNullOrWhiteSpace($data) -or !$data.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to name a PDF folder for a database this run does not own: $data"
+    }
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    Invoke-SqliteScalar @"
+INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES ('PdfOutputDirectory', @directory)
+ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+"@ @{directory=[IO.Path]::GetFullPath($directory)} | Out-Null
+}

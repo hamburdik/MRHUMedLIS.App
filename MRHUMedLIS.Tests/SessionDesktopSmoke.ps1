@@ -441,6 +441,7 @@ try {
     & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
     $databasePath = [IO.Path]::GetFullPath((Invoke-SqliteScalar "SELECT file FROM pragma_database_list WHERE name='main';"))
     Assert ([IO.Path]::GetDirectoryName($databasePath) -ieq $dataDirectory) 'Harness did not use the isolated database.'
+    Set-SmokePdfDirectory (Join-Path $dataDirectory 'reports')
     foreach ($kind in 'mls', 'other', 'admin') {
         $name = 'session_' + $kind + '_' + $runId
         $password = 'Session!26-' + [Guid]::NewGuid().ToString('N')
