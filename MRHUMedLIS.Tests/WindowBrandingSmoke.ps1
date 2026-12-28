@@ -1,9 +1,15 @@
 param(
     [ValidateSet('All', 'LoginRegistration', 'LoginClose')][string]$Case = 'All',
-    [string]$AppPath = (Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe')
+    [string]$AppPath
 )
 # Tests real HWND titles, WM_GETICON and executable resources. Only this run's process and exact-ID fixtures are changed.
+# The titles are the ones the application was built with, so the run opens a disposable database of its own instead of
+# the workstation's: a clinic that renamed its own name on the vendor card would otherwise fail every title assertion,
+# and no row of the workstation database is read or written by this script.
 $ErrorActionPreference = 'Stop'
+if (!$AppPath) { $AppPath = Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe' }
+$AppPath = [IO.Path]::GetFullPath($AppPath)
+if (!(Test-Path -LiteralPath $AppPath -PathType Leaf)) { throw "Build the app before running this smoke. Missing: $AppPath" }
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
@@ -56,6 +62,19 @@ $entryId = $null
 $fixture = 'branding_' + [Guid]::NewGuid().ToString('N').Substring(0, 16)
 $failures = [Collections.Generic.List[string]]::new()
 $iconPath = [IO.Path]::GetFullPath((Join-Path (Split-Path $AppPath) 'Assets/MALUNGON.ico'))
+$originalDirectory = $env:MRHUMEDLIS_DATA_DIRECTORY
+$runId = [Guid]::NewGuid().ToString('N')
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
+$dataDirectory = Join-Path $tempRoot ('MRHUBranding_' + $runId)
+$ownsDirectory = $false
+$runStarted = $null
+function Invoke-OwnedSql([string]$Sql, $parameters = @{}) {
+    # Every row this run reads or writes belongs to its own database; the workstation's must stay untouched.
+    if (!$ownsDirectory -or $env:MRHUMEDLIS_DATA_DIRECTORY -cne $dataDirectory) {
+        throw 'Refusing SQL outside this run''s disposable database.'
+    }
+    Invoke-SqliteScalar $Sql $parameters
+}
 function Wait-For([scriptblock]$condition, [string]$description, [int]$seconds = 20) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do { $result = & $condition } while (!$result -and $timer.Elapsed.TotalSeconds -lt $seconds)
@@ -104,6 +123,7 @@ function Check-Window($module) {
     $handle = [IntPtr]$window.Current.NativeWindowHandle
     $title = [Text.StringBuilder]::new(256)
     [void][BrandingNative]::GetWindowText($handle, $title, $title.Capacity)
+    # This run's database holds no rename, so every bar prints the name the application was built with.
     $expected = 'Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' ' + $module
     Check ($title.ToString() -ceq $expected) "$module native title: '$title'"
     $style = [BrandingNative]::GetWindowLong($handle, -16)
@@ -118,6 +138,18 @@ function Check-Window($module) {
     }
 }
 try {
+    $appName = [IO.Path]::GetFileNameWithoutExtension($AppPath)
+    if (Get-Process -Name $appName -ErrorAction SilentlyContinue) {
+        throw "Another $appName instance is running and already holds the single-instance lease. Close it before running this smoke."
+    }
+    if (Test-Path -LiteralPath $dataDirectory) { throw 'Unique temporary directory already exists.' }
+    [void][IO.Directory]::CreateDirectory($dataDirectory)
+    $ownsDirectory = $true
+    $env:MRHUMEDLIS_DATA_DIRECTORY = $dataDirectory
+    $secret = ConvertTo-SecureString ([Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    & (Join-Path $PSScriptRoot '../MRHUMEDLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
+    $databasePath = [IO.Path]::GetFullPath((Invoke-OwnedSql "SELECT file FROM pragma_database_list WHERE name='main';"))
+    if ([IO.Path]::GetDirectoryName($databasePath) -ine $dataDirectory) { throw 'Harness did not use the isolated database.' }
     $large = $small = [IntPtr]::Zero
     try {
         $count = [BrandingNative]::ExtractIconEx($AppPath, 0, [ref]$large, [ref]$small, 1)
@@ -129,6 +161,9 @@ try {
         if ($large -ne [IntPtr]::Zero) { [void][BrandingNative]::DestroyIcon($large) }
         if ($small -ne [IntPtr]::Zero) { [void][BrandingNative]::DestroyIcon($small) }
     }
+    # The launched application inherits MRHUMEDLIS_DATA_DIRECTORY, so it opens this run's database rather than the one
+    # the workstation keeps for its own records.
+    $runStarted = (Get-Date).ToUniversalTime()
     $process = Start-Process -FilePath $AppPath -PassThru
     Use-Window 'LoginButton'; Check-Window 'Login'
     $logos = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
@@ -177,7 +212,7 @@ try {
         if (!$bcryptDll) { throw 'BCrypt.Net-Next is not restored in the NuGet cache.' }
         Add-Type -Path $bcryptDll.FullName
         $password = 'Brand!26-' + [Guid]::NewGuid().ToString('N')
-        $userId = Invoke-SqliteScalar @'
+        $userId = Invoke-OwnedSql @'
 INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus)
 SELECT @name,'Branding','Fixture',@email,@hash,RoleId,'Active' FROM Roles
 WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETURNING Id;
@@ -187,7 +222,7 @@ WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETU
         Use-Window 'SignOutButton'; Check-Window 'Laboratory Entry'
         Invoke-Id 'SignOutButton'
         Use-Window 'LoginButton'
-        $updated = Invoke-SqliteScalar @'
+        $updated = Invoke-OwnedSql @'
 UPDATE Users SET RoleId=(SELECT RoleId FROM Roles WHERE RoleName='Superuser')
 WHERE Id=@id AND Username=@name RETURNING Id;
 '@ @{id=$userId;name=$fixture}
@@ -195,17 +230,19 @@ WHERE Id=@id AND Username=@name RETURNING Id;
         Login-Fixture
         Use-Window 'AdminSignOutButton'; Ready; Check-Window 'Dashboard'
         $submission = [Guid]::NewGuid().ToString()
-        $entryId = Invoke-SqliteScalar @'
+        # The next serial comes from a subquery rather than from the aggregate rows of a laboratory, because a fresh
+        # database holds no entry of that laboratory yet and the insert has to happen either way.
+        $entryId = Invoke-OwnedSql @'
 BEGIN IMMEDIATE;
 INSERT INTO laboratoryrequest
 (PatientId,PatientName,PatientAddress,DateOfBirth,Sex,CivilStatus,PhysicianId,DateTimeReceived,DateTimeReleased,Specimen,CreatedByUserId,FirstName,MiddleName,LastName,Suffix,LaboratoryCode,SerialNumber,SubmissionId,PayloadHash)
-SELECT 'PENDING-' || @submission,'Branding Fixture','Test address','1990-01-02','Female','Single','TEST','2026-01-06 09:00:00','2026-01-06 13:45:00','Serum',@id,'Branding','','Fixture','','LABCLCH',COALESCE(MAX(SerialNumber),0)+1,@submission,@payload
-FROM laboratoryrequest WHERE LaboratoryCode='LABCLCH';
+SELECT 'PENDING-' || @submission,'Branding Fixture','Test address','1990-01-02','Female','Single','TEST','2026-01-06 09:00:00','2026-01-06 13:45:00','Serum',@id,'Branding','','Fixture','','LABCLCH',(SELECT COALESCE(MAX(SerialNumber),0)+1 FROM laboratoryrequest WHERE LaboratoryCode='LABCLCH'),@submission,@payload;
 UPDATE laboratoryrequest SET PatientId='MRHU-' || LaboratoryCode || '-' || EntryId || '-' || printf('%05d',SerialNumber) WHERE SubmissionId=@submission;
 COMMIT;
 SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
 '@ @{id=$userId;submission=$submission;payload=('A'*64)}
-        $patient = Invoke-SqliteScalar 'SELECT PatientId FROM laboratoryrequest WHERE EntryId=@entry AND CreatedByUserId=@id;' @{entry=$entryId;id=$userId}
+        if (!$entryId) { throw 'The fixture laboratory entry was not seeded.' }
+        $patient = Invoke-OwnedSql 'SELECT PatientId FROM laboratoryrequest WHERE EntryId=@entry AND CreatedByUserId=@id;' @{entry=$entryId;id=$userId}
         (Find-Id 'LaboratoryEntriesTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle(); Ready
         Set-Text 'LabSearchInput' $patient
         Invoke-Id 'RefreshEntriesButton'; Ready
@@ -236,14 +273,24 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
         if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
         Write-Output "CLEANUP own process $($process.Id) exited"
     }
-    if ($userId) {
-        if ((Invoke-SqliteScalar 'SELECT COUNT(*) FROM Users WHERE Id=@id AND Username=@name;' @{id=$userId;name=$fixture}) -ne 1) {
-            throw 'Fixture identity changed; refusing cleanup.'
+    # The WinUI host can hand the window to a second process, so also stop any instance of this exact build that
+    # started after this run began. Nothing older than the run, and nothing before the app was launched, is touched.
+    if ($runStarted) {
+        foreach ($orphan in (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($AppPath)) -ErrorAction SilentlyContinue)) {
+            if ($orphan.StartTime -lt $runStarted) { continue }
+            if ((Get-CimInstance Win32_Process -Filter "ProcessId=$($orphan.Id)").ExecutablePath -ne $AppPath) { continue }
+            Stop-Process -Id $orphan.Id -ErrorAction SilentlyContinue
         }
-        if ($entryId -and (Invoke-SqliteScalar 'SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry AND CreatedByUserId=@id AND SubmissionId=@submission;' @{entry=$entryId;id=$userId;submission=$submission}) -ne 1) {
-            throw 'Fixture entry identity changed; refusing cleanup.'
-        }
-        [void](Invoke-SqliteScalar @'
+    }
+    try {
+        if ($userId) {
+            if ((Invoke-OwnedSql 'SELECT COUNT(*) FROM Users WHERE Id=@id AND Username=@name;' @{id=$userId;name=$fixture}) -ne 1) {
+                throw 'Fixture identity changed; refusing cleanup.'
+            }
+            if ($entryId -and (Invoke-OwnedSql 'SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry AND CreatedByUserId=@id AND SubmissionId=@submission;' @{entry=$entryId;id=$userId;submission=$submission}) -ne 1) {
+                throw 'Fixture entry identity changed; refusing cleanup.'
+            }
+            [void](Invoke-OwnedSql @'
 BEGIN IMMEDIATE;
 DELETE FROM PasswordResetRequests WHERE UserId=@id AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
 DELETE FROM ActivityLog WHERE (ActorUserId=@id OR TargetUserId=@id) AND EXISTS(SELECT 1 FROM Users WHERE Id=@id AND Username=@name);
@@ -252,7 +299,16 @@ DELETE FROM LaboratoryRequestSerial WHERE CreatedByUserId=@id AND EXISTS(SELECT 
 DELETE FROM Users WHERE Id=@id AND Username=@name;
 COMMIT;
 '@ @{id=$userId;name=$fixture;entry=$(if ($entryId) { $entryId } else { -1 });submission=$submission})
-        Write-Output 'CLEANUP exact-ID branding fixtures removed'
+            Write-Output 'CLEANUP exact-ID branding fixtures removed'
+        }
+    } finally {
+        # The fixture account, its entry and its audit rows leave with the database file and the key beside it.
+        if ($ownsDirectory -and (Test-Path -LiteralPath $dataDirectory)) {
+            Remove-Item -LiteralPath $dataDirectory -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $dataDirectory) { Write-Output "CLEANUP_INCOMPLETE $dataDirectory" }
+            else { Write-Output 'CLEANUP isolated database and its protected key removed' }
+        }
+        $env:MRHUMEDLIS_DATA_DIRECTORY = $originalDirectory
     }
 }
 if ($failures.Count) { throw "$($failures.Count) native branding assertion(s) failed." }
