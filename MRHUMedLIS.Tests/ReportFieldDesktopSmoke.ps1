@@ -384,25 +384,6 @@ function Click-Toggle([string]$id, [string]$wanted, [string]$status) {
     }
     throw "The $id toggle never read $wanted after three clicks."
 }
-# Flips a check box of a dialog. Its pattern is asked first, because the middle of a check box that the dialog
-# clips can fall outside the visible part of the window, and the window reads the state back when it applies.
-function Set-Check([string]$id, [string]$wanted) {
-    $check = Wait-For { $c = Find-Id $id; if ($c -and $c.Current.IsEnabled) { $c } } "enabled $id" 20
-    Show-Control $check -InDialog
-    $state = [Enum]::Parse([Windows.Automation.ToggleState], $wanted)
-    if ((Toggle-State $check) -ne $state) {
-        try { $check.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
-    }
-    if ((Toggle-State (Find-Id $id)) -ne $state) { Click-Control (Find-Id $id) }
-    try {
-        [void](Wait-For { (Toggle-State (Find-Id $id)) -eq $state } "$id to print $wanted" 15)
-    } catch {
-        $again = Find-Id $id
-        Write-Output ("Check ${id}: state=" + (Toggle-State $again) + ' rect=' + $again.Current.BoundingRectangle +
-            ' offscreen=' + $again.Current.IsOffscreen)
-        throw
-    }
-}
 function Dump-Tree($root) {
     foreach ($child in $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)) {
         $state = $child.Current
@@ -747,21 +728,23 @@ SELECT changes();
     Show-Control $styleButton
     Invoke-Control $styleButton
     [void](Wait-For { Find-Id 'StyleFontCombo' } 'the text style dialog' 20)
-    Assert ((Toggle-State (Find-Id 'StyleBoldCheck')) -eq [Windows.Automation.ToggleState]::Indeterminate) 'Bold starts on the sheet design.'
+    # The size and the weight of the printed text belong to the sheet: the half of the bond paper is measured against
+    # the sizes the form was built with, so a field made larger than its design moves the cut line.
+    foreach ($gone in @('StyleSizeCombo', 'StyleBoldCheck', 'StyleItalicCheck')) {
+        Assert ($null -eq (Find-Id $gone)) "The text style dialog still offers $gone."
+    }
     Select-Combo 'StyleFontCombo' 'Times New Roman'
-    Select-Combo 'StyleSizeCombo' '12'
     Select-Combo 'StyleColourCombo' 'Red'
-    Set-Check 'StyleBoldCheck' 'On'
     Apply-StyleDialog
     [void](Wait-For { (Find-Id 'ReportStatusText').Current.Name -like '*prints in its chosen style*' } 'the chosen style to be reported' 20)
     Wait-Badge '3 edited fields*' 'the restyled field badge'
     Save-Document 'the saved style'
     $stored = Document-Json | ConvertFrom-Json
     Assert ($stored.FieldStyles.'patient.name'.FontFamily -ceq 'Times New Roman') 'The stored document lost the chosen font.'
-    Assert ($stored.FieldStyles.'patient.name'.FontSizePt -eq 12) 'The stored document lost the chosen size.'
-    Assert ($stored.FieldStyles.'patient.name'.Bold -eq $true) 'The stored document lost the forced bold.'
+    Assert ($null -eq $stored.FieldStyles.'patient.name'.FontSizePt) 'The dialog stored a size nobody was offered.'
+    Assert ($null -eq $stored.FieldStyles.'patient.name'.Bold) 'The dialog stored a weight nobody was offered.'
     Assert ($stored.FieldStyles.'patient.name'.ColorHex -ceq '#D11A1A') 'The stored document lost the chosen colour.'
-    Write-Output 'PASS A field can be given its own font, size, weight and colour, and the document stores them.'
+    Write-Output 'PASS A field can be given its own font and colour, and the document stores them.'
 
     # The captions around the values are chosen apart from them, and a whole group can be chosen once.
     [void](Expand-Section 'DrawerSection_LabelStyles')
@@ -771,23 +754,22 @@ SELECT changes();
     }
     [void](Open-StyleDialog 'Style_label_patient_name' 'the text style button of the name caption')
     Select-Combo 'StyleFontCombo' 'Georgia'
-    Select-Combo 'StyleSizeCombo' '14'
     Select-Combo 'StyleColourCombo' 'Blue'
     Apply-StyleDialog
     [void](Wait-For { (Find-Id 'ReportStatusText').Current.Name -like 'Name prints in its chosen style*' } 'the caption style to be reported' 20)
     Wait-Badge '4 edited fields*' 'the restyled caption badge'
     [void](Expand-Section 'DrawerSection_LabelStyles')
     [void](Open-StyleDialog 'Style_label_head' 'the text style button of the table headings')
-    Set-Check 'StyleBoldCheck' 'On'
+    Select-Combo 'StyleColourCombo' 'Maroon'
     Apply-StyleDialog
     [void](Wait-For { (Find-Id 'ReportStatusText').Current.Name -like 'Every table heading prints in its chosen style*' } 'the heading group style to be reported' 20)
     Wait-Badge '5 edited fields*' 'the restyled heading group badge'
     Save-Document 'the saved caption styles'
     $stored = Document-Json | ConvertFrom-Json
     Assert ($stored.FieldStyles.'label.patient.name'.FontFamily -ceq 'Georgia') 'The stored document lost the caption font.'
-    Assert ($stored.FieldStyles.'label.patient.name'.FontSizePt -eq 14) 'The stored document lost the caption size.'
+    Assert ($null -eq $stored.FieldStyles.'label.patient.name'.FontSizePt) 'The dialog stored a size for a caption nobody was offered one.'
     Assert ($stored.FieldStyles.'label.patient.name'.ColorHex -ceq '#004ED6') 'The stored document lost the caption colour.'
-    Assert ($stored.FieldStyles.'label.head'.Bold -eq $true) 'The stored document lost the style of the heading group.'
+    Assert ($stored.FieldStyles.'label.head'.ColorHex -ceq '#7A1F1F') 'The stored document lost the style of the heading group.'
     Assert ($null -eq $stored.FieldStyles.'label.head'.FontFamily) 'A style was stored for a heading property nobody chose.'
     Assert ($stored.FieldStyles.'patient.name'.FontFamily -ceq 'Times New Roman') 'The caption choice overwrote the choice of the value it names.'
     Write-Output 'PASS A caption and a whole group of captions take their own typeface, apart from the values they name.'

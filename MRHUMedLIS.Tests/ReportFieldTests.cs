@@ -367,14 +367,16 @@ public static class ReportFieldTests
             var document = ReportFieldCatalog.CreateBase(entry);
             var untouched = Body(LabReportHtml.Build(document, entry, editable: false));
             Equal(0, Regex.Matches(untouched, "<span style=\"").Count, "A report nobody restyled carries no declaration of its own");
-            var css = "font-family:'Times New Roman';font-size:12pt;font-weight:bold;color:#d11a1a";
+            var css = "font-family:'Times New Roman';font-weight:bold;color:#d11a1a";
             document.SetStyle("patient.name", new ReportFieldStyle
             {
                 FontFamily = "Times New Roman", FontSizePt = 12, Bold = true, ColorHex = "#D11A1A"
             });
             Equal(1, document.StyledFieldCount, "One field prints a typeface the operator chose");
-            Contains(LabReportHtml.Build(document, entry, editable: false),
-                "<span style=\"" + css + "\">Saved full name</span>", "The exported sheet keeps the chosen typeface");
+            var restyled = LabReportHtml.Build(document, entry, editable: false);
+            Contains(restyled, "<span style=\"" + css + "\">Saved full name</span>", "The exported sheet keeps the chosen typeface");
+            Check(!restyled.Contains("font-size:12pt", StringComparison.Ordinal),
+                "A size stored with a field rides along in the document but never prints, because the half sheet is measured against the design sizes");
             Contains(LabReportHtml.Build(document, entry, editable: true),
                 "data-field=\"patient.name\" style=\"" + css + "\"", "The preview shows the same typeface in the same field");
             var body = Body(LabReportHtml.Build(document, entry, editable: false));
@@ -408,7 +410,9 @@ public static class ReportFieldTests
         {
             var listed = new ReportFieldStyle { FontFamily = "Georgia", FontSizePt = 9.5, ColorHex = "#107C41" };
             Equal(null, listed.Validate(), "A listed font, size and colour are valid");
-            Contains(listed.ToCss(), "font-size:9.5pt", "A half point prints as measured");
+            Contains(listed.ToCss(), "font-family:'Georgia'", "A face prints as the sheet was told");
+            Check(!listed.ToCss().Contains("font-size", StringComparison.Ordinal),
+                "A size the sheet no longer offers still stores, and still prints at the size of the design");
             Contains(listed.ToCss(), "color:#107c41", "A colour prints as the sheet was told");
             Contains(new ReportFieldStyle { FontFamily = "Impact" }.Validate()!, "font", "A font that is not offered is refused");
             Contains(new ReportFieldStyle { FontSizePt = ReportFieldStyle.MaxSizePt + 1 }.Validate()!, "pt",
@@ -927,8 +931,10 @@ public static class ReportFieldTests
                 Equal("Courier New", loaded.ResolveStyle("row.0.result")?.FontFamily, "The row-wide font reaches a cell of the reloaded row");
                 Equal("result.row.1", loaded.HalfSheetFrom, "The measured cut line survives the round trip");
                 var sheet = Body(LabReportHtml.Build(loaded, entry, editable: false));
-                Contains(sheet, "<span style=\"font-family:'Georgia';font-size:11pt;font-weight:normal;color:#004ed6\">Saved full name</span>",
+                Contains(sheet, "<span style=\"font-family:'Georgia';font-weight:normal;color:#004ed6\">Saved full name</span>",
                     "A report printed later still shows the typeface that was chosen");
+                Check(!sheet.Contains("font-size:11pt", StringComparison.Ordinal),
+                    "A size stored by an older document is kept in the document and no longer printed.");
                 Contains(sheet, "data-unit=\"result.row.1\" data-past=\"1\"", "A report printed later still marks the overflow");
                 loaded.ResetStyle("patient.name");
                 loaded.ResetHalfSheet();

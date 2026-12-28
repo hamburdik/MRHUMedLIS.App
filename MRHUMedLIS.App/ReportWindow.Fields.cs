@@ -846,8 +846,6 @@ public sealed partial class ReportWindow
         return button;
     }
 
-    private static string SizeLabel(double points) => points.ToString("0.#", CultureInfo.InvariantCulture);
-
     private static string ColourLabelOf(string? hex) => hex is null ? AsPrinted
         : ReportFieldStyle.Colors.FirstOrDefault(colour => colour.Hex.Equals(hex, StringComparison.OrdinalIgnoreCase)).Label
             ?? AsPrinted;
@@ -861,7 +859,8 @@ public sealed partial class ReportWindow
 
     /// <summary>
     /// The typography of one printed field. Whatever is left on "(as printed)" keeps the sheet's own design, so a
-    /// report only departs from the form it was built on where an operator chose to.
+    /// report only departs from the form it was built on where an operator chose to. Only the face and the colour can
+    /// be chosen: the size belongs to the sheet, because the half of the bond paper is measured against it.
     /// </summary>
     private async Task ShowFieldStyleDialogAsync(string key, string label)
     {
@@ -870,19 +869,6 @@ public sealed partial class ReportWindow
         fonts.AddRange(ReportFieldStyle.FontFamilies);
         var font = new ComboBox { Header = "Font", ItemsSource = fonts, SelectedItem = current.FontFamily ?? AsPrinted };
         AutomationProperties.SetAutomationId(font, "StyleFontCombo");
-        var sizes = new List<string> { AsPrinted };
-        sizes.AddRange(ReportFieldStyle.FontSizesPt.Select(SizeLabel));
-        var size = new ComboBox
-        {
-            Header = "Size (pt)",
-            ItemsSource = sizes,
-            SelectedItem = current.FontSizePt is { } storedSize ? SizeLabel(storedSize) : AsPrinted
-        };
-        AutomationProperties.SetAutomationId(size, "StyleSizeCombo");
-        var bold = new CheckBox { Content = "Bold", IsThreeState = true, IsChecked = current.Bold };
-        AutomationProperties.SetAutomationId(bold, "StyleBoldCheck");
-        var italic = new CheckBox { Content = "Italic", IsThreeState = true, IsChecked = current.Italic };
-        AutomationProperties.SetAutomationId(italic, "StyleItalicCheck");
         var colourNames = new List<string> { AsPrinted };
         colourNames.AddRange(ReportFieldStyle.Colors.Select(colour => colour.Label));
         var colour = new ComboBox
@@ -894,7 +880,7 @@ public sealed partial class ReportWindow
         AutomationProperties.SetAutomationId(colour, "StyleColourCombo");
         var hint = new TextBlock
         {
-            Text = "Click Bold or Italic twice to force the plain printing, three times to leave it as the sheet designs it.",
+            Text = "The sheet keeps the size and weight of its own text, so only the face and the colour of a field can be chosen here.",
             Style = DrawerStyle("DrawerFieldLabelStyle"),
             TextWrapping = TextWrapping.Wrap
         };
@@ -908,38 +894,22 @@ public sealed partial class ReportWindow
         ReportFieldStyle ReadStyle() => new()
         {
             FontFamily = font.SelectedItem as string is { } family && family != AsPrinted ? family : null,
-            FontSizePt = size.SelectedItem as string is { } sizeText && sizeText != AsPrinted
-                ? double.Parse(sizeText, CultureInfo.InvariantCulture)
-                : null,
-            Bold = bold.IsChecked,
-            Italic = italic.IsChecked,
             ColorHex = ColourHexOf(colour.SelectedItem as string)
         };
         void ShowStyle()
         {
             var style = ReadStyle();
             preview.FontFamily = new FontFamily(style.FontFamily ?? "Segoe UI");
-            preview.FontSize = style.FontSizePt is { } points ? points * 96 / 72 : 12;
-            preview.FontWeight = style.Bold == true ? FontWeights.Bold : FontWeights.Normal;
-            preview.FontStyle = style.Italic == true
-                ? Windows.UI.Text.FontStyle.Italic
-                : Windows.UI.Text.FontStyle.Normal;
             preview.Foreground = new SolidColorBrush(style.ColorHex is { } hex
                 ? HexColor(hex)
                 : Windows.UI.Color.FromArgb(255, 0x11, 0x11, 0x11));
         }
         font.SelectionChanged += (_, _) => ShowStyle();
-        size.SelectionChanged += (_, _) => ShowStyle();
-        bold.Click += (_, _) => ShowStyle();
-        italic.Click += (_, _) => ShowStyle();
         colour.SelectionChanged += (_, _) => ShowStyle();
         ShowStyle();
 
         var form = new StackPanel { Spacing = 8, Width = 340 };
         form.Children.Add(font);
-        form.Children.Add(size);
-        form.Children.Add(bold);
-        form.Children.Add(italic);
         form.Children.Add(colour);
         form.Children.Add(hint);
         form.Children.Add(new Border

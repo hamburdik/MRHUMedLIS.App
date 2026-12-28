@@ -179,7 +179,7 @@ public sealed class ReportDocument
 /// <summary>
 /// How one report field prints: the typeface choices an operator made for its text. Every property is optional,
 /// and only the listed fonts, sizes and colours can be stored, so a document can never carry free text into the
-/// style of the printed sheet.
+/// style of the printed sheet. A stored size is still a listed one, but it is the sheet that sets the size.
 /// </summary>
 public sealed class ReportFieldStyle
 {
@@ -227,13 +227,17 @@ public sealed class ReportFieldStyle
         return null;
     }
 
-    /// <summary>The declarations written into the sheet, empty when the field prints as designed.</summary>
+    /// <summary>
+    /// The declarations written into the sheet, empty when the field prints as designed. The size of the text is not
+    /// one of them: the half of the long bond sheet is measured against the sizes the form was built with, so a field
+    /// printed larger than its design moves the cut line and pushes everything after it off the half. A size an older
+    /// document stored stays stored and simply prints at the size the sheet was designed for.
+    /// </summary>
     public string ToCss()
     {
         if (Validate() is not null) return string.Empty;
-        var parts = new List<string>(5);
+        var parts = new List<string>(4);
         if (!string.IsNullOrEmpty(FontFamily)) parts.Add("font-family:'" + FontFamily + "'");
-        if (FontSizePt is { } size) parts.Add("font-size:" + size.ToString("0.#", CultureInfo.InvariantCulture) + "pt");
         if (Bold is { } bold) parts.Add("font-weight:" + (bold ? "bold" : "normal"));
         if (Italic is { } italic) parts.Add("font-style:" + (italic ? "italic" : "normal"));
         if (!string.IsNullOrEmpty(ColorHex)) parts.Add("color:" + ColorHex.ToLowerInvariant());
