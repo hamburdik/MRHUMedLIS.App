@@ -14,7 +14,7 @@
                         <StackPanel Spacing="9">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                 <TextBlock Text="Product" FontSize="13"/>
-                                <TextBlock Grid.Column="1" Text="MRHUMedLIS — Malungon RHU Clinical Laboratory" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="1" Text="MSHCMedLIS — Malungon Super Health Center Clinical Laboratory" FontWeight="SemiBold"/>
                             </Grid>
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                 <TextBlock Text="Version" FontSize="13"/>
