@@ -298,7 +298,9 @@ public sealed partial class AdministratorSettingsView : UserControl
     private void DeleteUserInput_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (DeleteUserInput.SelectedItem is not User user) { DeleteUserButton.IsEnabled = false; return; }
-        DeleteUserDetailsText.Text = $"USER ID {user.Id} • {user.Username} • {user.RoleName} • {user.AccountStatus}";
+        // The account number is an internal key, so the deletion line names the account and its standing, the way the
+        // accounts card titles the row it has open.
+        DeleteUserDetailsText.Text = $"{user.Username} • {user.RoleName} • {user.AccountStatus}";
         // The vendor row is the last authority on the workstation, so it never opens for deletion, not even to the
         // account that carries it. Beside it super.admin takes back any superuser rank it issued, the identity names
         // included, while the other permanent accounts still stop short of that rank.
@@ -321,7 +323,7 @@ public sealed partial class AdministratorSettingsView : UserControl
     {
         if (DeleteUserInput.SelectedItem is not User user) throw new InvalidOperationException("Select a User to Delete.");
         if (!await ConfirmDeletionAsync("Delete User Account?",
-            $"Permanently delete {user.Username} (USER ID {user.Id}) and its login credentials and password-recovery requests?\n\nSaved laboratory records, staff attribution and all activity logs will remain. This cannot be undone.", user.Username)) return;
+            $"Permanently delete the account {user.Username} and its login credentials and password-recovery requests?\n\nSaved laboratory records, staff attribution and all activity logs will remain. This cannot be undone.", user.Username)) return;
         var actorId = Actor.Id;
         await Task.Run(() => AccountAdminService.DeleteUserAsync(actorId, user.Id, user.Username));
         await LoadDeletionUsersAsync();

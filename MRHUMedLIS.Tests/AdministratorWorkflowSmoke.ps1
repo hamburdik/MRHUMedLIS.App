@@ -826,6 +826,11 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty,$true)))
     } 'issued identity choice'
     $doomed.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    # The account number is an internal key, so this line names the account, its rank and its standing, the way the
+    # accounts card titles the row it has open.
+    $details=(Find-Id 'DeleteUserDetailsText').Current.Name
+    if ($details -match 'USER ID') { throw "Deletion details still print the internal account number: $details" }
+    if ($details -notlike ('*'+$identityName+'*')) { throw "Deletion details lost the account name: $details" }
     if (!(Find-Id 'DeleteUserButton').Current.IsEnabled) { throw 'super.admin cannot delete the superuser account it issued.' }
     Capture 'vendor-delete-superuser.png'
     Invoke-Id 'DeleteUserButton'
