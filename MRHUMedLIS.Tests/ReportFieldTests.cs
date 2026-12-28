@@ -23,6 +23,31 @@ public static class ReportFieldTests
             Equal(1, document.TableRows.Count, "Every saved row is carried over");
             Equal("Saved test", document.TableRows[0].Test, "The first saved row");
         });
+        await runner.RunAsync("Report document: the header lines print the letterhead this workstation renamed", () =>
+        {
+            var entry = Entry();
+            var letterhead = new Dictionary<string, string>
+            {
+                ["letterhead.clinic"] = "Malungon RHU Laboratory",
+                ["letterhead.accreditation"] = "DOH Licensed (No. 12-0016-22-PCF-9)"
+            };
+            var document = ReportFieldCatalog.CreateBase(entry, letterhead);
+            Equal("Malungon RHU Laboratory", document.Value("header.clinic"), "A renamed letterhead line prints in the header");
+            Equal("Municipality of Malungon", document.Value("header.municipality"), "A letterhead line nobody renamed stays as designed");
+            Equal(ReportFieldCatalog.Version, document.Value("header.version"), "The version badge is not a letterhead line");
+            var html = LabReportHtml.Build(document, entry, editable: false);
+            Contains(html, "Malungon RHU Laboratory", "The sheet prints the renamed laboratory line where the header stands");
+            Contains(html, "DOH Licensed (No. 12-0016-22-PCF-9)", "The renamed accreditation line prints too");
+            document.SetOverride("header.clinic", "Typed By Hand");
+            Contains(LabReportHtml.Build(document, entry, editable: false), "Typed By Hand",
+                "A hand edit of the line outprints the letterhead of the workstation");
+            var standing = ReportFieldCatalog.CreateBase(entry);
+            Equal("MALUNGON RHU CLINICAL LABORATORY", standing.Value("header.clinic"),
+                "Without a rename the sheet prints the text it was built with");
+            ReportFieldCatalog.RefreshBase(standing, entry, replaceRows: false, letterhead);
+            Equal("Malungon RHU Laboratory", standing.Value("header.clinic"),
+                "Refreshing the document follows a letterhead renamed while the preview stood open");
+        });
         await runner.RunAsync("Report document: an overridden built-in field prints the edit and keeps the saved value", () =>
         {
             var entry = Entry();

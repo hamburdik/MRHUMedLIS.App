@@ -85,12 +85,46 @@ public static class ReportFieldCatalog
     public static string Label(string key) =>
         All.FirstOrDefault(field => field.Key == key)?.Label ?? key;
 
+    /// <summary>
+    /// The request-page letterhead line each header field prints, so the one rename the vendor makes on the
+    /// Customize Fields card reaches the Patient Laboratory Request page and every report sheet alike. A header
+    /// field missing here, the version badge, is not a letterhead line and keeps the text the sheet was built with.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> LetterheadKeys = new Dictionary<string, string>
+    {
+        ["header.municipality"] = "letterhead.municipality",
+        ["header.office"] = "letterhead.office",
+        ["header.clinic"] = "letterhead.clinic",
+        ["header.address"] = "letterhead.address",
+        ["header.email"] = "letterhead.email",
+        ["header.accreditation"] = "letterhead.accreditation"
+    };
+
+    private static void SeedValues(ReportDocument document, LabEntryRecord entry,
+        IReadOnlyDictionary<string, string>? letterhead)
+    {
+        foreach (var field in All) document.BuiltInValues[field.Key] = BaseValue(field, entry, letterhead);
+    }
+
+    /// <summary>
+    /// The value one field carries before any hand edit: the line this workstation renamed, when the field is a
+    /// header line and the vendor chose one for it, and otherwise the text the field was built with.
+    /// </summary>
+    private static string BaseValue(ReportFieldDescriptor field, LabEntryRecord entry,
+        IReadOnlyDictionary<string, string>? letterhead)
+    {
+        if (letterhead is not null && LetterheadKeys.TryGetValue(field.Key, out var line)
+            && letterhead.TryGetValue(line, out var renamed) && !string.IsNullOrWhiteSpace(renamed)) return renamed;
+        return field.Base(entry);
+    }
+
     /// <summary>A document that carries the saved values of one laboratory request and nothing else.</summary>
-    public static ReportDocument CreateBase(LabEntryRecord entry)
+    public static ReportDocument CreateBase(LabEntryRecord entry,
+        IReadOnlyDictionary<string, string>? letterhead = null)
     {
         ArgumentNullException.ThrowIfNull(entry);
         var document = new ReportDocument { TemplateId = entry.LaboratoryCode, RecordId = entry.EntryId };
-        foreach (var field in All) document.BuiltInValues[field.Key] = field.Base(entry);
+        SeedValues(document, entry, letterhead);
         document.Signatories.Pathologist = SignatoryName(entry, LabSignatory.Pathologist);
         document.Signatories.Examiner = SignatoryName(entry, LabSignatory.Examiner);
         document.Signatories.IncludeValidator = true;
@@ -102,11 +136,12 @@ public static class ReportFieldCatalog
     /// Refreshes the saved values of a document after the laboratory request changed, keeping the edits a
     /// user made. Rows the user already edited are left alone.
     /// </summary>
-    public static void RefreshBase(ReportDocument document, LabEntryRecord entry, bool replaceRows)
+    public static void RefreshBase(ReportDocument document, LabEntryRecord entry, bool replaceRows,
+        IReadOnlyDictionary<string, string>? letterhead = null)
     {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(entry);
-        foreach (var field in All) document.BuiltInValues[field.Key] = field.Base(entry);
+        SeedValues(document, entry, letterhead);
         document.TemplateId = entry.LaboratoryCode;
         document.RecordId = entry.EntryId;
         if (!document.HasOverride(SignatoryKey(LabSignatory.Pathologist, "name")))

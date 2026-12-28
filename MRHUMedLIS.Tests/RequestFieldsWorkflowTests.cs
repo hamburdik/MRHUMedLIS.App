@@ -247,6 +247,23 @@ public static class RequestFieldsWorkflowTests
             await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
+        await runner.RunAsync("Request fields: the report sheet is handed the letterhead lines of this workstation only", async () =>
+        {
+            Equal(2, await RequestFieldSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
+            {
+                ["letterhead.clinic"] = "Malungon RHU Laboratory",
+                ["page.title"] = "Request Slip"
+            }), "Both renames must be stored.");
+            var letterhead = await RequestFieldSettingsService.ReadLetterheadAsync();
+            Equal("Malungon RHU Laboratory", letterhead.GetValueOrDefault("letterhead.clinic"),
+                "The read the sheet uses carries the line the vendor renamed.");
+            Check(!letterhead.ContainsKey("page.title"), "A wording the report has no header line for is not handed to the sheet.");
+            Equal(1, await RequestFieldSettingsService.ResetLetterheadAsync(superAdmin));
+            Check(!(await RequestFieldSettingsService.ReadLetterheadAsync()).ContainsKey("letterhead.clinic"),
+                "A reset letterhead line leaves the sheet the text it was built with.");
+            await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
+        });
+
         await runner.RunAsync("Request fields: renaming the page writes one settings row and no schema", async () =>
         {
             Equal("patient_request_field.field.age", RequestFieldSettingsService.SettingKey("field.age"));

@@ -661,7 +661,10 @@ public sealed partial class ReportWindow : Window
         foreach (var row in entry.Results ?? []) _savedRows.Add(ReportTableRow.FromRow(row));
         // The preview shows the signatories as currently edited; Save PDF and Print save them first.
         if (_signatoriesLoaded) entry.Signatories = PreviewSignatories();
-        ReportFieldCatalog.RefreshBase(_document, entry, replaceRows: false);
+        // The header lines print the letterhead this workstation renamed, the same lines the request page shows, so a
+        // rename on the Customize Fields card reaches the preview and the saved sheet without touching the record.
+        var letterhead = await Task.Run(RequestFieldSettingsService.ReadLetterheadAsync);
+        ReportFieldCatalog.RefreshBase(_document, entry, replaceRows: false, letterhead);
         _previewIdentity = $"Patient: {entry.PatientName} ({entry.PatientId})\n" +
             $"Laboratory: {entry.LaboratoryName} ({entry.LaboratoryCode})\nEntry: {entry.EntryId}";
         _pdfBaseName = LabReportFiles.PdfBaseName(entry);

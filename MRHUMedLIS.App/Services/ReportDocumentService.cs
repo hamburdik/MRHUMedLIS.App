@@ -45,12 +45,13 @@ public static class ReportDocumentService
 
     /// <summary>
     /// The document of one laboratory request: the saved values first, then the stored edits on top of them.
-    /// A request without a stored document gets the saved values alone.
+    /// A request without a stored document gets the saved values alone. The header lines start from the letterhead
+    /// this workstation renamed, so a report prints the same header the request page shows.
     /// </summary>
     public static async Task<ReportDocument> LoadAsync(int actorId, LabEntryRecord entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        var document = ReportFieldCatalog.CreateBase(entry);
+        var document = ReportFieldCatalog.CreateBase(entry, await RequestFieldSettingsService.ReadLetterheadAsync());
         var payload = await ReadAsync(actorId, DocumentKeyPrefix + entry.EntryId);
         var stored = Deserialize(payload);
         if (stored is null)

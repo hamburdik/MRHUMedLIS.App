@@ -985,7 +985,9 @@ SELECT changes();
             $drop = Wait-For { $c = Find-Live-Id ('ResetLogo_' + $slot); if ($c -and $c.Current.IsEnabled) { $c } } "the reset of the $slot logo" 20
             Show-Control $drop
             Invoke-Control $drop
-            $dropped = Wait-For { !(Test-Path -LiteralPath $stored) } "the $slot logo to be dropped" 10
+            # The stored copy disappears when the window lets go of its image stream, which can lag a click behind,
+            # so a slow drop is answered by clicking again rather than by ending the run.
+            try { $dropped = [bool](Wait-For { !(Test-Path -LiteralPath $stored) } "the $slot logo to be dropped" 10) } catch { $dropped = $false }
         }
         if (!$dropped) {
             Write-Output ("Reset of the $slot logo did not take. Status: " + (Find-Id 'ReportStatusText').Current.Name)
@@ -993,6 +995,30 @@ SELECT changes();
         }
     }
     Write-Output 'PASS Chosen logos are drawn in the one letterhead room, so both seals match and the header keeps its height.'
+
+    # The header lines of the sheet are the letterhead the vendor renames on the Customize Fields card, so a rename
+    # there prints in the preview and in the saved PDF rather than only on the request page. The card writes the same
+    # settings row here, because the picker that renames it is driven by the request fields smoke.
+    $clinicLine = 'Malungon RHU ' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+    Assert ((Invoke-SqliteScalar "INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES ('patient_request_field.letterhead.clinic', @line) ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue; SELECT changes();" @{line=$clinicLine}) -ge 1) 'The letterhead rename was not stored.'
+    # Reading the request again rebuilds the base values of the document, which is what a standing preview does
+    # when the letterhead is renamed between two reports. The drawer editor carries the value the sheet renders,
+    # because the printed page itself lives in the browser control and is read from its own HTML in the console suite.
+    Click-Toggle 'EditFieldsToggle' 'Off' 'Edit Fields is off*'
+    Click-Toggle 'EditFieldsToggle' 'On' 'Edit Fields is on*'
+    [void](Wait-For { Find-Name 'Custom & Editable Fields' } 'the field drawer again' 20)
+    $clinicEditor = Wait-For { $c = Find-Live-Id 'Field_header_clinic'; if ($c -and (Get-Value $c) -ceq $clinicLine) { $c } } 'the sheet to carry the renamed letterhead line' 30
+    Assert ($null -ne $clinicEditor) 'The sheet editor did not take the renamed letterhead line.'
+    Assert (!(Find-Live-Id 'Reset_header_clinic').Current.IsEnabled) 'The renamed letterhead reached the sheet as a hand edit instead of as its base value.'
+    Write-Output ("SHEETTEXT| the browser control names the sheet text: " +
+        [bool](Find-Raw $window { param($element) $element.Current.Name -like ('*' + $clinicLine + '*') }))
+    [void](Invoke-SqliteScalar "DELETE FROM ApplicationSettings WHERE SettingKey='patient_request_field.letterhead.clinic';")
+    Click-Toggle 'EditFieldsToggle' 'Off' 'Edit Fields is off*'
+    Click-Toggle 'EditFieldsToggle' 'On' 'Edit Fields is on*'
+    [void](Wait-For { Find-Name 'Custom & Editable Fields' } 'the field drawer after the reset' 20)
+    $returned = 'MALUNGON RHU CLINICAL LABORATORY'
+    [void](Wait-For { $c = Find-Live-Id 'Field_header_clinic'; if ($c -and (Get-Value $c) -ceq $returned) { $c } } 'the clinic line to return after the reset' 30)
+    Write-Output 'PASS The report sheet prints the letterhead this workstation renamed and returns to it after a reset.'
 
     Post-Close
     [void](Wait-For { !(Window-With 'SavePdfButton') } 'the closed report window' 20)

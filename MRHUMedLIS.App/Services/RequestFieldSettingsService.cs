@@ -21,6 +21,19 @@ public static class RequestFieldSettingsService
         WordingStore.ReadAsync(RequestFieldCatalog.Set, actorId);
 
     /// <summary>
+    /// The letterhead lines this workstation renamed, which the report sheet prints as its own header. Read without an
+    /// account because a released report is rendered for whoever reviews it, and a letterhead row holds no patient
+    /// data. Only the letterhead group comes back, since that is the part of the request page the sheet shares.
+    /// </summary>
+    public static async Task<Dictionary<string, string>> ReadLetterheadAsync()
+    {
+        var stored = await WordingStore.ReadWorkstationAsync(RequestFieldCatalog.Set);
+        return stored
+            .Where(pair => pair.Key.StartsWith(RequestFieldCatalog.LetterheadGroup + ".", StringComparison.Ordinal))
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>
     /// Stores the wordings the manager staged. A blank wording removes the row so the field prints as designed, and a
     /// wording that already stands is left alone, so saving the page twice writes nothing and audits nothing.
     /// </summary>
