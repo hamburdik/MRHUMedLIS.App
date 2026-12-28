@@ -19,51 +19,51 @@
 
             <TextBlock Text="Username" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,0,0,4"/>
             <TextBox x:Name="UsernameInput"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"/>
 
             <TextBlock Text="Role / Job Description" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <ComboBox x:Name="RoleInput"
                       PlaceholderText="Select a role"
-                      Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                      Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                       Padding="10,8" FontSize="14"
                       HorizontalAlignment="Stretch"
                       DisplayMemberPath="Name"/>
 
             <TextBlock Text="First Name" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <TextBox x:Name="FirstNameInput"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"/>
 
             <TextBlock Text="Middle Name" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <TextBox x:Name="MiddleNameInput"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"/>
 
             <TextBlock Text="Last Name" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <TextBox x:Name="LastNameInput"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"/>
 
-            <TextBlock Text="Email Address" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
+            <TextBlock Text="Email Address (optional)" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <TextBox x:Name="EmailInput"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"/>
 
-            <TextBlock Text="PRC License No (optional)" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
+            <TextBlock Text="PRC License No *" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <TextBox x:Name="PrcLicenseNumberInput" MaxLength="50"
-                     AutomationProperties.Name="PRC License No (optional)"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     AutomationProperties.Name="PRC License No *"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"/>
 
             <TextBlock Text="Password" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <PasswordBox x:Name="PasswordInput"
-                         Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                         Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                          Padding="10,8" FontSize="14"/>
 
             <TextBlock Text="Confirm Password" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,12,0,4"/>
             <PasswordBox x:Name="ConfirmPasswordInput"
-                         Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                         Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                          Padding="10,8" FontSize="14"/>
 
             <Button x:Name="RegisterButton"

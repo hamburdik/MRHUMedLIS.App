@@ -85,7 +85,7 @@ public static class AccountRecoveryService
     public static Task<string> ApproveAsync(int actorId, int requestId) =>
         AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, actorRole) =>
         {
-            var userId = await AuthorizeRequestAsync(connection, transaction, actorRole, requestId, requireActive: true);
+            var userId = await AuthorizeRequestAsync(connection, transaction, actorId, actorRole, requestId, requireActive: true);
             var code = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
             using var command = new SqliteCommand("""
                 UPDATE PasswordResetRequests SET Status = 'Approved', ApprovedByUserId = @actorId,
@@ -105,7 +105,7 @@ public static class AccountRecoveryService
     public static Task RejectAsync(int actorId, int requestId) =>
         AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, actorRole) =>
         {
-            var userId = await AuthorizeRequestAsync(connection, transaction, actorRole, requestId, requireActive: false);
+            var userId = await AuthorizeRequestAsync(connection, transaction, actorId, actorRole, requestId, requireActive: false);
             using var command = new SqliteCommand("""
                 UPDATE PasswordResetRequests SET Status = 'Rejected', CodeHash = NULL, CompletedAt = strftime('%Y-%m-%d %H:%M:%f', 'now')
                 WHERE Id = @id AND UserId = @userId AND Status IN ('Pending', 'Approved');
@@ -189,8 +189,9 @@ public static class AccountRecoveryService
     private static byte[] CodeHash(string code) => SHA256.HashData(Encoding.UTF8.GetBytes(code));
 
     private static async Task<int> AuthorizeRequestAsync(SqliteConnection connection, SqliteTransaction transaction,
-        string actorRole, int requestId, bool requireActive)
+        int actorId, string actorRole, int requestId, bool requireActive)
     {
+        await AccountAdminService.RequireAdministratorTenureAsync(connection, transaction, actorId, actorRole);
         int userId;
         using (var command = new SqliteCommand("SELECT UserId FROM PasswordResetRequests WHERE Id = @id;", connection, transaction))
         {

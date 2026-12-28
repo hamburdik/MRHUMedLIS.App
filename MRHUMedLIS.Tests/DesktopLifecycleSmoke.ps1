@@ -88,16 +88,25 @@ function Stop-App {
         $script:process = $null
     }
 }
-function Login-Superuser {
-    Set-Text 'UsernameInput' $users.super.Name
+function Login-As($name) {
+    Set-Text 'UsernameInput' $name
     (Find-Id 'ShowPasswordCheck').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     Set-Text 'PasswordRevealInput' $password
     $texts = $window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text))
     $captcha = ($texts | Where-Object { $_.Current.Name -match '^[A-Z2-9]$' } | ForEach-Object { $_.Current.Name }) -join ''
     Set-Text 'CaptchaInput' $captcha
     Invoke-Id 'LoginButton'
-    Use-Window 'OpenLaboratoryButton'
+}
+function Login-Superuser {
+    # A Superuser is never taken to the laboratory page, so the sign in lands on the Dashboard window that holds the
+    # accounts, which is the window its own sign out button belongs to.
+    Login-As $users.super.Name
+    Use-Window 'AdminSignOutButton'
     Ready
+}
+function Login-Staff {
+    Login-As $users.staff.Name
+    Use-Window 'SignOutButton'
 }
 function Show-RequestForm {
     # The laboratory page opens on its own dashboard, so bring the request form forward for the draft checks.
@@ -109,9 +118,9 @@ function Show-RequestForm {
     } 'request form forward' 30)
 }
 function Open-Laboratory {
-    Login-Superuser
-    Invoke-Id 'OpenLaboratoryButton'
-    Use-Window 'AdministrationButton'
+    # Only an MLS reaches the laboratory page, so the draft and sign out cases run as staff. The administration switch
+    # is not anchored here because a staff session is never offered that button at all.
+    Login-Staff
     Show-RequestForm
     Set-Text 'PatientFirstNameInput' 'Unsaved Lifecycle Draft'
 }
@@ -135,10 +144,14 @@ function Unlock-User {
     }
 }
 function Check-LabBusy($stage) {
-    foreach ($id in 'SubmitEntryButton','ClearEntryButton','FormScrollViewer','SignOutButton','AdministrationButton') {
+    foreach ($id in 'SubmitEntryButton','ClearEntryButton','FormScrollViewer','SignOutButton') {
         $control = Wait-For { Find-Id $id } "$stage contains $id"
         Check (!$control.Current.IsEnabled) "$stage disables $id"
     }
+    # A staff session is never offered the administration switch, so the stage can only be judged by it being absent or
+    # sitting disabled; the Administration case proves the rank rule behind that.
+    $switch = Find-Id 'AdministrationButton'
+    Check (!$switch -or !$switch.Current.IsEnabled) "$stage leaves no live administration switch"
 }
 function Try-Close($stage) {
     $handle = $script:windowHandle
@@ -172,6 +185,13 @@ SELECT @name,'Lifecycle','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE
 '@ @{name=$fixture+'_super';email=$fixture+'@example.invalid';hash=$hash}
     if (!$id) { throw 'Superuser role is not installed.' }
     $users.super = @{Id=[int]$id;Name=$fixture+'_super'}
+    $staffId = Invoke-SqliteScalar @'
+INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus)
+SELECT @name,'Lifecycle','Scientist',@email,@hash,RoleId,'Active' FROM Roles
+WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' RETURNING Id;
+'@ @{name=$fixture+'_staff';email=$fixture+'-staff@example.invalid';hash=$hash}
+    if (!$staffId) { throw 'Medical laboratory role is not installed.' }
+    $users.staff = @{Id=[int]$staffId;Name=$fixture+'_staff'}
     $cases = if ($Case -eq 'All') { @('SignOut','Administration','Registration','Report') } else { @($Case) }
     foreach ($test in $cases) {
         try {
@@ -187,41 +207,16 @@ SELECT @name,'Lifecycle','Fixture',@email,@hash,RoleId,'Active' FROM Roles WHERE
                     Try-Close 'pending sign out'
                     Unlock-User
                     Check-SingleLogin $sourceHandle
-                    Check ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@id AND Action='Logout';" @{id=$id}) -eq 1) 'sign out writes exactly one logout audit'
+                    Check ((Invoke-SqliteScalar "SELECT COUNT(*) FROM ActivityLog WHERE ActorUserId=@id AND Action='Logout';" @{id=$users.staff.Id}) -eq 1) 'sign out writes exactly one logout audit'
                 }
                 'Administration' {
                     Open-Laboratory
-                    $sourceHandle = [IntPtr]$window.Current.NativeWindowHandle
-                    Invoke-Id 'AdministrationButton'
-                    [void](Wait-For { Find-Name 'Switch to Administration?' })
-                    Check-LabBusy 'administration confirmation'
-                    Try-Close 'administration confirmation'
-                    if (![LifecycleNative]::IsWindow($sourceHandle)) { break }
-                    Invoke-Name 'Cancel'
-                    [void](Wait-For { (Find-Id 'SubmitEntryButton').Current.IsEnabled })
-                    Check ((Get-Text 'PatientFirstNameInput') -eq 'Unsaved Lifecycle Draft') 'cancelled administration preserves draft'
-                    # BEGIN IMMEDIATE permits authorization reads. Keep the
-                    # busy/WM_CLOSE checks at confirmation rather than require a read block.
-                    Invoke-Id 'AdministrationButton'
-                    [void](Wait-For { Find-Name 'Switch to Administration?' })
-                    Check-LabBusy 'administration switch confirmation'
-                    Try-Close 'administration switch confirmation'
-                    Invoke-Name 'Switch'
-                    Use-Window 'OpenLaboratoryButton'; Ready
-                    Check (![LifecycleNative]::IsWindow($sourceHandle)) 'successful administration closes original lab window'
-                    Check (@(App-Windows).Count -eq 1) 'administration opens exactly one destination'
-                    Invoke-Id 'OpenLaboratoryButton'; Use-Window 'AdministrationButton'
-                    Show-RequestForm
-                    Set-Text 'PatientFirstNameInput' 'Preserve Rejected Navigation'
-                    [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Inactive' WHERE Id=@id AND Username=@name;" @{id=$id;name=$users.super.Name})
-                    Invoke-Id 'AdministrationButton'; Invoke-Name 'Switch'
-                    [void](Wait-For { Find-Name 'An active administrator account is required.' })
-                    Check-LabBusy 'administration error dialog'
-                    Try-Close 'administration error dialog'
-                    Invoke-Name 'OK'
-                    [void](Wait-For { (Find-Id 'SubmitEntryButton').Current.IsEnabled })
-                    Check ((Get-Text 'PatientFirstNameInput') -eq 'Preserve Rejected Navigation') 'authorization error restores controls and preserves draft'
-                    [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Active' WHERE Id=@id AND Username=@name;" @{id=$id;name=$users.super.Name})
+                    # The switch is shown only to a Superuser and a Superuser is never taken to this page, so a staff
+                    # session must not be offered the button at all. A collapsed control stays out of a control view
+                    # search, which is the same thing the operator sees.
+                    Check (!(Find-Id 'AdministrationButton')) 'a staff laboratory session is not offered the administration switch'
+                    Check (@(App-Windows).Count -eq 1) 'the staff session keeps exactly one window'
+                    Check ((Get-Text 'PatientFirstNameInput') -eq 'Unsaved Lifecycle Draft') 'the staff draft is untouched by the missing switch'
                 }
                 'Registration' {
                     Registration-Form $users.super.Name
@@ -287,8 +282,19 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
                     Invoke-Id 'ReprintPdfButton'
                     Use-Window 'PrintReportButton'
                     $previewLoaded = $false
-                    try { [void](Wait-For { (Find-Id 'PrintReportButton').Current.IsEnabled } 'report loaded' 30); $previewLoaded = $true }
-                    catch { throw ("Report preview not ready: " + (Find-Id 'ReportStatusText').Current.Name) }
+                    # The preview renders slowly on a cold database, and a request saved without signatories is asked
+                    # about the VALIDATOR on the way, which holds the page busy until that prompt is answered.
+                    $previewTimer = [Diagnostics.Stopwatch]::StartNew()
+                    while ($previewTimer.Elapsed.TotalSeconds -lt 90) {
+                        if (Find-Name 'Available VALIDATOR?') {
+                            $decline = Find-Name 'No'
+                            if ($decline) { try { $decline.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() } catch { } }
+                        }
+                        $print = Find-Id 'PrintReportButton'
+                        if ($print -and $print.Current.IsEnabled) { $previewLoaded = $true; break }
+                        Start-Sleep -Milliseconds 400
+                    }
+                    if (!$previewLoaded) { throw ("Report preview not ready: " + (Find-Id 'ReportStatusText').Current.Name) }
                     [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Inactive' WHERE Id=@id AND Username=@name;" @{id=$id;name=$users.super.Name})
                     $browser = Wait-For { Find-Id 'ReportBrowser' }
                     [void][LifecycleNative]::SetForegroundWindow($windowHandle)
@@ -322,7 +328,6 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
                     Check ($changed/$samples -lt 0.15) 'Ctrl+P cannot replace the saved report with an unaudited browser print overlay'
                     Check (!$printUi) 'Ctrl+P cannot open browser-native print UI after account revocation'
                     if ($printUi) { break }
-                    if (!$previewLoaded) { throw 'Report preview unavailable; authorized print handler could not be exercised.' }
                     Invoke-Id 'PrintReportButton'
                     try { [void](Wait-For { (Find-Id 'ReportStatusText').Current.Name -eq 'An active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) or administrator account is required.' } 'authorized print handler rejects revoked account') }
                     catch {
@@ -337,6 +342,10 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
             Unlock-User
             Stop-App
             [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Active' WHERE Id=@id AND Username=@name;" @{id=$id;name=$users.super.Name})
+            [void](Invoke-SqliteScalar "UPDATE Users SET AccountStatus='Active' WHERE Id=@id AND Username=@name;" @{id=$users.staff.Id;name=$users.staff.Name})
+            # Signing out keeps the unfinished form as a draft, and the next sign in is asked about it before the page can
+            # be brought forward, so every case has to start without one.
+            [void](Invoke-SqliteScalar 'DELETE FROM AccountEntryDraft WHERE UserId=@id;' @{id=$users.staff.Id})
         }
     }
 } finally {

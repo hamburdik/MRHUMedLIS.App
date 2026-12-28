@@ -1042,6 +1042,24 @@ public static class ReportWorkflowTests
                     "Active MLS retains access to existing Laboratory Entries");
                 Equal(activity.Count, (await AuditService.GetEntriesAsync(administrator)).Count, "Dashboard reads do not create activities");
             });
+
+            await runner.RunAsync("Dashboard SQLite: technologist slices name the person and keep the account number only for namesakes", async () =>
+            {
+                var shared = await LabAdminService.GetStatusAsync(administrator, LaboratoryEntryGrouping.MedicalTechnologist);
+                Equal(2, shared.Count, "Two technologists hold the status fixtures");
+                Check(shared.All(slice => slice.Label.Contains("USER ID", StringComparison.Ordinal)), "Every namesake slice keeps its number");
+                using (var rename = new SqliteCommand("UPDATE Users SET FirstName = 'Unique', MiddleName = 'Sole', LastName = 'Fixture' WHERE Id = @id;", connection))
+                {
+                    rename.Parameters.Add("@id", SqliteType.Integer).Value = namesake;
+                    Equal(1, await rename.ExecuteNonQueryAsync(), "One namesake account was given a sole name");
+                }
+                var renamed = await LabAdminService.GetStatusAsync(administrator, LaboratoryEntryGrouping.MedicalTechnologist);
+                Equal("Unique Sole Fixture", renamed.Single(slice => slice.Key == namesake.ToString(CultureInfo.InvariantCulture)).Label,
+                    "A complete name shared by nobody prints without the account number");
+                Equal("Report Middle Fixture", renamed.Single(slice => slice.Key == creator.ToString(CultureInfo.InvariantCulture)).Label,
+                    "The account left without a namesake loses its number too");
+                Equal(shared.Sum(slice => slice.Count), renamed.Sum(slice => slice.Count), "Only the label moved, never the counts");
+            });
         }
         finally { await CleanupAsync(connection, users); }
     }

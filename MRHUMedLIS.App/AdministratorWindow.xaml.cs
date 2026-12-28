@@ -17,6 +17,7 @@ public sealed partial class AdministratorWindow : Window
     private bool _isClosed;
     private bool _sessionExpired;
     private int _editedUserId;
+    private bool _vendorAccount;
     private string _section = string.Empty;
     private ActivityUserFilter? _activityFilter;
     private string _activityFilterLabel = string.Empty;
@@ -32,7 +33,8 @@ public sealed partial class AdministratorWindow : Window
         // application ships with.
         var wording = AppWordingSettingsService.ReadForWindow();
         var styles = AppWordingSettingsService.ReadStylesForWindow();
-        AdminIdentityText.Text = $"{AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, wording)} • {user.Username} • USER ID {user.Id} • {user.RoleName}";
+        // The account number is an internal key, so the header names the clinic, the signed-in account and its role.
+        AdminIdentityText.Text = $"{AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, wording)} • {user.Username} • {user.RoleName}";
         WordingStyleApply.To(AdminIdentityText, AppWordingCatalog.ApplicationNameKey, styles);
         var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
@@ -109,10 +111,13 @@ public sealed partial class AdministratorWindow : Window
             SettingsTab.Visibility = canAccessSettings ? Visibility.Visible : Visibility.Collapsed;
             if (!canAccessSettings && _section == "Settings") SelectSection("Dashboard");
             var canOpenSuperAdmin = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(_actor.Id));
+            _vendorAccount = canOpenSuperAdmin;
             SuperAdminTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
             WorkstationLicenseTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
             if (!canOpenSuperAdmin && _section is "SuperAdmin" or "WorkstationLicense") SelectSection("Dashboard");
-            var roles = await Task.Run(() => DatabaseService.GetRegistrationRolesAsync());
+            // The card only offers the superuser rank to the vendor account that may give it; every other actor
+            // chooses from the roles an account can still be approved into.
+            var roles = await Task.Run(() => canOpenSuperAdmin ? DatabaseService.GetRolesAsync() : DatabaseService.GetRegistrationRolesAsync());
             AdminRoleInput.ItemsSource = roles.Where(role => _actor.RoleName == AccountRoles.Superuser || role.Name == AccountRoles.Mls).ToList();
             NewUser();
             await DashboardSection.LoadAsync();
@@ -152,7 +157,9 @@ public sealed partial class AdministratorWindow : Window
         AdminProgress.IsActive = true;
         AdminStatusText.Text = "Working…";
         var status = "Ready";
+        AccountRefusalException? refusal = null;
         try { await action(); }
+        catch (AccountRefusalException ex) { status = ex.Message; refusal = ex; }
         catch (Exception ex) { status = ex.Message; }
         _busy = false;
         if (_isClosed) return;
@@ -160,6 +167,9 @@ public sealed partial class AdministratorWindow : Window
         AdminRoot.IsEnabled = !LaboratorySection.HasOpenReport;
         AdminProgress.IsActive = false;
         AdminStatusText.Text = status;
+        // The card was just filled in, so the eye is on it rather than on the status bar; a refusal also arrives as a
+        // dialog, which names the vendor accounts that can lift it.
+        if (refusal is not null) await ShowMessageAsync(refusal.Title, refusal.Message);
     }
 
     private async void Section_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
@@ -242,8 +252,10 @@ public sealed partial class AdministratorWindow : Window
         AdminPrcLicenseNumberInput.Text = string.Empty;
         AdminInitialPasswordInput.Password = string.Empty;
         AdminInitialPasswordInput.Visibility = Visibility.Visible;
+        AdminInitialPasswordInput.Header = "Initial Password * (new accounts only)";
         AdminRoleInput.SelectedIndex = 0;
         AdminRoleInput.IsEnabled = true;
+        SetProfileInputsEnabled(true);
         SaveUserButton.IsEnabled = true;
         ApproveUserButton.IsEnabled = DeactivateUserButton.IsEnabled = false;
         UserStateText.Text = "Accounts created here are approved by the acting administrator.";
@@ -251,11 +263,19 @@ public sealed partial class AdministratorWindow : Window
 
     private void NewUserButton_Click(object sender, RoutedEventArgs e) => NewUser();
 
+    /// <summary>The profile fields open and close together, so a locked account reads as one card rather than six boxes.</summary>
+    private void SetProfileInputsEnabled(bool enabled)
+    {
+        AdminUsernameInput.IsEnabled = AdminFirstNameInput.IsEnabled = AdminMiddleNameInput.IsEnabled =
+            AdminLastNameInput.IsEnabled = AdminEmailInput.IsEnabled = AdminPrcLicenseNumberInput.IsEnabled = enabled;
+    }
+
     private void UsersList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (UsersList.SelectedItem is not User user) return;
         _editedUserId = user.Id;
-        UserEditorTitle.Text = $"Edit USER ID {user.Id}";
+        // The account number is an internal key, so the card names the account it has open instead.
+        UserEditorTitle.Text = $"Edit the user {user.Username}";
         AdminUsernameInput.Text = user.Username;
         AdminFirstNameInput.Text = user.FirstName;
         AdminMiddleNameInput.Text = user.MiddleName ?? string.Empty;
@@ -263,15 +283,33 @@ public sealed partial class AdministratorWindow : Window
         AdminEmailInput.Text = user.EmailAddress;
         AdminPrcLicenseNumberInput.Text = user.PrcLicenseNumber;
         AdminInitialPasswordInput.Password = string.Empty;
-        AdminInitialPasswordInput.Visibility = Visibility.Collapsed;
         AdminRoleInput.SelectedItem = (AdminRoleInput.ItemsSource as IEnumerable<Role>)?.FirstOrDefault(role => role.Id == user.RoleId);
-        var manageable = user.RoleName != AccountRoles.Superuser && (_actor.RoleName == AccountRoles.Superuser || user.RoleName == AccountRoles.Mls);
-        AdminRoleInput.IsEnabled = manageable && user.Id != _actor.Id;
-        SaveUserButton.IsEnabled = manageable;
+        var privileged = user.RoleName == AccountRoles.Superuser;
+        var ownAccount = user.Id == _actor.Id;
+        // Standing over an account — approve, deactivate, create — is what an administrator holds, and only for MLS
+        // accounts. Rewriting a saved profile is a Superuser duty, and the superuser rank itself waits for super.admin,
+        // which also switches the other vendor identities off and back on.
+        var manageable = !ownAccount && (privileged
+            ? _vendorAccount
+            : _actor.RoleName == AccountRoles.Superuser || user.RoleName == AccountRoles.Mls);
+        var editable = !ownAccount && _actor.RoleName == AccountRoles.Superuser && (!privileged || _vendorAccount);
+        SetProfileInputsEnabled(editable);
+        AdminRoleInput.IsEnabled = editable;
+        SaveUserButton.IsEnabled = editable;
+        // Only the vendor account writes a stored password, and only on a laboratory account, so the rest of the
+        // workstation reaches a password through the approved reset-code workflow.
+        var setPassword = editable && _vendorAccount && !privileged;
+        AdminInitialPasswordInput.Visibility = setPassword ? Visibility.Visible : Visibility.Collapsed;
+        // The field is the new-account one, so its label says what an empty box means once an account already exists.
+        AdminInitialPasswordInput.Header = setPassword
+            ? "New Password (leave empty to keep the current one)" : "Initial Password * (new accounts only)";
         ApproveUserButton.IsEnabled = manageable && user.AccountStatus == "Pending";
-        DeactivateUserButton.IsEnabled = manageable && user.Id != _actor.Id && user.AccountStatus != "Pending";
+        DeactivateUserButton.IsEnabled = manageable && user.AccountStatus != "Pending";
         DeactivateUserButton.Content = user.AccountStatus == "Active" ? "Deactivate account" : "Reactivate account";
-        UserStateText.Text = $"Status: {user.AccountStatus}. Password changes require the approved reset-code workflow.";
+        var lockNote = editable ? string.Empty
+            : " The saved details are read-only here, please contact the user mshc.superuser or super.admin for editing this account.";
+        var passwordNote = setPassword ? string.Empty : " Password changes require the approved reset-code workflow.";
+        UserStateText.Text = $"Status: {user.AccountStatus}." + lockNote + passwordNote;
     }
 
     private async void SaveUserButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
@@ -287,7 +325,7 @@ public sealed partial class AdministratorWindow : Window
         var actorId = _actor.Id;
         var password = AdminInitialPasswordInput.Password;
         if (user.Id == 0) await Task.Run(() => AccountAdminService.CreateUserAsync(actorId, user, password));
-        else await Task.Run(() => AccountAdminService.UpdateUserAsync(actorId, user));
+        else await Task.Run(() => AccountAdminService.UpdateUserAsync(actorId, user, password.Length > 0 ? password : null));
         AdminInitialPasswordInput.Password = string.Empty;
         await LoadUsersAsync();
     });
@@ -334,6 +372,9 @@ public sealed partial class AdministratorWindow : Window
         var content = new StackPanel { Spacing = 12 };
         content.Children.Add(new TextBlock { Text = $"Give this code only to the verified owner of {request.Username}. It expires in 15 minutes and can be used once.", TextWrapping = TextWrapping.Wrap });
         var codeInput = new TextBox { Text = code, IsReadOnly = true, FontSize = 18, TextWrapping = TextWrapping.Wrap };
+        // The issued code is shown for reading, not typing, so it wears the inert chrome rather than the input ring.
+        codeInput.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["InertRingBrush"];
+        codeInput.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["InertFillBrush"];
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(codeInput, "IssuedResetCode");
         content.Children.Add(codeInput);
         content.Children.Add(new TextBlock { Text = "The code is not saved in plaintext and will not be shown again.", TextWrapping = TextWrapping.Wrap });
@@ -421,6 +462,11 @@ public sealed partial class AdministratorWindow : Window
         Title = title, Content = message, PrimaryButtonText = "Confirm", CloseButtonText = "Cancel",
         DefaultButton = ContentDialogButton.Close, XamlRoot = Content.XamlRoot
     }) == ContentDialogResult.Primary;
+
+    private async Task ShowMessageAsync(string title, string message) => await SessionDialogs.ShowAsync(new ContentDialog
+    {
+        Title = title, Content = message, CloseButtonText = "OK", XamlRoot = Content.XamlRoot
+    });
 
     private async void AdminSignOutButton_Click(object sender, RoutedEventArgs e) => await SignOutAsync(idle: false);
 

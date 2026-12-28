@@ -52,16 +52,16 @@
 
             <TextBlock x:Name="UsernameLabelText" Text="Username" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,0,0,4"/>
             <TextBox x:Name="UsernameInput"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"/>
 
             <TextBlock x:Name="PasswordLabelText" Text="Password" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="14" Margin="0,16,0,4"/>
             <Grid>
                 <PasswordBox x:Name="PasswordInput"
-                             Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                             Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                              Padding="10,8" FontSize="14"/>
                 <TextBox x:Name="PasswordRevealInput"
-                         Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                         Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                          Padding="10,8" FontSize="14"
                          Visibility="Collapsed"
                          TextChanged="PasswordRevealInput_TextChanged"/>
@@ -105,7 +105,7 @@
 
             <TextBox x:Name="CaptchaInput"
                      PlaceholderText="Enter the code shown above"
-                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     Background="{ThemeResource TextControlBackground}" BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      Padding="10,8" FontSize="14"
                      Margin="0,8,0,0"/>
 

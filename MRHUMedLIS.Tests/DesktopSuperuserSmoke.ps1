@@ -2,8 +2,10 @@ param(
     [Parameter(Mandatory)][string]$Username,
     [Parameter(Mandatory)][string]$Password,
     [switch]$SkipRegistration,
-    [string]$AppPath = (Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe')
+    [string]$AppPath = ''
 )
+# A mandatory parameter is bound before the script scope exists, so $PSScriptRoot is still empty inside a default.
+if (!$AppPath) { $AppPath = Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe' }
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -21,6 +23,11 @@ function Get-Window($title) {
         [Windows.Automation.AndCondition]::new(
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id),
             [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $title)))
+}
+function Test-LandingOpen {
+    # Only an MLS is taken to the laboratory page, so a refused sign in must leave neither landing window standing.
+    [bool](Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry')) -or
+        [bool](Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Dashboard'))
 }
 function Find-Id($id) {
     $window.FindFirst([Windows.Automation.TreeScope]::Descendants,
@@ -66,7 +73,9 @@ try {
                 [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty, $true))
             if ($found.Count -gt 0) { $found }
         })
-        $names = @($items | ForEach-Object { $_.Current.Name })
+        # An expanded dropdown keeps the containers of its last appearance in the tree, so judge the ranks on offer from
+        # the rows it draws on screen, and count each rank once.
+        $names = @($items | Where-Object { !$_.Current.IsOffscreen } | ForEach-Object { $_.Current.Name } | Select-Object -Unique)
         $expected = @('Medical Laboratory Scientist(MLS)/Medical Technologist(MT)', 'Laboratory Administrator')
         if ($names.Count -ne 2 -or @($names | Where-Object { $_ -notin $expected }).Count -ne 0) {
             throw "Public registration exposes unexpected roles: $($names -join ', ')"
@@ -84,39 +93,30 @@ try {
     Set-Text 'CaptchaInput' 'INVALID'
     Invoke-Id 'LoginButton'
     Dismiss-Message 'The captcha code you entered is incorrect. Please try again.'
-    if (Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry')) { throw 'Invalid captcha opened a landing page.' }
+    if (Test-LandingOpen) { throw 'Invalid captcha opened a landing page.' }
     Write-Output 'PASS Superuser still requires a valid captcha.'
 
     Set-Text 'PasswordRevealInput' ($Password + '!wrong')
     Enter-Captcha
     Invoke-Id 'LoginButton'
     Dismiss-Message 'Invalid username or password.'
-    if (Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry')) { throw 'Invalid password opened a landing page.' }
+    if (Test-LandingOpen) { throw 'Invalid password opened a landing page.' }
     Write-Output 'PASS invalid Superuser password is rejected.'
 
     Set-Text 'PasswordRevealInput' $Password
     Enter-Captcha
     Invoke-Id 'LoginButton'
     $window = Wait-For { Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Dashboard') }
-    [void](Wait-For { $button = Find-Id 'OpenLaboratoryButton'; $button -and $button.Current.IsEnabled })
-    Invoke-Id 'OpenLaboratoryButton'
-    $window = Wait-For { Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry') }
-    # The laboratory page opens on its own dashboard, so bring the request form forward before reading its fields.
-    [void](Wait-For {
-        if (Find-Id 'PatientIdInput') { return $true }
-        try { (Find-Id 'RequestEntryTab').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle() } catch { }
-        Start-Sleep -Milliseconds 400
-        return $false
-    })
-    # The laboratory header names the person entering requests by complete name, not by username.
-    $creator = (Wait-For { Find-Id 'EnteredByText' }).Current.Name
-    if ($creator -notmatch ':\s*\S') { throw 'The complete name of the person entering requests is not shown.' }
-    $previewText = Wait-For {
-        $preview = Find-Id 'PatientIdInput'
-        if ($preview) { $value = $preview.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value; if ($value -cmatch '^MRHU-LABCLCH-[0-9A-Z]{6,}$') { $value } }
-    }
+    # A Superuser is never taken to the laboratory page, so the landing window has to be the administration one, and it
+    # has to name both the account signed in and the rank that gave it the accounts. The laboratory page itself, its
+    # entered-by name and its Patient ID preview belong to an MLS sign in, which AdministratorWorkflowSmoke drives.
+    $identity = (Wait-For { Find-Id 'AdminIdentityText' }).Current.Name
+    if ($identity -notlike ('*' + $Username + '*')) { throw "The dashboard header does not name the signed in account: $identity" }
+    if ($identity -notlike '*Superuser*') { throw "The dashboard header does not name the Superuser rank: $identity" }
+    if (Get-Window ('Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry')) { throw 'A Superuser was taken to the laboratory page.' }
+    [void](Wait-For { $status = Find-Id 'AdminStatusText'; $status -and $status.Current.Name -eq 'Ready' })
     $success = $true
-    Write-Output "PASS seeded Superuser login opens the laboratory page with its name and scrambled Base36 Patient ID preview $previewText."
+    Write-Output 'PASS seeded Superuser login lands on the dashboard that holds the accounts and opens no laboratory page.'
     Write-Output "TEST_PROCESS=$($process.Id) TEST_USERNAME=$Username"
 } finally {
     if (!$success -and !$process.HasExited) { [void]$process.CloseMainWindow() }

@@ -41,19 +41,34 @@
                             <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="White"/>
                             <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="White"/>
                             <SolidColorBrush x:Key="TextControlBorderBrush" Color="#737B88"/>
-                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#4B5563"/>
+                            <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#493D85"/>
                             <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#493D85"/>
+                            <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="#D3D6DE"/>
+                            <SolidColorBrush x:Key="TextControlBackgroundDisabled" Color="#F1F2F5"/>
                             <SolidColorBrush x:Key="TextControlHeaderForegroundDisabled" Color="#4B5563"/>
-                            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#737B88"/>
-                            <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#4B5563"/>
+                            <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="#6B5CA8"/>
+                            <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver" Color="#493D85"/>
                             <SolidColorBrush x:Key="ComboBoxBorderBrushPressed" Color="#493D85"/>
+                            <SolidColorBrush x:Key="ComboBoxBorderBrushDisabled" Color="#D3D6DE"/>
+                            <SolidColorBrush x:Key="ComboBoxBackgroundDisabled" Color="#F1F2F5"/>
                             <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushFocused" Color="#493D85"/>
-                            <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushUnfocused" Color="#737B88"/>
-                            <SolidColorBrush x:Key="CalendarDatePickerBorderBrush" Color="#737B88"/>
-                            <SolidColorBrush x:Key="CalendarDatePickerBorderBrushPointerOver" Color="#4B5563"/>
+                            <SolidColorBrush x:Key="ComboBoxBackgroundBorderBrushUnfocused" Color="#6B5CA8"/>
+                            <SolidColorBrush x:Key="CalendarDatePickerBorderBrush" Color="#6B5CA8"/>
+                            <SolidColorBrush x:Key="CalendarDatePickerBorderBrushPointerOver" Color="#493D85"/>
                             <SolidColorBrush x:Key="CalendarDatePickerBorderBrushPressed" Color="#493D85"/>
-                            <SolidColorBrush x:Key="TimePickerButtonBorderBrush" Color="#737B88"/>
-                            <SolidColorBrush x:Key="TimePickerButtonBorderBrushPointerOver" Color="#4B5563"/>
+                            <SolidColorBrush x:Key="CalendarDatePickerBorderBrushDisabled" Color="#D3D6DE"/>
+                            <SolidColorBrush x:Key="TimePickerButtonBorderBrush" Color="#6B5CA8"/>
+                            <SolidColorBrush x:Key="TimePickerButtonBorderBrushPointerOver" Color="#493D85"/>
+                            <SolidColorBrush x:Key="TimePickerButtonBorderBrushDisabled" Color="#D3D6DE"/>
+                            <!-- The date picker and the clock share one outer border key, so the clock would keep the
+                                 library grey while the calendar beside it wears the ring. -->
+                            <SolidColorBrush x:Key="DatePickerButtonBorderBrush" Color="#6B5CA8"/>
+                            <SolidColorBrush x:Key="DatePickerButtonBorderBrushPointerOver" Color="#493D85"/>
+                            <SolidColorBrush x:Key="DatePickerButtonBorderBrushPressed" Color="#493D85"/>
+                            <SolidColorBrush x:Key="DatePickerButtonBorderBrushDisabled" Color="#D3D6DE"/>
+                            <SolidColorBrush x:Key="DatePickerButtonBackgroundDisabled" Color="#F1F2F5"/>
+                            <SolidColorBrush x:Key="TimePickerButtonBackgroundDisabled" Color="#F1F2F5"/>
+                            <SolidColorBrush x:Key="CalendarDatePickerBackgroundDisabled" Color="#F1F2F5"/>
                             <StaticResource x:Key="TextControlForeground" ResourceKey="TextFillColorPrimaryBrush"/>
                             <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="TextFillColorPrimaryBrush"/>
                             <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="TextFillColorPrimaryBrush"/>
@@ -69,10 +84,18 @@
                             <StaticResource x:Key="ComboBoxPlaceHolderForeground" ResourceKey="TextFillColorSecondaryBrush"/>
                             <StaticResource x:Key="ComboBoxPlaceHolderForegroundPointerOver" ResourceKey="TextFillColorSecondaryBrush"/>
                             <StaticResource x:Key="ComboBoxPlaceHolderForegroundFocused" ResourceKey="TextFillColorSecondaryBrush"/>
-                            <StaticResource x:Key="ButtonForeground" ResourceKey="TextFillColorPrimaryBrush"/>
-                            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="TextFillColorPrimaryBrush"/>
-                            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="TextFillColorPrimaryBrush"/>
-                            <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="TextFillColorDisabledBrush"/>
+                            <SolidColorBrush x:Key="ButtonBackground" Color="#F5F3FB"/>
+                            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#EAE6F7"/>
+                            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#DCD5EE"/>
+                            <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="#F1F2F5"/>
+                            <SolidColorBrush x:Key="ButtonBorderBrush" Color="#6B5CA8"/>
+                            <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#493D85"/>
+                            <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#302559"/>
+                            <SolidColorBrush x:Key="ButtonBorderBrushDisabled" Color="#D3D6DE"/>
+                            <SolidColorBrush x:Key="ButtonForeground" Color="#302559"/>
+                            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#302559"/>
+                            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#302559"/>
+                            <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#6B7280"/>
                             <StaticResource x:Key="CalendarDatePickerForeground" ResourceKey="TextFillColorPrimaryBrush"/>
                             <StaticResource x:Key="CalendarDatePickerTextForeground" ResourceKey="TextFillColorPrimaryBrush"/>
                             <StaticResource x:Key="CalendarDatePickerTextForegroundPointerOver" ResourceKey="TextFillColorPrimaryBrush"/>
@@ -85,6 +108,11 @@
                             <StaticResource x:Key="AccentButtonForeground" ResourceKey="TextOnAccentFillColorPrimaryBrush"/>
                             <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="TextOnAccentFillColorPrimaryBrush"/>
                             <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="TextOnAccentFillColorPrimaryBrush"/>
+                            <!-- A disabled primary action sits in the same flat shell as a disabled secondary one, so a
+                                 grey block never reads as the heavier claim on attention. -->
+                            <SolidColorBrush x:Key="AccentButtonBackgroundDisabled" Color="#F1F2F5"/>
+                            <SolidColorBrush x:Key="AccentButtonBorderBrushDisabled" Color="#D3D6DE"/>
+                            <SolidColorBrush x:Key="AccentButtonForegroundDisabled" Color="#6B7280"/>
                             <!-- Always-visible scrollbars: solid accent thumb on a tinted rail so the scroll position is readable at a glance.
                                  PointerOver variants repeat the idle colors so hovering never shifts the scrollbar's appearance. -->
                             <SolidColorBrush x:Key="ScrollBarBackground" Color="#EEEBF6"/>
@@ -115,6 +143,13 @@
                 </ResourceDictionary>
                 <ResourceDictionary Source="ScrollBarStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
+            <!-- The affordance pair every input and button is measured against: a violet ring means the control takes text
+                 or acts, and a flat ring means the rank in front of it cannot. These are declared outside the theme
+                 dictionaries because the controls read them by key, and the disabled state colors above repeat them so
+                 the control library's own state brushes carry the same promise. -->
+            <SolidColorBrush x:Key="InteractiveRingBrush" Color="#6B5CA8"/>
+            <SolidColorBrush x:Key="InertRingBrush" Color="#D3D6DE"/>
+            <SolidColorBrush x:Key="InertFillBrush" Color="#F1F2F5"/>
             <Style TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="Segoe UI"/>
                 <Setter Property="FontSize" Value="14"/>
@@ -123,7 +158,7 @@
                 <Setter Property="FontFamily" Value="Segoe UI"/>
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="Background" Value="{ThemeResource TextControlBackground}"/>
-                <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource InteractiveRingBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="UseLayoutRounding" Value="True"/>
             </Style>
@@ -141,7 +176,7 @@
                 <Setter Property="FontFamily" Value="Segoe UI"/>
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="Background" Value="{ThemeResource TextControlBackground}"/>
-                <Setter Property="BorderBrush" Value="{ThemeResource TextControlBorderBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource InteractiveRingBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="UseLayoutRounding" Value="True"/>
             </Style>

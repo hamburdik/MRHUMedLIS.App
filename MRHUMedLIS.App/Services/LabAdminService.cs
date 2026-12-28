@@ -166,7 +166,7 @@ public static class LabAdminService
                 var label = grouping switch
                 {
                     LaboratoryEntryGrouping.MedicalTechnologist =>
-                        $"{(Text(reader, 2) is { Length: > 0 } name ? name : "Unknown user")} (USER ID {key})",
+                        Text(reader, 2) is { Length: > 0 } name ? name : "Unknown user",
                     LaboratoryEntryGrouping.LaboratoryRequest or LaboratoryEntryGrouping.ReleasedLaboratoryType =>
                         LaboratoryCategory.All.FirstOrDefault(category => category.Code == key)?.Name ?? "Legacy Laboratory Request",
                     LaboratoryEntryGrouping.Received => TimestampLabel(key),
@@ -178,6 +178,17 @@ public static class LabAdminService
                 };
                 slices.Add(new LaboratoryStatusSlice(key, label, reader.GetInt64(1)));
             }
+        if (grouping == LaboratoryEntryGrouping.MedicalTechnologist)
+        {
+            // Two technologists can share a complete name, and the legend beside the donut is the only place an
+            // operator reads them, so the account number returns for exactly those repeated names and stays off
+            // every slice whose name already stands alone.
+            var shared = slices.GroupBy(slice => slice.Label, StringComparer.Ordinal)
+                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+            for (var index = 0; index < slices.Count; index++)
+                if (shared.Contains(slices[index].Label))
+                    slices[index] = slices[index] with { Label = $"{slices[index].Label} (USER ID {slices[index].Key})" };
+        }
         if (grouping is LaboratoryEntryGrouping.LaboratoryRequest or LaboratoryEntryGrouping.ReleasedLaboratoryType)
         {
             var breakdown = await ReadSpecimenCountsAsync(connection, transaction, expression);

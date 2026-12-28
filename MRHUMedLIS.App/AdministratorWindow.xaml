@@ -67,10 +67,12 @@
                     </ListView>
                 </Grid>
                 <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Visible">
-                    <Border Background="White" Padding="18" CornerRadius="6">
+                    <!-- The 20px scrollbar rail is drawn over this card, so the right padding carries the rail plus the
+                         breathing room the other three sides get, keeping the fields and buttons clear of the thumb. -->
+                    <Border Background="White" Padding="18,18,40,18" CornerRadius="6">
                         <StackPanel Spacing="10">
                             <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock x:Name="UserEditorTitle" Text="New Account" FontSize="20" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                <TextBlock x:Name="UserEditorTitle" Text="New Account" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                                 <Button Grid.Column="1" x:Name="NewUserButton" Content="New" Click="NewUserButton_Click"/>
                             </Grid>
                             <TextBlock Text="Deactivate Accounts here, or use Settings to delete an account while preserving historical records and activity." TextWrapping="Wrap" FontSize="13"/>
@@ -80,8 +82,8 @@
                                 <TextBox Grid.Column="1" x:Name="AdminLastNameInput" Header="Last Name *" MaxLength="50"/>
                             </Grid>
                             <TextBox x:Name="AdminMiddleNameInput" Header="Middle Name" MaxLength="50"/>
-                            <TextBox x:Name="AdminEmailInput" Header="Email Address *" MaxLength="256"/>
-                            <TextBox x:Name="AdminPrcLicenseNumberInput" Header="PRC License No (optional)" MaxLength="50"/>
+                                <TextBox x:Name="AdminEmailInput" Header="Email Address (optional)" MaxLength="256"/>
+                            <TextBox x:Name="AdminPrcLicenseNumberInput" Header="PRC License No *" MaxLength="50"/>
                             <ComboBox x:Name="AdminRoleInput" Header="Role / Job Description *" DisplayMemberPath="Name"/>
                             <PasswordBox x:Name="AdminInitialPasswordInput" Header="Initial Password * (new accounts only)" MaxLength="72"/>
                             <TextBlock x:Name="UserStateText" TextWrapping="Wrap"/>

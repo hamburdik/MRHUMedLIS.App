@@ -37,6 +37,19 @@ public sealed partial class ReadOnlyFieldBackgroundConverter : IValueConverter
         throw new NotSupportedException();
 }
 
+// The violet ring is the workstation's promise that a box takes text, so a locked cell in the grid cannot keep it.
+public sealed partial class ReadOnlyFieldRingConverter : IValueConverter
+{
+    private static readonly SolidColorBrush Inert = new(Color.FromArgb(0xFF, 0xD3, 0xD6, 0xDE));
+    private static readonly SolidColorBrush Interactive = new(Color.FromArgb(0xFF, 0x6B, 0x5C, 0xA8));
+
+    public object Convert(object value, Type targetType, object parameter, string language) =>
+        value is true ? Inert : Interactive;
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
+
 public sealed partial class ReadOnlyFieldPlaceholderConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language) =>

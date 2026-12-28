@@ -67,11 +67,13 @@
                                  MaxLength="4" Text="370" TextChanged="LicenseDaysInput_TextChanged"
                                  AutomationProperties.AutomationId="LicenseDaysInput"/>
                         <TextBox Grid.Column="1" x:Name="LicenseHashTextPreview" Header="Text to hash at cost 14" IsReadOnly="True"
+                                 BorderBrush="{ThemeResource InertRingBrush}" Background="{ThemeResource InertFillBrush}"
                                  FontFamily="Consolas, Cascadia Mono, Segoe UI" FontSize="12" TextWrapping="Wrap"
                                  AutomationProperties.AutomationId="LicenseHashTextPreview"/>
                     </Grid>
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                         <TextBox x:Name="GeneratedLicenseKeyText" Header="License Key" IsReadOnly="True" MaxLength="60"
+                                 BorderBrush="{ThemeResource InertRingBrush}" Background="{ThemeResource InertFillBrush}"
                                  FontFamily="Consolas, Cascadia Mono, Segoe UI" FontSize="12" TextWrapping="Wrap"
                                  AutomationProperties.AutomationId="GeneratedLicenseKeyText"/>
                         <Button Grid.Column="1" x:Name="GenerateLicenseKeyButton" Content="Generate" VerticalAlignment="Bottom"

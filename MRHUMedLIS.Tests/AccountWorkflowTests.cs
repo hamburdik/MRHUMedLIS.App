@@ -151,7 +151,7 @@ public static class AccountWorkflowTests
             var mlsRole = RoleId(AccountRoles.Mls);
             var adminRole = RoleId(AccountRoles.Administrator);
             var superRole = RoleId(AccountRoles.Superuser);
-            async Task<User> Fixture(int role, string status = "Active")
+            async Task<User> Fixture(int role, string status = "Active", int? tenureDays = null)
             {
                 var user = Draft(role);
                 user.Id = await Scalar<int>(connection, """
@@ -159,6 +159,12 @@ public static class AccountWorkflowTests
                     VALUES(@username,'Account','Test',@email,@hash,@role,@status) RETURNING Id;
                     """, ("@username", user.Username), ("@email", user.EmailAddress), ("@hash", InitialHash), ("@role", role), ("@status", status));
                 users.Add(user);
+                // Most cases act through an administrator, and the accounts duties wait out the tenure period, so an
+                // administrator is planted old enough to act. A case about the wait itself passes its own age.
+                var days = tenureDays ?? (role == adminRole ? AccountAdminService.AdministratorTenureDays + 1 : 0);
+                if (days > 0) await Execute(connection, """
+                    UPDATE Users SET CreatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now', @wait) WHERE Id = @id;
+                    """, ("@wait", $"-{days} days"), ("@id", user.Id));
                 return user;
             }
             async Task<User> Register(int role)
@@ -175,6 +181,11 @@ public static class AccountWorkflowTests
                 return user.Id;
             }
             async Task<User> Saved(User user) => (await DatabaseService.GetUserByUsernameAsync(user.Username))!;
+            // A rename moves the only handle Saved has, so an account that is being renamed is read back by its new name.
+            async Task<User> Row(string username) => await DatabaseService.GetUserByUsernameAsync(username)
+                ?? throw new TestFailure($"The fixture account {username} is missing.");
+            async Task<string> NameOf(int id) =>
+                await Scalar<string>(connection, "SELECT Username FROM Users WHERE Id = @id;", ("@id", id));
             async Task<int> Request(User user, int actorId)
             {
                 await AccountRecoveryService.RequestAsync(user.Username, user.EmailAddress);
@@ -224,14 +235,14 @@ public static class AccountWorkflowTests
                     var created = await Saved(user);
                     Check(created.PrcLicenseNumber == license, "Admin creation lost or truncated the PRC license.");
                     user.PrcLicenseNumber = "Edited ' license";
-                    await AccountAdminService.UpdateUserAsync(admin.Id, user);
+                    await AccountAdminService.UpdateUserAsync(super.Id, user);
                     var listed = (await AccountAdminService.GetUsersAsync(admin.Id, user.Username)).Single();
                     Check(listed.PrcLicenseNumber == user.PrcLicenseNumber, "Edited license was not loaded by the admin listing.");
                     var edited = await Saved(user);
                     Check(edited.PrcLicenseNumber == user.PrcLicenseNumber && edited.PasswordHash == created.PasswordHash && edited.AccountStatus == created.AccountStatus,
                         "License edit lost its value or changed credentials/status.");
                     user.PrcLicenseNumber = "";
-                    await AccountAdminService.UpdateUserAsync(admin.Id, user);
+                    await AccountAdminService.UpdateUserAsync(super.Id, user);
                     Check((await Saved(user)).PrcLicenseNumber == "", "Optional license could not be cleared.");
                 }
             });
@@ -261,7 +272,7 @@ public static class AccountWorkflowTests
                 var before = await Saved(user);
                 Check(before.AccountStatus == "Active" && before.PasswordHash.StartsWith("$2a$12$") && BCrypt.Net.BCrypt.Verify(InitialPassword, before.PasswordHash), "Admin create did not use validated initial password and Active status.");
                 user.FirstName = "Edited"; user.AccountStatus = "Pending";
-                await AccountAdminService.UpdateUserAsync(admin.Id, user);
+                await AccountAdminService.UpdateUserAsync(super.Id, user);
                 var after = await Saved(user);
                 Check(after.FirstName == "Edited" && after.AccountStatus == "Active" && after.PasswordHash == before.PasswordHash, "Profile update accepted password/status from caller.");
             });
@@ -308,7 +319,10 @@ public static class AccountWorkflowTests
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, own));
                 await Throws<InvalidOperationException>(() => AccountAdminService.SetActiveAsync(super.Id, super.Id, false));
                 await AccountAdminService.ApproveUserAsync(super.Id, pending.Id);
+                // Approving takes the last seat, so the reactivation and the fresh account below each free one first.
+                await AccountAdminService.SetActiveAsync(super.Id, pending.Id, false);
                 await AccountAdminService.SetActiveAsync(super.Id, disabled.Id, true);
+                await AccountAdminService.SetActiveAsync(super.Id, disabled.Id, false);
                 var created = Draft(adminRole);
                 await AdminCreate(super.Id, created);
                 created.FirstName = "Privileged";
@@ -316,6 +330,191 @@ public static class AccountWorkflowTests
                 Check((await Saved(created)).FirstName == "Privileged", "Superuser cannot update administrator profile.");
                 await AccountAdminService.SetActiveAsync(super.Id, created.Id, false);
                 Check((await Saved(created)).AccountStatus == "Inactive", "Superuser cannot deactivate administrator.");
+            });
+            await runner.RunAsync("Administration: only three active administrator accounts, and the refusal names the vendor accounts", async () =>
+            {
+                var third = Draft(adminRole);
+                await AdminCreate(super.Id, third);
+                Check((await Saved(third)).AccountStatus == "Active", "The third administrator seat was not filled.");
+                var fourth = Draft(adminRole);
+                var refused = await Throws<AdministratorLimitException>(() => AdminCreate(super.Id, fourth));
+                Check(refused.Message == AccountAdminService.AdministratorLimitMessage, "The refusal does not name the accounts that can add an administrator.");
+                Check(await Scalar<int>(connection, "SELECT COUNT(*) FROM Users WHERE Username=@username;", ("@username", fourth.Username)) == 0,
+                    "A refused administrator creation still inserted the account.");
+                var promote = await Saved(mls); promote.RoleId = adminRole;
+                await Throws<AdministratorLimitException>(() => AccountAdminService.UpdateUserAsync(super.Id, promote));
+                Check((await Saved(mls)).RoleId == mlsRole, "A refused elevation changed the account's role.");
+                var queued = await Register(adminRole);
+                await Throws<AdministratorLimitException>(() => AccountAdminService.ApproveUserAsync(super.Id, queued.Id));
+                Check((await Saved(queued)).AccountStatus == "Pending", "A refused approval activated the account.");
+                var dormant = await Fixture(adminRole, "Inactive");
+                await Throws<AdministratorLimitException>(() => AccountAdminService.SetActiveAsync(super.Id, dormant.Id, true));
+                Check((await Saved(dormant)).AccountStatus == "Inactive", "A refused reactivation activated the account.");
+                await AccountAdminService.SetActiveAsync(super.Id, third.Id, false);
+                await AccountAdminService.SetActiveAsync(super.Id, dormant.Id, true);
+                Check((await Saved(dormant)).AccountStatus == "Active", "Freeing a seat did not admit the deactivated administrator.");
+                dormant.FirstName = "Kept";
+                await AccountAdminService.UpdateUserAsync(super.Id, dormant);
+                Check((await Saved(dormant)).FirstName == "Kept", "An edit that adds no administrator was refused at the limit.");
+                var staff = Draft(mlsRole);
+                await AdminCreate(super.Id, staff);
+                Check((await Saved(staff)).AccountStatus == "Active", "The administrator limit blocked an MLS account.");
+                await AccountAdminService.SetActiveAsync(super.Id, dormant.Id, false);
+            });
+            await runner.RunAsync("Administration: a new Laboratory Administrator waits two weeks before it may act on accounts", async () =>
+            {
+                var green = await Fixture(adminRole, tenureDays: 0);
+                var pending = await Fixture(mlsRole, "Pending");
+                var requestId = await Request(mls, green.Id);
+                var wouldBe = Draft(mlsRole);
+                var refused = await Throws<AdministratorTenureException>(() => AdminCreate(green.Id, wouldBe));
+                Check(refused.Message == AccountAdminService.AdministratorTenureMessage, "The tenure refusal does not use the agreed wording.");
+                Check(refused.Message.Contains("mshc.superuser") && refused.Message.Contains("super.admin"), "The tenure refusal drops the accounts that can approve the administrator.");
+                Check(await Scalar<int>(connection, "SELECT COUNT(*) FROM Users WHERE Username=@username;", ("@username", wouldBe.Username)) == 0,
+                    "A creation refused for tenure still inserted the account.");
+                await Throws<AdministratorTenureException>(() => AccountAdminService.ApproveUserAsync(green.Id, pending.Id));
+                Check((await Saved(pending)).AccountStatus == "Pending", "An approval refused for tenure activated the account.");
+                await Throws<AdministratorTenureException>(() => AccountAdminService.SetActiveAsync(green.Id, pending.Id, false));
+                await Throws<AdministratorTenureException>(() => AccountRecoveryService.ApproveAsync(green.Id, requestId));
+                await Throws<AdministratorTenureException>(() => AccountRecoveryService.RejectAsync(green.Id, requestId));
+                Check(await Scalar<int>(connection, "SELECT COUNT(*) FROM PasswordResetRequests WHERE Id=@id AND Status='Pending';", ("@id", requestId)) == 1,
+                    "A recovery decision refused for tenure changed the request.");
+                // Reading the tabs is not among the duties held back, so a new administrator keeps the listing.
+                Check((await AccountAdminService.GetUsersAsync(green.Id, mls.Username)).Any(u => u.Id == mls.Id), "A new administrator lost the accounts listing.");
+                // The seeded administrator is an account like any other, so it waits too.
+                var seededAdmin = await Scalar<int>(connection, "SELECT Id FROM Users WHERE Username='mrhu_db';");
+                await Execute(connection, "UPDATE Users SET CreatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE Id = @id;", ("@id", seededAdmin));
+                await Throws<AdministratorTenureException>(() => AccountAdminService.ApproveUserAsync(seededAdmin, pending.Id));
+                await Execute(connection, "UPDATE Users SET CreatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now', @wait) WHERE Id = @id;",
+                    ("@wait", $"-{AccountAdminService.AdministratorTenureDays + 1} days"), ("@id", seededAdmin));
+                // The wait is counted in whole days, so the day before it ends still refuses.
+                await Execute(connection, "UPDATE Users SET CreatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now', @wait) WHERE Id = @id;",
+                    ("@wait", $"-{AccountAdminService.AdministratorTenureDays - 1} days"), ("@id", green.Id));
+                await Throws<AdministratorTenureException>(() => AccountAdminService.ApproveUserAsync(green.Id, pending.Id));
+                await Execute(connection, "UPDATE Users SET CreatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now', @wait) WHERE Id = @id;",
+                    ("@wait", $"-{AccountAdminService.AdministratorTenureDays + 1} days"), ("@id", green.Id));
+                await AccountAdminService.ApproveUserAsync(green.Id, pending.Id);
+                Check((await Saved(pending)).AccountStatus == "Active", "An administrator past the wait cannot approve an account.");
+                var aged = Draft(mlsRole);
+                await AdminCreate(green.Id, aged);
+                Check((await Saved(aged)).AccountStatus == "Active", "An administrator past the wait cannot create an MLS account.");
+                await AccountAdminService.SetActiveAsync(green.Id, pending.Id, false);
+                Check((await Saved(pending)).AccountStatus == "Inactive", "An administrator past the wait cannot deactivate an account.");
+                var code = await AccountRecoveryService.ApproveAsync(green.Id, requestId);
+                Check(code.Length >= 32, "An administrator past the wait cannot approve a recovery request.");
+                await AccountRecoveryService.RejectAsync(green.Id, requestId);
+                // Turning an account off and on writes the activation time, not the creation time, so the wait does not restart.
+                await AccountAdminService.SetActiveAsync(super.Id, green.Id, false);
+                await AccountAdminService.SetActiveAsync(super.Id, green.Id, true);
+                var late = Draft(mlsRole);
+                await AdminCreate(green.Id, late);
+                Check((await Saved(late)).AccountStatus == "Active", "Reactivating the administrator restarted its wait.");
+                await AccountAdminService.SetActiveAsync(super.Id, green.Id, false);
+            });
+            await runner.RunAsync("Administration: profile text, the superuser rank and stored passwords split across three tiers", async () =>
+            {
+                var vendorId = await Scalar<int>(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'super.admin' AND AccountStatus = 'Active';");
+                var seededId = await Scalar<int>(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'mrhu.superuser';");
+                Check(vendorId > 0 && seededId > 0, "The accounts tiers need the permanent vendor accounts.");
+                var vendor = await DatabaseService.GetUserByUsernameAsync("super.admin")
+                    ?? throw new TestFailure("The vendor super.admin account is required for the accounts tiers.");
+                var seeded = await DatabaseService.GetUserByUsernameAsync("mrhu.superuser")
+                    ?? throw new TestFailure("The seeded permanent superuser account is required for the accounts tiers.");
+                var staff = await Fixture(mlsRole);
+
+                // An administrator holds standing over MLS accounts — approve, deactivate, create — but never their text,
+                // so the card keeps its fields closed and the service refuses the write behind it.
+                var frozen = await Saved(staff); frozen.FirstName = "Refused";
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(admin.Id, frozen));
+                Check((await Saved(staff)).FirstName == "Account", "An administrator profile edit that was refused still saved.");
+                var rank = await Saved(staff); rank.RoleId = adminRole;
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(admin.Id, rank));
+
+                // An ordinary Superuser edits laboratory accounts and stops short of the superuser rank.
+                var edited = await Saved(staff); edited.FirstName = "Ordinary";
+                await AccountAdminService.UpdateUserAsync(super.Id, edited);
+                Check((await Saved(staff)).FirstName == "Ordinary", "A Superuser cannot edit a laboratory account profile.");
+                var promoted = await Saved(staff); promoted.RoleId = superRole;
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, promoted));
+                Check((await Saved(staff)).RoleId == mlsRole, "A refused rank change moved the account anyway.");
+                var otherSuper = await Saved(seeded);
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, otherSuper));
+                await Throws<InvalidOperationException>(() => AccountAdminService.SetActiveAsync(super.Id, seeded.Id, false));
+
+                // Only the vendor account gives the superuser rank, and only it opens a superuser row. Its own row stays
+                // closed. A vendor identity name is what carries those rights, so the vendor account hands one out, moves
+                // it and switches it off, and no other account may do any of the three.
+                var ranked = Draft(superRole);
+                await AdminCreate(vendorId, ranked);
+                Check((await Saved(ranked)).RoleName == AccountRoles.Superuser, "super.admin cannot create a superuser account.");
+                var named = await Saved(ranked); named.FirstName = "VendorNamed";
+                await AccountAdminService.UpdateUserAsync(vendorId, named);
+                Check((await Saved(ranked)).FirstName == "VendorNamed", "super.admin cannot edit a superuser account it created.");
+                var itself = await Saved(vendor);
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, itself));
+                await Throws<InvalidOperationException>(() => AccountAdminService.SetActiveAsync(vendorId, vendorId, false));
+
+                // A laboratory account may not be dressed in a vendor identity: the rank it holds carries none of the rights.
+                var dressed = await Saved(staff); dressed.Username = DatabaseService.SeededSuperuserUsername;
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, dressed));
+                var misranked = await Saved(staff); misranked.Username = DatabaseService.MigratedSuperuserUsername;
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, misranked));
+                Check(await NameOf(staff.Id) == staff.Username, "A refused rename moved the laboratory account.");
+
+                // The vendor account issues a free identity name, keeps one identity to one spelling, and may move it again.
+                var issued = Draft(superRole); issued.Username = DatabaseService.MigratedSuperuserUsername;
+                await AdminCreate(vendorId, issued);
+                Check(await NameOf(issued.Id) == DatabaseService.MigratedSuperuserUsername, "super.admin cannot issue a vendor identity name.");
+                var spelled = await Row(DatabaseService.MigratedSuperuserUsername); spelled.Username = DatabaseService.SeededSuperuserUsername.ToUpperInvariant();
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, spelled));
+                var held = await Row(DatabaseService.MigratedSuperuserUsername); held.Username = DatabaseService.SeededSuperuserUsername;
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, held));
+                var retired = await Row(DatabaseService.MigratedSuperuserUsername); retired.Username = "vendor.retired";
+                await AccountAdminService.UpdateUserAsync(vendorId, retired);
+                Check(await NameOf(issued.Id) == "vendor.retired", "super.admin cannot move a vendor identity name off an account.");
+                var rehomed = await Row("vendor.retired"); rehomed.Username = DatabaseService.MigratedSuperuserUsername;
+                await AccountAdminService.UpdateUserAsync(vendorId, rehomed);
+                Check(await NameOf(issued.Id) == DatabaseService.MigratedSuperuserUsername, "An issued identity name did not return.");
+
+                // The seeded identity sits on a fresh database where its migrated twin sits on an upgraded one, so the
+                // vendor edits it by hand rather than leaving a name nobody may change, and puts it back before ending.
+                var released = await Saved(seeded); released.Username = "vendor.released";
+                await AccountAdminService.UpdateUserAsync(vendorId, released);
+                Check(await NameOf(seeded.Id) == "vendor.released", "super.admin cannot rename the seeded permanent account.");
+                var restored = await Row("vendor.released"); restored.Username = DatabaseService.SeededSuperuserUsername;
+                await AccountAdminService.UpdateUserAsync(vendorId, restored);
+                Check(await NameOf(seeded.Id) == DatabaseService.SeededSuperuserUsername, "The seeded identity did not return home.");
+                var detail = await Saved(seeded); detail.FirstName = "VendorEdited";
+                await AccountAdminService.UpdateUserAsync(vendorId, detail);
+                Check((await Saved(seeded)).FirstName == "VendorEdited", "super.admin cannot edit the text of the seeded permanent account.");
+                await Execute(connection, "UPDATE Users SET FirstName = @name WHERE Id = @id;", ("@name", seeded.FirstName), ("@id", seeded.Id));
+
+                // Switching a vendor identity off is the vendor's too, and it can never do it to its own row, so an
+                // account that can bring the others back always survives the switch. Deleting one stays outside the card.
+                await AccountAdminService.SetActiveAsync(vendorId, seeded.Id, false);
+                Check((await Saved(seeded)).AccountStatus == "Inactive", "super.admin cannot deactivate a permanent account.");
+                await AccountAdminService.SetActiveAsync(vendorId, seeded.Id, true);
+                Check((await Saved(seeded)).AccountStatus == "Active", "super.admin cannot reactivate a permanent account.");
+                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(vendorId, seeded.Id, seeded.Username));
+                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(vendorId, issued.Id, issued.Username));
+
+                // A stored password is the vendor's to write, and only on a laboratory account; an empty field leaves
+                // the credentials alone so an ordinary edit cannot clobber a hash.
+                var passed = await Saved(staff);
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(admin.Id, passed, "tier-two-pass1!"));
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, passed, "tier-two-pass1!"));
+                var before = (await Saved(staff)).PasswordHash;
+                await AccountAdminService.UpdateUserAsync(vendorId, passed, "tier-two-pass1!");
+                var after = await Saved(staff);
+                Check(after.PasswordHash != before && BCrypt.Net.BCrypt.Verify("tier-two-pass1!", after.PasswordHash), "super.admin did not store the password it set.");
+                var blank = await Saved(staff); blank.MiddleName = "Kept";
+                await AccountAdminService.UpdateUserAsync(vendorId, blank, "");
+                Check((await Saved(staff)).PasswordHash == after.PasswordHash, "An empty password field rewrote the stored credentials.");
+                var privilegedReset = await Saved(ranked);
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, privilegedReset, "tier-three-pass1!"));
+
+                // A superuser rank the vendor grants is still not one an account may delete from the workstation.
+                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(vendorId, ranked.Id, ranked.Username));
             });
 
             await runner.RunAsync("Recovery: omitted, empty and blank email allow one pending approval without changing credentials", async () =>
@@ -367,11 +566,14 @@ public static class AccountWorkflowTests
                 var createdAdmin = Draft(adminRole);
                 await AdminCreate(super.Id, createdAdmin);
                 var registeredAdmin = await Register(adminRole);
-                await AccountAdminService.ApproveUserAsync(super.Id, registeredAdmin.Id);
                 var seededAdminId = await Scalar<int>(connection, "SELECT Id FROM Users WHERE Username='mrhu_db';");
                 var seededSuperId = await Scalar<int>(connection, "SELECT Id FROM Users WHERE Username='mrhu.superuser';");
-                foreach (var actorId in new[] { seededAdminId, seededSuperId, createdAdmin.Id, registeredAdmin.Id, super.Id })
+                async Task IssueAs(int actorId)
                 {
+                    // Only an account past the tenure wait may approve a recovery request, and none of these actors was
+                    // planted aged, so each is backdated before it takes its turn.
+                    await Execute(connection, "UPDATE Users SET CreatedAt = strftime('%Y-%m-%d %H:%M:%f', 'now', @wait) WHERE Id = @id;",
+                        ("@wait", $"-{AccountAdminService.AdministratorTenureDays + 1} days"), ("@id", actorId));
                     var user = await Fixture(mlsRole);
                     await AccountRecoveryService.RequestAsync(user.Username);
                     var requestId = (await AccountRecoveryService.GetRequestsAsync(actorId)).Single(r => r.UserId == user.Id && r.Status == "Pending").Id;
@@ -382,6 +584,14 @@ public static class AccountWorkflowTests
                     Check(BCrypt.Net.BCrypt.Verify("Role-reset-password1!", saved.PasswordHash) && saved.AccountStatus == "Active", "Role-authorized code was not usable.");
                     Check(await Scalar<int>(connection, "SELECT COUNT(*) FROM PasswordResetRequests WHERE Id=@id AND Status='Consumed' AND CodeHash IS NULL;", ("@id", requestId)) == 1, "Role-authorized code was not consumed.");
                 }
+                foreach (var actorId in new[] { seededAdminId, seededSuperId, createdAdmin.Id, super.Id }) await IssueAs(actorId);
+                // Only three accounts may hold administrator privileges at once, so the profile fixture steps out while
+                // the newly approved administrator takes its turn, and the count is left exactly as the case found it.
+                await AccountAdminService.SetActiveAsync(super.Id, admin.Id, false);
+                await AccountAdminService.ApproveUserAsync(super.Id, registeredAdmin.Id);
+                await IssueAs(registeredAdmin.Id);
+                await AccountAdminService.SetActiveAsync(super.Id, registeredAdmin.Id, false);
+                await AccountAdminService.SetActiveAsync(super.Id, admin.Id, true);
                 foreach (var role in new[] { adminRole, superRole })
                 {
                     var user = await Fixture(role);
@@ -660,7 +870,7 @@ public static class AccountWorkflowTests
                     Check(Model(model).GetProperty(property)?.PropertyType == type, "Missing model property " + property));
         await runner.RunAsync("Account API: GetUsersAsync", () => Method("AccountAdminService", "GetUsersAsync", typeof(Task<List<User>>), typeof(int), typeof(string)));
         await runner.RunAsync("Account API: admin CreateUserAsync", () => Method("AccountAdminService", "CreateUserAsync", typeof(Task<int>), typeof(int), typeof(User), typeof(string)));
-        await runner.RunAsync("Account API: UpdateUserAsync", () => Method("AccountAdminService", "UpdateUserAsync", typeof(Task), typeof(int), typeof(User)));
+        await runner.RunAsync("Account API: UpdateUserAsync", () => Method("AccountAdminService", "UpdateUserAsync", typeof(Task), typeof(int), typeof(User), typeof(string)));
         await runner.RunAsync("Account API: ApproveUserAsync", () => Method("AccountAdminService", "ApproveUserAsync", typeof(Task), typeof(int), typeof(int)));
         await runner.RunAsync("Account API: SetActiveAsync", () => Method("AccountAdminService", "SetActiveAsync", typeof(Task), typeof(int), typeof(int), typeof(bool)));
         await runner.RunAsync("Account API: recovery RequestAsync", () => Method("AccountRecoveryService", "RequestAsync", typeof(Task), typeof(string), typeof(string)));

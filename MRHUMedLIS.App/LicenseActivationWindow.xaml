@@ -72,7 +72,7 @@
             <TextBox x:Name="LicenseKeyInput" PlaceholderText="Paste the key from your system administrator" MaxLength="60"
                      FontFamily="Consolas, Cascadia Mono, Segoe UI" FontSize="14"
                      Padding="10,8" Background="{ThemeResource TextControlBackground}"
-                     BorderThickness="1" BorderBrush="{ThemeResource TextControlBorderBrush}"
+                     BorderThickness="1" BorderBrush="{ThemeResource InteractiveRingBrush}"
                      AutomationProperties.Name="License key"
                      AutomationProperties.AutomationId="LicenseKeyInput"/>
 

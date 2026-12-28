@@ -241,6 +241,8 @@ SELECT @name,'Recovery','Superuser',@email,@hash,RoleId,'Active' FROM Roles WHER
     Ready
     $created = Invoke-SqliteScalar "SELECT COUNT(*) FROM Users u JOIN Roles r ON r.RoleId=u.RoleId WHERE u.Username=@name AND u.AccountStatus='Active' AND r.RoleName='Laboratory Administrator';" @{name=$adminName}
     if ($created -ne 1) { throw 'New administrator was not created through the dashboard.' }
+    # The recovery approval below runs as this administrator, and a fresh account waits out the tenure period first.
+    [void](Invoke-SqliteScalar "UPDATE Users SET CreatedAt=strftime('%Y-%m-%d %H:%M:%f','now','-15 days') WHERE Username=@name; SELECT 1;" @{name=$adminName})
     Invoke-Id 'AdminSignOutButton'
     Use-Window 'LoginButton'
 

@@ -450,6 +450,10 @@ INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,A
 SELECT @name,'Session','Synthetic',@email,@hash,RoleId,'Active' FROM Roles WHERE RoleName=@role RETURNING Id;
 '@ @{name=$name;email=($name+'@example.invalid');hash=[BCrypt.Net.BCrypt]::HashPassword($password,12);role=$role})
         Assert ($id -gt 0) 'Generated account creation failed.'
+        if ($kind -eq 'admin') {
+            # The administrator deactivates an account later in this run, a duty the account only holds past two weeks.
+            [void](Invoke-SqliteScalar "UPDATE Users SET CreatedAt=strftime('%Y-%m-%d %H:%M:%f','now','-15 days') WHERE Id=@id; SELECT 1;" @{id=$id})
+        }
         $accounts[$kind] = [pscustomobject]@{ Id=$id; Name=$name; Password=$password }
     }
     $password = $null

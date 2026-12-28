@@ -2,7 +2,11 @@
     x:Class="MRHUMedLIS.App.AdministratorSettingsView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MRHUMedLIS.App"
     UseLayoutRounding="True">
+    <UserControl.Resources>
+        <local:ReadOnlyFieldRingConverter x:Key="ReadOnlyFieldRing"/>
+    </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="16" Padding="0,0,8,12">
             <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
@@ -56,7 +60,7 @@
                                                 </StackPanel>
                                             </Grid>
                                             <Grid ColumnDefinitions="*,2*,*" ColumnSpacing="12">
-                                                <TextBox x:Name="EditResultInput" Header="Result" MaxLength="200" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsResultReadOnly, Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.AutomationId="EditResultInput"/>
+                                                <TextBox x:Name="EditResultInput" Header="Result" MaxLength="200" Text="{Binding Result, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsResultReadOnly, Mode=OneWay}" BorderBrush="{Binding IsResultReadOnly, Converter={StaticResource ReadOnlyFieldRing}}" TextWrapping="Wrap" AutomationProperties.AutomationId="EditResultInput"/>
                                                 <TextBox Grid.Column="1" x:Name="EditDescriptionInput" Header="Description" MaxLength="500" Text="{Binding Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AcceptsReturn="True" AutomationProperties.AutomationId="EditDescriptionInput"/>
                                                 <TextBox Grid.Column="2" x:Name="EditAfbFieldInput" Header="AFB field" MaxLength="200" Text="{Binding AfbField, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap" AutomationProperties.AutomationId="EditAfbFieldInput"/>
                                             </Grid>
@@ -79,7 +83,7 @@
                     <TextBlock Text="Edit Path Location for PDF Saving Files" FontSize="19" FontWeight="SemiBold"/>
                     <TextBlock Text="This folder is the starting location for future PDF saves for all accounts using this database. Existing PDF's stay where they are in Month/day subfolders and the Save PDF file picker are retained." FontSize="13" TextWrapping="Wrap"/>
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                        <TextBox x:Name="PdfFolderText" IsReadOnly="True" AutomationProperties.Name="Current PDF Save Folder"/>
+                        <TextBox x:Name="PdfFolderText" IsReadOnly="True" BorderBrush="{ThemeResource InertRingBrush}" Background="{ThemeResource InertFillBrush}" AutomationProperties.Name="Current PDF Save Folder"/>
                         <Button Grid.Column="1" x:Name="BrowsePdfFolderButton" Content="Choose folder" Click="BrowsePdfFolderButton_Click"/>
                         <Button Grid.Column="2" x:Name="ResetPdfFolderButton" Content="Use Documents\MRHUMedLIS" Click="ResetPdfFolderButton_Click"/>
                     </Grid>

@@ -13,7 +13,7 @@ if ($ScreenshotDirectory) {
 $process = Get-Process -Id $AppProcessId
 $window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
 $expectedWindowTitle = 'Malungon RHU Clinical Laboratory ' + [char]0x2014 + ' Laboratory Entry'
-if ($window.Current.Name -ne $expectedWindowTitle) { throw 'Sign in as a temporary MLS/MT or Superuser before running this test.' }
+if ($window.Current.Name -ne $expectedWindowTitle) { throw 'Sign in as a temporary MLS/MT before running this test; no other rank opens the laboratory page.' }
 
 function Find-Id($id, $parent = $window) {
     if ($parent -is [Collections.IDictionary]) { return $parent[$id] }
