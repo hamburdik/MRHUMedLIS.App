@@ -257,7 +257,7 @@ public sealed partial class AdministratorWindow : Window
         AdminRoleInput.IsEnabled = true;
         SetProfileInputsEnabled(true);
         SaveUserButton.IsEnabled = true;
-        ApproveUserButton.IsEnabled = DeactivateUserButton.IsEnabled = false;
+        ApproveUserButton.IsEnabled = DeactivateUserButton.IsEnabled = ReactivateUserButton.IsEnabled = false;
         UserStateText.Text = "Accounts created here are approved by the acting administrator.";
     }
 
@@ -304,8 +304,11 @@ public sealed partial class AdministratorWindow : Window
         AdminInitialPasswordInput.Header = setPassword
             ? "New Password (leave empty to keep the current one)" : "Initial Password * (new accounts only)";
         ApproveUserButton.IsEnabled = manageable && user.AccountStatus == "Pending";
-        DeactivateUserButton.IsEnabled = manageable && user.AccountStatus != "Pending";
-        DeactivateUserButton.Content = user.AccountStatus == "Active" ? "Deactivate account" : "Reactivate account";
+        // The standing is two named buttons rather than one that changes its own name, so the label the operator reads
+        // is always the action that press takes.
+        var switchable = manageable && user.AccountStatus != "Pending";
+        DeactivateUserButton.IsEnabled = switchable && user.AccountStatus == "Active";
+        ReactivateUserButton.IsEnabled = switchable && user.AccountStatus != "Active";
         var lockNote = editable ? string.Empty
             : " The saved details are read-only here, please contact the user mshc.superuser or super.admin for editing this account.";
         var passwordNote = setPassword ? string.Empty : " Password changes require the approved reset-code workflow.";
@@ -342,10 +345,13 @@ public sealed partial class AdministratorWindow : Window
         }
     });
 
-    private async void DeactivateUserButton_Click(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private async void DeactivateUserButton_Click(object sender, RoutedEventArgs e) => await SwitchStandingAsync(activate: false);
+
+    private async void ReactivateUserButton_Click(object sender, RoutedEventArgs e) => await SwitchStandingAsync(activate: true);
+
+    private async Task SwitchStandingAsync(bool activate) => await RunAsync(async () =>
     {
         if (UsersList.SelectedItem is not User user) throw new ArgumentException("Select an account.");
-        var activate = user.AccountStatus != "Active";
         if (await ConfirmAsync(activate ? "Reactivate account?" : "Deactivate account?", $"{user.Username}: laboratory records and activity history will be preserved."))
         {
             var actorId = _actor.Id;

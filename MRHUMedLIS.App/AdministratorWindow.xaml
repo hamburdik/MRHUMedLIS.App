@@ -91,7 +91,10 @@
                                 <Button x:Name="SaveUserButton" Content="Save Account" Style="{StaticResource AccentButtonStyle}" Click="SaveUserButton_Click"/>
                                 <Button x:Name="ApproveUserButton" Content="Approve" Click="ApproveUserButton_Click" IsEnabled="False"/>
                             </StackPanel>
-                            <Button x:Name="DeactivateUserButton" Content="Deactivate Account" Click="DeactivateUserButton_Click" IsEnabled="False"/>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button x:Name="DeactivateUserButton" Content="Deactivate Account" Click="DeactivateUserButton_Click" IsEnabled="False"/>
+                                <Button x:Name="ReactivateUserButton" Content="Reactivate Account" Click="ReactivateUserButton_Click" IsEnabled="False"/>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </ScrollViewer>

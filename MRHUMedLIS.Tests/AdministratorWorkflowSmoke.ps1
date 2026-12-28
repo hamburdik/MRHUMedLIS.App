@@ -494,13 +494,21 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
     if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -eq 'Active') { throw 'Account was not deactivated.' }
     Search-User $users.mls.Name
-    Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
+    # The standing is a named pair now, so an inactive account offers only the way back and the ring follows that button.
+    if ((Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'Deactivate stays open on an inactive account.' }
+    if (!(Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'Reactivate is closed on an inactive account.' }
+    if ((Get-RingCount 'ReactivateUserButton') -lt 80) { throw 'Reactivate is not ringed on an inactive account.' }
+    Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
+    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -ne 'Active') { throw 'Reactivate did not bring the account back.' }
+    Search-User $users.mls.Name
+    if ((Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'Reactivate stays open on an active account.' }
+    if ((Get-RingCount 'ReactivateUserButton') -gt 20) { throw 'Reactivate wears the ring on an active account.' }
     if ((Invoke-SqliteScalar 'SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id' @{id=$entryId}) -ne 1) { throw 'Deactivation removed the medical record.' }
     Capture 'administrator-users.png'
     Write-Output 'PASS an administrator works an MLS account without editing it, and deactivation preserves laboratory records.'
 
     Search-User $users.super.Name
-    if ((Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'Administrator can modify Superuser in UI.' }
+    if ((Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled -or (Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'Administrator can modify Superuser in UI.' }
     Write-Output 'PASS ordinary administrator cannot manage Superuser.'
 
     Invoke-Id 'AdminSignOutButton'
@@ -791,18 +799,19 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
     if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$seededId}) -ne 'Inactive') { throw 'super.admin did not deactivate the account holding a vendor identity.' }
     Search-User 'mrhu.superuser'
-    Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
+    if ((Find-Id 'DeactivateUserButton').Current.IsEnabled -or !(Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'The standing pair does not turn with the vendor identity it holds.' }
+    Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
     if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$seededId}) -ne 'Active') { throw 'super.admin did not bring the account holding a vendor identity back.' }
     Search-User $users.super.Name
     if (!(Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'super.admin cannot switch off an ordinary superuser account.' }
     Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
     if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$users.super.Id}) -ne 'Inactive') { throw 'super.admin did not deactivate another superuser account.' }
     Search-User $users.super.Name
-    Invoke-Id 'DeactivateUserButton'; Invoke-Name 'Confirm'; Ready
+    Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
     if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$users.super.Id}) -ne 'Active') { throw 'super.admin did not reactivate another superuser account.' }
     Write-Output 'PASS super.admin deactivates and brings back the accounts that carry a superuser rank.'
     Search-User 'super.admin'
-    if ((Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'The vendor account can edit or switch off its own row.' }
+    if ((Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled -or (Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'The vendor account can edit or switch its own row.' }
     Capture 'vendor-own-row.png'
     Write-Output 'PASS the vendor account keeps its own row closed while it works the identities it issued.'
     Invoke-Id 'AdminSignOutButton'
