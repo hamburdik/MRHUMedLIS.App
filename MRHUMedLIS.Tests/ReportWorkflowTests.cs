@@ -285,6 +285,7 @@ public static class ReportWorkflowTests
         await runner.RunAsync("PDF auto-save: failure and expiry leave no new PDF or temporary files", PdfExportTests.AutomaticSaveFailuresAndExpiryLeaveNoNewPdfAsync);
         await runner.RunAsync("Report HTML: municipality line uses a 0.02 cm top margin in print and preview", PdfExportTests.Layout);
         await runner.RunAsync("Report HTML: identical page margins for every laboratory and a urinalysis slip that fits the top half sheet", PdfExportTests.UniformPage);
+        await runner.RunAsync("Report HTML: the patient block prints compact, its measuring pass agrees, and blank lines cost nothing", PdfExportTests.HalfSheetSpacing);
         await runner.RunAsync("Report HTML: an unreleased entry prints 'Not yet released'", () =>
         {
             var entry = Entry();

@@ -302,17 +302,21 @@ function Apply-StyleDialog {
     Assert ($null -ne $apply) 'The text style dialog has no apply button.'
     Invoke-Control $apply
 }
-# What the drawer says about how deep the report prints, once the preview has measured the sheet.
+# What the drawer says about how deep the report prints, once the preview has measured the sheet. The notices are
+# written to the host because the millimetres are what a spacing change moves, and a wait that logs them on the
+# pipeline would leave its caller holding two values where it asked for one.
 function Get-HalfSheetNotice { (Find-Id 'HalfSheetNotice').Current.Name }
 function Wait-HalfSheet([string]$pattern, [string]$description, [int]$seconds = 60) {
     try {
         [void](Wait-For { $text = Get-HalfSheetNotice; $text -like $pattern } $description $seconds)
     }
     catch {
-        Write-Output ("Half sheet notice: " + (Get-HalfSheetNotice))
+        ("Half sheet notice: " + (Get-HalfSheetNotice)) | Out-Host
         throw
     }
-    Get-HalfSheetNotice
+    $settled = Get-HalfSheetNotice
+    ("Half sheet notice: " + $settled) | Out-Host
+    $settled
 }
 # The panel is widened by the slider under it: the list it holds grows by the same amount and the readout agrees.
 function Set-DrawerWidth([int]$width) {

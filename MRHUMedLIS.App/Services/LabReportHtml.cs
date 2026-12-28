@@ -172,8 +172,8 @@ public static class LabReportHtml
         h3 { font-size: 10pt; margin: 0; display: block; font-weight: normal; color: #4A5361; letter-spacing: 0.5pt; text-transform: uppercase; }
         table { border-collapse: collapse; table-layout: fixed; width: 100%; }
         th, td { border: none; padding: 0.35mm 1.2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
-        .patient { margin-bottom: 0; border: 0.5pt solid #BFC7D1; }
-        .patient td { padding: 0.45mm 1.5mm; border-bottom: 0.5pt solid #E7EBF0; }
+        .patient { margin-bottom: 0; border: 0.5pt solid #BFC7D1; line-height: 1.1; }
+        .patient td { padding: 0.25mm 1.5mm; border-bottom: 0.5pt solid #E7EBF0; }
         .patient tr:last-child td { border-bottom: none; }
         .label { font-size: 8pt; font-weight: bold; color: #4A5361; letter-spacing: 0.2pt; margin-right: 1mm; }
         .label::after { content: ":"; }
@@ -226,9 +226,9 @@ public static class LabReportHtml
         .signatory .role { font-size: 8pt; font-weight: bold; }
         .signatory .license { font-size: 8pt; margin-top: 0.3mm; }
         /* A custom field prints in its own table so a long value wraps inside the page instead of stretching it. */
-        .custom-block { margin: 1mm 4mm 0; }
-        .custom-fields { border-collapse: collapse; table-layout: fixed; width: 100%; }
-        .custom-fields td { border: none; padding: 0.3mm 1.5mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
+        .custom-block { margin: 0.5mm 4mm 0; }
+        .custom-fields { border-collapse: collapse; table-layout: fixed; width: 100%; line-height: 1.1; }
+        .custom-fields td { border: none; padding: 0.15mm 1.5mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; word-wrap: break-word; }
         .custom-fields .value { white-space: pre-wrap; overflow-wrap: anywhere; }
         .findings .custom-cell { font-size: 8pt; overflow-wrap: anywhere; }
         /* The edit chrome belongs to the preview only: the exported sheet never shows a frame around a field. */
@@ -267,6 +267,11 @@ public static class LabReportHtml
             body.measure .detail td { padding: 0 0.7mm 0.2mm 2.6mm; }
             body.measure .notes { margin-top: 0.2mm; }
             body.measure .note { padding: 0.4mm 1.2mm; }
+            body.measure .patient { line-height: 1.06; }
+            body.measure .patient td { padding: 0.15mm 1.2mm; }
+            body.measure .custom-block { margin: 0.3mm 4mm 0; }
+            body.measure .custom-fields { line-height: 1.06; }
+            body.measure .custom-fields td { padding: 0.1mm 1.2mm; }
         }
         @media screen {
             body { width: 8.5in; min-height: 6.5in; padding: 0.2mm 8mm 6mm; margin: auto; font-size: 10.5pt; }
@@ -281,11 +286,18 @@ public static class LabReportHtml
             ::-webkit-scrollbar-corner { background: #EEEBF6; }
         }
         /* The slip must fit the top 6.5 in half of the long bond sheet so a second report can share the sheet.
-           Only the findings area shrinks; the top margin, letterhead, patient details and signatory
-           names/licenses/roles keep their usual sizes. Never shrink the page box: Chromium centres a smaller
+           The findings area and the patient block shrink their line spacing, because the patient block is the part an
+           operator grows: every custom field adds a row there, and the sheet has to pay for it in the same half. The
+           type stays at its readable size, and the top margin, letterhead and signatory names/licenses/roles keep
+           theirs. Never shrink the page box: Chromium centres a smaller
            @page box vertically on long bond paper, which destroys the 0.2 mm top margin. */
         @media print {
             h1, h2, h3 { break-after: avoid; }
+            .patient { line-height: 1.06; }
+            .patient td { padding: 0.15mm 1.2mm; }
+            .custom-block { margin: 0.3mm 4mm 0; }
+            .custom-fields { line-height: 1.06; }
+            .custom-fields td { padding: 0.1mm 1.2mm; }
             .title { margin-bottom: 1mm; }
             .result-divider { margin: 1.5mm 0 1mm; }
             .results { line-height: 1.2; }
@@ -884,7 +896,8 @@ public static class LabReportHtml
         var value = rowIndex is not null
             ? RowCustomValue(context, definition, rowIndex.Value)
             : context.Document.CustomValue(definition);
-        AppendEditable(html, context, CustomFieldKey(definition, rowIndex), value);
+        // A custom field holds nothing but text an operator typed, so it carries no saved value to print verbatim.
+        AppendEditable(html, context, CustomFieldKey(definition, rowIndex), CompressBlankLines(value));
         if (definition.Unit.Length > 0)
             html.Append(" <span class=\"unit-inline\">").Append(Encode(definition.Unit)).Append("</span>");
     }
@@ -952,6 +965,9 @@ public static class LabReportHtml
     /// <summary>Writes a value, wrapped in an editable field when the preview is in edit mode.</summary>
     private static void AppendEditable(StringBuilder html, RenderContext context, string key, string value)
     {
+        // Text an operator typed into the preview owns its own line breaks, so the returns left around it are dropped
+        // before they buy sheet depth. A value nobody edited prints exactly as the laboratory stored it.
+        if (context.Document.HasOverride(key)) value = CompressBlankLines(value);
         var style = context.StyleAttr(key);
         if (!context.Editable)
         {
@@ -979,6 +995,30 @@ public static class LabReportHtml
     }
 
     private static string Encode(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
+
+    /// <summary>
+    /// The text of an edited value is printed as it was typed, blank lines included, and a blank line is a whole line of
+    /// the sheet, so a value an operator left a return after, or a document stored by an older build that kept one, grows
+    /// the report without growing its content. Blank lines at either end go, and a run of them inside the value falls back
+    /// to the single blank line the operator meant as a paragraph break.
+    /// </summary>
+    private static string CompressBlankLines(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value!.IndexOf('\n') < 0) return value ?? string.Empty;
+        var lines = value.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var first = 0;
+        var last = lines.Length - 1;
+        while (first <= last && lines[first].Trim().Length == 0) first++;
+        while (last >= first && lines[last].Trim().Length == 0) last--;
+        var kept = new List<string>(last + 1);
+        for (var i = first; i <= last; i++)
+        {
+            var blank = lines[i].Trim().Length == 0;
+            if (blank && kept.Count > 0 && kept[^1].Trim().Length == 0) continue;
+            kept.Add(lines[i]);
+        }
+        return string.Join('\n', kept);
+    }
 
     private static void AppendLogo(StringBuilder html, string slot, string alt) =>
         html.Append(LogoTags.GetOrAdd(slot + "|" + ReportLetterhead.Stamp(slot), _ => LogoImage(slot, alt)));

@@ -58,7 +58,7 @@ public static class PdfExportTests
             if (code != "LABURIA") continue;
             Check(html.Contains(".findings td, .findings th { font-size: 8pt; padding: 0.05mm 0.7mm; line-height: 1.12; }", StringComparison.Ordinal)
                 && html.Contains(".band td { font-size: 8pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }", StringComparison.Ordinal),
-                "Only the findings area shrinks, and only in print, so each slip fits the top 6.5 in half of the sheet.");
+                "The findings area and the patient block shrink their spacing, and only in print, so each slip fits the top 6.5 in half of the sheet.");
             Check(html.Contains(".signatory .license { font-size: 8pt; margin-top: 0.3mm; }", StringComparison.Ordinal)
                 && html.Contains(".letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }", StringComparison.Ordinal),
                 "Signatory names/licenses/roles and the letterhead must keep their usual font sizes.");
@@ -70,6 +70,43 @@ public static class PdfExportTests
                 DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
             }).Contains(".findings td, .findings th { font-size: 8pt;", StringComparison.Ordinal),
                 $"{code} must compact its findings table so the slip still starts inside the top half of the sheet.");
+    }
+
+    /// <summary>
+    /// Half of the long bond sheet is the depth the workstation designs around, so the rules that hold a report
+    /// inside it are checked as a set: the compact spacing has to be in print, the preview's measuring pass has to
+    /// agree with it, and a hand edit must not pay sheet depth for the blank lines around its text.
+    /// </summary>
+    public static void HalfSheetSpacing()
+    {
+        var entry = new LabEntryRecord
+        {
+            PatientName = "Synthetic half sheet spacing patient", LaboratoryCode = "LABASSS",
+            DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 12, 3)
+        };
+        var html = LabReportHtml.Build(entry);
+        foreach (var rule in new[]
+        {
+            ".patient { line-height: 1.06; }",
+            ".patient td { padding: 0.15mm 1.2mm; }",
+            ".custom-block { margin: 0.3mm 4mm 0; }",
+            ".custom-fields { line-height: 1.06; }",
+            ".custom-fields td { padding: 0.1mm 1.2mm; }"
+        })
+        {
+            Check(html.Contains(rule, StringComparison.Ordinal), $"Print must keep the patient block compact: {rule}");
+            // The preview finds the cut line by laying the sheet out exactly as it prints, so a rule that lands in
+            // one block only makes the millimetres on screen disagree with the millimetres on the paper.
+            Check(html.Contains("body.measure " + rule, StringComparison.Ordinal),
+                $"The measuring pass must mirror the printed spacing: {rule}");
+        }
+        var document = new ReportDocument();
+        document.SetOverride("patient.name", "FIRST EDITED LINE\n\n\nSECOND EDITED LINE\n");
+        var edited = LabReportHtml.Build(document, entry, editable: false);
+        Check(edited.Contains("FIRST EDITED LINE\n\nSECOND EDITED LINE<", StringComparison.Ordinal),
+            "A hand edit keeps the paragraph break the operator typed, with a run of returns falling back to one blank line.");
+        Check(!edited.Contains("SECOND EDITED LINE\n", StringComparison.Ordinal),
+            "A return left after a hand edit must not print as a blank line of the sheet.");
     }
 
     public static void DuplicatePaths()

@@ -710,7 +710,7 @@ public static class WorkbookReportTests
             Contains(html, ".findings th.finding-head, .findings th.flag-head { text-align: center; }",
                 "The RESULT and FLAG headings sit centered over their values instead of drifting to the left edge");
         });
-        await runner.RunAsync("Half-sheet contract: only the findings area shrinks for print", () =>
+        await runner.RunAsync("Half-sheet contract: the findings area and the patient block shrink for print, the letterhead and signatory do not", () =>
         {
             foreach (var code in new[] { "LABURIA", "LABMAHP", "LABCLCH", "LABHEMA", "LEGACY" })
             {
@@ -721,8 +721,10 @@ public static class WorkbookReportTests
                     code + " never shrinks the page box, which would move the 0.2 mm top margin on long bond paper.");
                 var print = PrintBlock(html);
                 Contains(print, ".findings td, .findings th { font-size: 8pt; padding: 0.05mm 0.7mm; line-height: 1.12; }",
-                    code + " compacts only the findings area, and only in print");
-                foreach (var untouched in new[] { ".letterhead", ".signatory", ".patient", "body {", "@page" })
+                    code + " compacts the findings area, and only in print");
+                Contains(print, ".patient td { padding: 0.15mm 1.2mm; }",
+                    code + " pays for every custom patient field in line spacing rather than in sheet depth");
+                foreach (var untouched in new[] { ".letterhead", ".signatory", "body {", "@page" })
                     Check(!print.Contains(untouched, StringComparison.Ordinal), code + " print rules leave " + untouched + " alone.");
                 Contains(html, ".signatory .license { font-size: 8pt; margin-top: 0.3mm; }", code + " signatory license size is unchanged");
                 Contains(html, ".letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }", code + " letterhead size is unchanged");
