@@ -108,17 +108,22 @@ public sealed partial class AdministratorWindow : Window
         SelectSection("Dashboard");
         ((FrameworkElement)Content).Loaded += async (_, _) => await RunAsync(async () =>
         {
-            var canAccessSettings = await Task.Run(() => AdministratorSettingsService.CanAccessAsync(_actor.Id));
+            // The two tab gates and the rank list are independent reads, so they are taken at once; the window is
+            // painted after all three, in the order the visibility decisions below already follow.
+            var settingsGate = Task.Run(() => AdministratorSettingsService.CanAccessAsync(_actor.Id));
+            var vendorGate = Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(_actor.Id));
+            var rolesRead = Task.Run(DatabaseService.GetRolesAsync);
+            var canAccessSettings = await settingsGate;
             SettingsTab.Visibility = canAccessSettings ? Visibility.Visible : Visibility.Collapsed;
             if (!canAccessSettings && _section == "Settings") SelectSection("Dashboard");
-            var canOpenSuperAdmin = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(_actor.Id));
+            var canOpenSuperAdmin = await vendorGate;
             _vendorAccount = canOpenSuperAdmin;
             SuperAdminTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
             WorkstationLicenseTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
             if (!canOpenSuperAdmin && _section is "SuperAdmin" or "WorkstationLicense") SelectSection("Dashboard");
             // The card offers the ranks this actor may hand out: every one of them for the vendor account, and for an
             // ordinary Superuser everything short of the rank only it can receive.
-            _allRoles = await Task.Run(DatabaseService.GetRolesAsync);
+            _allRoles = await rolesRead;
             AdminRoleInput.ItemsSource = _allRoles.Where(CanGiveRole).ToList();
             NewUser();
             await DashboardSection.LoadAsync();

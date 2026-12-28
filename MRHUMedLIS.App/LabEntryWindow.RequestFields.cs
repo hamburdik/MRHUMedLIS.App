@@ -26,20 +26,25 @@ public sealed partial class LabEntryWindow
         var actorId = _userId;
         Dictionary<string, string>? stored = null;
         Dictionary<string, string>? application = null;
+        Dictionary<string, ReportFieldStyle>? appStyles = null;
+        // The three reads cover different rows of the same settings table, so they are taken at once. Each is still
+        // answered on its own, because an unreadable wording leaves only its own text as designed.
+        var storedRead = Task.Run(() => RequestFieldSettingsService.ReadAsync(actorId));
+        var applicationRead = Task.Run(() => AppWordingSettingsService.ReadAsync(actorId));
+        var styleRead = Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
         try
         {
-            stored = await Task.Run(() => RequestFieldSettingsService.ReadAsync(actorId));
+            stored = await storedRead;
         }
         catch (Exception) { /* The page prints the wording it was built with. */ }
         try
         {
-            application = await Task.Run(() => AppWordingSettingsService.ReadAsync(actorId));
+            application = await applicationRead;
         }
         catch (Exception) { /* The header prints the name the application ships with. */ }
-        Dictionary<string, ReportFieldStyle>? appStyles = null;
         try
         {
-            appStyles = await Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
+            appStyles = await styleRead;
         }
         catch (Exception) { /* The header prints the typeface the application ships with. */ }
         if (_isClosed) return;

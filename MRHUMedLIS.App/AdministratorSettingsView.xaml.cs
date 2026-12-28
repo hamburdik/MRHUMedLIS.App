@@ -30,13 +30,18 @@ public sealed partial class AdministratorSettingsView : UserControl
         await AuthorizeSettingsAsync();
         ClearResultEditor();
         var actorId = Actor.Id;
-        PdfFolderText.Text = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorId));
+        // The printed folder, the deletion rank and the vendor rank come from three rows no one of them waits on, so
+        // opening the section pays for one round trip rather than three.
+        var pdfFolderRead = Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorId));
+        var canDeleteRead = Task.Run(() => AdministratorSettingsService.IsPermanentSuperuserAsync(actorId));
+        var vendorRead = Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(actorId));
+        PdfFolderText.Text = await pdfFolderRead;
         // Permanent deletion is unrecoverable, so the section is hidden rather than merely disabled for administrators.
-        var canDelete = await Task.Run(() => AdministratorSettingsService.IsPermanentSuperuserAsync(actorId));
+        var canDelete = await canDeleteRead;
         // The raw data exports and the setup copy belong to the vendor account alone, so every other account, the other
         // seeded superuser included, is handed a Settings page that does not offer them at all. The same predicate opens
         // the superuser rows of the deletion picker, which is the rank only super.admin hands out and takes back.
-        _vendorActor = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(actorId));
+        _vendorActor = await vendorRead;
         VendorExportSection.Visibility = _vendorActor ? Visibility.Visible : Visibility.Collapsed;
         if (canDelete)
         {

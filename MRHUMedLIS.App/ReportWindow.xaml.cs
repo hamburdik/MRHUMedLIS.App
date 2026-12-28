@@ -412,9 +412,14 @@ public sealed partial class ReportWindow : Window
     {
         var actorId = _actorId;
         var entryId = _entryId;
-        _choices = await Task.Run(() => LabAdminService.GetSignatoryChoicesAsync(actorId));
-        _staff = await Task.Run(() => LabAdminService.GetMlsStaffAsync(actorId));
-        var entry = await Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
+        // The signatory picker, the staff list and the entry itself are three reads of one preview, and the preview
+        // cannot be drawn until all three are in hand, so they run together.
+        var choicesRead = Task.Run(() => LabAdminService.GetSignatoryChoicesAsync(actorId));
+        var staffRead = Task.Run(() => LabAdminService.GetMlsStaffAsync(actorId));
+        var entryRead = Task.Run(() => LabAdminService.GetEntryAsync(actorId, entryId));
+        _choices = await choicesRead;
+        _staff = await staffRead;
+        var entry = await entryRead;
         if (entry.DateTimeReleased is null)
             throw new InvalidOperationException("This Entry is not released. Close the report, review the corrected results and release it again.");
         _loadedEntry = entry;

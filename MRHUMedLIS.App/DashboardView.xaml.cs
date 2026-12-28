@@ -56,14 +56,18 @@ public sealed partial class DashboardView : UserControl
         var actorId = ActorId;
         var data = await Task.Run(async () =>
         {
-            var creators = await LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.MedicalTechnologist);
-            var received = await LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.Received);
-            var released = await LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.Released);
-            var printed = await LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.DonePrint);
-            var types = await LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.ReleasedLaboratoryType);
-            var unreleased = await LabAdminService.GetUnreleasedEntriesAsync(actorId);
-            var recent = await LabAdminService.GetEntriesAsync(actorId, string.Empty);
-            return (creators, received, released, printed, types, unreleased, recent);
+            // Every figure counts the same table on its own connection, so they are taken together: the page paints
+            // as fast as its slowest slice instead of as fast as all of them added up.
+            var creators = LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.MedicalTechnologist);
+            var received = LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.Received);
+            var released = LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.Released);
+            var printed = LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.DonePrint);
+            var types = LabAdminService.GetStatusAsync(actorId, LaboratoryEntryGrouping.ReleasedLaboratoryType);
+            var unreleased = LabAdminService.GetUnreleasedEntriesAsync(actorId);
+            var recent = LabAdminService.GetEntriesAsync(actorId, string.Empty);
+            await Task.WhenAll(creators, received, released, printed, types, unreleased, recent);
+            return (creators: creators.Result, received: received.Result, released: released.Result,
+                printed: printed.Result, types: types.Result, unreleased: unreleased.Result, recent: recent.Result);
         });
 
         var total = data.creators.Sum(slice => slice.Count);

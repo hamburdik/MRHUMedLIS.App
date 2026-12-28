@@ -101,10 +101,15 @@ public sealed partial class SuperAdminView : UserControl
     private async Task LoadRequestFieldsAsync()
     {
         var actorId = Actor.Id;
-        _requestStored = await Task.Run(() => RequestFieldSettingsService.ReadAsync(actorId));
-        _patientPrefix = await Task.Run(RequestFieldSettingsService.ReadPatientPrefixAsync);
-        _requestLogos = await Task.Run(() => ReportLetterhead.Slots
+        // The stored letterhead lines, the Patient ID start and the replaced logo files feed one card and none waits on
+        // another, so the tab reads them together instead of one after the other.
+        var storedRead = Task.Run(() => RequestFieldSettingsService.ReadAsync(actorId));
+        var prefixRead = Task.Run(RequestFieldSettingsService.ReadPatientPrefixAsync);
+        var logoRead = Task.Run(() => ReportLetterhead.Slots
             .ToDictionary(slot => slot, ReportLetterhead.IsReplaced, StringComparer.Ordinal));
+        _requestStored = await storedRead;
+        _patientPrefix = await prefixRead;
+        _requestLogos = await logoRead;
         BuildRequestFields();
         PaintPatientPrefix(_patientPrefix);
     }
@@ -112,8 +117,10 @@ public sealed partial class SuperAdminView : UserControl
     private async Task LoadAppWordingsAsync()
     {
         var actorId = Actor.Id;
-        _appStored = await Task.Run(() => AppWordingSettingsService.ReadAsync(actorId));
-        _appStyles = await Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
+        var storedRead = Task.Run(() => AppWordingSettingsService.ReadAsync(actorId));
+        var styleRead = Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
+        _appStored = await storedRead;
+        _appStyles = await styleRead;
         BuildWordingGroups(AppCard, key => ResetAppWordingAsync(key),
             group => SaveAppWordingGroupAsync(group), group => ResetAppWordingGroupAsync(group));
         UpdateWordingActions(AppCard);
