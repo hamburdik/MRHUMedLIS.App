@@ -224,8 +224,15 @@ internal static class SessionTests
             }));
         }
         finally { AccountSession.End(); }
+        Check(!File.Exists(path), "An ended session leaves its lease file behind");
+        // A lease no process holds is litter: a crash, an upgrade or a deleted account cannot release it, and the
+        // file only matters while it is open.
+        var abandoned = Path.Combine(Path.GetDirectoryName(path)!, "account-session-999999.lock");
+        File.WriteAllText(abandoned, string.Empty);
         using (var released = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) { }
         await AccountSession.StartAsync(user);
+        Check(!File.Exists(abandoned), "A sign-in clears a lease no process holds");
+        Check(File.Exists(path), "A sign-in keeps the lease of its own account");
         AccountSession.End();
         using (var connection = Open()) Execute(connection, "UPDATE Users SET AccountStatus = 'Inactive' WHERE Id = $id;", ("$id", user));
         await ThrowsAsync<InvalidOperationException>(() => AccountSession.StartAsync(user));
@@ -255,22 +262,28 @@ internal static class SessionTests
     private static async Task SignedInDeletionAsync()
     {
         var user = await StaffAsync();
-        var admin = await StaffAsync();
+        // Only a permanent Superuser may delete an account at all, so a promoted staff row cannot stand in for the
+        // workstation owner here; it would be refused for its rank and never reach the live session under test.
+        int actor;
         string username;
         using (var connection = Open())
         {
-            Execute(connection, "UPDATE Users SET RoleId = (SELECT RoleId FROM Roles WHERE RoleName = $role) WHERE Id = $id;", ("$role", AccountRoles.Administrator), ("$id", admin));
+            actor = Convert.ToInt32(Scalar(connection,
+                "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'mrhu.superuser' AND AccountStatus = 'Active';")
+                ?? throw new InvalidOperationException("The seeded permanent Superuser is missing from the sandbox."));
             username = (string)Scalar(connection, "SELECT Username FROM Users WHERE Id = $id;", ("$id", user))!;
         }
         await EntryDraftService.SaveAsync(user, Payload("Draft must remain recoverable"));
         await AccountSession.StartAsync(user);
         try
         {
-            await ThrowsAsync<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(admin, user, username));
+            var blocked = await ThrowsAsync<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(actor, user, username));
+            Check(blocked.Message.Contains("signed in", StringComparison.Ordinal),
+                "The refusal must name the live session, not the actor rank: " + blocked.Message);
             Equal(Payload("Draft must remain recoverable"), await EntryDraftService.LoadAsync(user), "Blocked deletion preserves the user and draft");
         }
         finally { AccountSession.End(); }
-        await AccountAdminService.DeleteUserAsync(admin, user, username);
+        await AccountAdminService.DeleteUserAsync(actor, user, username);
         using var check = Open();
         Equal(0L, Scalar(check, "SELECT COUNT(*) FROM Users WHERE Id = $id;", ("$id", user)), "Signed-out account can still be deleted");
     }
