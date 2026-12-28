@@ -138,8 +138,14 @@ public static class DatabaseService
         command.Parameters.Add("@email", SqliteType.Text, 256).Value = SuperAdminUsername + "@local.invalid";
         command.Parameters.Add("@hash", SqliteType.Text, 100).Value = SuperAdminSeedHash;
         command.Parameters.Add("@role", SqliteType.Text, 100).Value = AccountRoles.Superuser;
-        if (command.ExecuteNonQuery() != 1)
-            throw new InvalidOperationException("The super.admin account could not be created.");
+        if (command.ExecuteNonQuery() == 1) return;
+        // A second start on this workstation can reach here while the first is inserting, and the conflict it wins
+        // is not a failure: the identity every vendor page needs is in place either way.
+        command.Parameters.Clear();
+        command.CommandText = "SELECT COUNT(*) FROM Users WHERE Username COLLATE BINARY = @username;";
+        command.Parameters.Add("@username", SqliteType.Text, 50).Value = SuperAdminUsername;
+        if (Convert.ToInt32(command.ExecuteScalar()) > 0) return;
+        throw new InvalidOperationException("The super.admin account could not be created.");
     }
 
     // Both permanent Superuser spellings hold the same rights: a workstation that was upgraded carries the name it

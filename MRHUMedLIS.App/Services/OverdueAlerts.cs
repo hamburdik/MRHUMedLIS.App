@@ -95,6 +95,16 @@ public static class OverdueAlerts
     public static List<int> TrackedIds(IEnumerable<LabEntryRecord> overdue) =>
         overdue.Select(entry => entry.EntryId).OrderBy(id => id).Take(MaxTrackedEntries).ToList();
 
+    // A cycle raises banners for at most MaxAlertsPerCycle requests, so only those may be written off as seen.
+    // Recording every overdue id would quiet the ones past the cap for good without ever alerting about them,
+    // and a request that fell out of the overdue set is dropped so it can alert again if it returns.
+    public static List<int> LedgerIds(IEnumerable<int> tracked, IEnumerable<int> alerted, IEnumerable<int> notified)
+    {
+        var already = new HashSet<int>(alerted);
+        var told = new HashSet<int>(notified);
+        return tracked.Where(id => already.Contains(id) || told.Contains(id)).OrderBy(id => id).Take(MaxTrackedEntries).ToList();
+    }
+
     public static string Serialize(IEnumerable<int> entryIds) => string.Join(',', entryIds);
 
     public static List<int> Parse(string? value) => string.IsNullOrWhiteSpace(value)

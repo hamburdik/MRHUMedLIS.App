@@ -99,7 +99,9 @@ public sealed partial class LabEntryWindow : Window
         _overdue = OverdueWatch.Start();
         _overdue.Monitor(user.Id);
         _overdue.Present(this, LaboratoryEntriesSection, ShowEntriesTabAsync,
-            () => { if (!_isClosed) UpdateBusyState(); });
+            // Closing the window stops the idle clock, so the restore has to arm it again — the same way the
+            // administration window does — or a session brought back from the tray never signs itself out.
+            () => { if (_isClosed) return; if (!_isNavigating) _idleMonitor.Start(); UpdateBusyState(); });
         AppWindow.Closing += async (_, args) =>
         {
             if (_reopeningLogin) { args.Cancel = IsLocked; return; }

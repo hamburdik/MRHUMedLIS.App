@@ -892,6 +892,20 @@ public static class SettingsWorkflowTests
             Equal(1, tracked[0]);
             Equal(OverdueAlerts.MaxTrackedEntries, tracked[^1]);
         });
+        await runner.RunAsync("Overdue alerts: the ledger writes off only the requests a cycle bannered", () =>
+        {
+            // A cycle banners a capped number of requests, so anything past the cap must stay unseen in the ledger.
+            // Recording it as alerted would quiet it for good without the operator ever being told about it.
+            var tracked = Enumerable.Range(1, 12).ToList();
+            var bannered = Enumerable.Range(1, OverdueAlerts.MaxAlertsPerCycle).ToList();
+            var ledger = OverdueAlerts.LedgerIds(tracked, [], bannered);
+            Check(ledger.SequenceEqual(bannered), "Only the requests this cycle told the operator about are written off.");
+            Check(!ledger.Contains(bannered[^1] + 1), "A request past the cap keeps its turn in a later cycle.");
+            Check(OverdueAlerts.LedgerIds(tracked, ledger, bannered.Select(id => id + OverdueAlerts.MaxAlertsPerCycle))
+                .SequenceEqual(tracked), "The rest of the queue joins the ledger as it is bannered.");
+            Check(OverdueAlerts.LedgerIds(tracked, [99], []).SequenceEqual([]),
+                "A request that left the overdue set drops out of the ledger instead of ageing in it.");
+        });
         await runner.RunAsync("Overdue alerts: the tray hover lists every overdue request that fits the shell tip", () =>
         {
             var reference = DateTime.Now;

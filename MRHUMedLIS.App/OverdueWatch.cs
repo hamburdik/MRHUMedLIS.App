@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using MRHUMedLIS.App.Models;
 using MRHUMedLIS.App.Services;
@@ -121,6 +122,9 @@ public sealed class OverdueWatch : IDisposable
         _entries = null;
         _revealEntries = null;
         _restored = null;
+        // The signed-in identity belonged to this window, so an exit from the login page that follows has no
+        // sign-out left to record. A window switch re-presents before the old window closes and keeps the actor.
+        _actorId = 0;
     }
 
     /// <summary>True when a window close became a hide, meaning the process and its monitoring stay alive.</summary>
@@ -139,7 +143,15 @@ public sealed class OverdueWatch : IDisposable
     {
         if (_disposed) return;
         _hidden = false;
-        if (_presenter is { } window) { window.AppWindow.Show(); window.Activate(); }
+        if (_presenter is { } window)
+        {
+            // A minimized window stays minimized through Show, so a tray click would report itself done and leave
+            // the session out of sight.
+            if (window.AppWindow.Presenter is OverlappedPresenter presenter && presenter.State == OverlappedPresenterState.Minimized)
+                presenter.Restore();
+            window.AppWindow.Show();
+            window.Activate();
+        }
         else MainWindow.ShowLogin();
         _tray?.SetStatus(null);
         _restored?.Invoke();

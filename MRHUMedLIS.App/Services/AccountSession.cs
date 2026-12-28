@@ -17,6 +17,7 @@ public sealed class AccountSession
     public static async Task StartAsync(int userId)
     {
         if (Current is not null) throw new InvalidOperationException("An account is already signed in.");
+        SweepAbandonedLeases();
         var lease = AcquireLease(userId);
         try
         {
@@ -30,12 +31,29 @@ public sealed class AccountSession
     internal static FileStream AcquireLease(int userId)
     {
         if (userId <= 0) throw new ArgumentException("A positive account ID is required.", nameof(userId));
-        var databasePath = new SqliteConnectionStringBuilder(AppConfig.ConnectionString).DataSource;
-        var path = Path.Combine(Path.GetDirectoryName(databasePath)!, $"account-session-{userId}.lock");
+        var path = Path.Combine(LeaseDirectory(), $"account-session-{userId}.lock");
         try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException ex)
         {
             throw new InvalidOperationException("This account is already signed in to another app window, or its session file is unavailable. Sign out of the other window before retrying.", ex);
+        }
+    }
+
+    private static string LeaseDirectory() =>
+        Path.GetDirectoryName(new SqliteConnectionStringBuilder(AppConfig.ConnectionString).DataSource)!;
+
+    /// <summary>
+    /// Clears the lease files no session holds. A running instance keeps its file open without sharing and Windows
+    /// refuses to delete an open file, so what goes is only the litter a crash, an upgrade or a deleted account left.
+    /// </summary>
+    private static void SweepAbandonedLeases()
+    {
+        var directory = LeaseDirectory();
+        if (!Directory.Exists(directory)) return;
+        foreach (var path in Directory.EnumerateFiles(directory, "account-session-*.lock"))
+        {
+            try { File.Delete(path); }
+            catch (Exception ex) { System.Diagnostics.Trace.WriteLine($"Session lease {Path.GetFileName(path)} is still held: {ex.Message}"); }
         }
     }
 
@@ -46,7 +64,12 @@ public sealed class AccountSession
 
     public static void End()
     {
-        Current?._lease.Dispose();
+        if (Current is not { } session) return;
         Current = null;
+        var path = session._lease.Name;
+        session._lease.Dispose();
+        // The file exists only to hold the account out of a second window, so an ended session leaves nothing behind.
+        try { File.Delete(path); }
+        catch (Exception ex) { System.Diagnostics.Trace.WriteLine($"Session lease {Path.GetFileName(path)} could not be removed: {ex.Message}"); }
     }
 }

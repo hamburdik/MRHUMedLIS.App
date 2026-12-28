@@ -34,6 +34,7 @@ public sealed class OverdueTray : IDisposable
     private readonly Native.WndProc _procedure;
     private Native.NotifyIconData _icon;
     private readonly IntPtr _handle;
+    private readonly int _taskbarCreated;
     private int _overdueCount;
     private string? _detail;
     private string? _status;
@@ -45,24 +46,39 @@ public sealed class OverdueTray : IDisposable
         var instance = Native.GetModuleHandle(null);
         Native.Register(new Native.WindowClass { ClassName = ClassName, Instance = instance, Procedure = Marshal.GetFunctionPointerForDelegate(_procedure = OnMessage) });
         _handle = Native.CreateWindow(ClassName, "MRHUMedLIS overdue monitor", instance);
+        // The shell forgets every registered icon when it restarts and expects a fresh add on this broadcast, so the
+        // message is looked up before the first add — a hidden window with no icon left is an unreachable session.
+        _taskbarCreated = Native.RegisterWindowMessage("TaskbarCreated");
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "MALUNGON.ico");
-        if (File.Exists(iconPath)) _iconHandle = Native.LoadIcon(iconPath);
+        if (!File.Exists(iconPath)) throw new FileNotFoundException("The notification-area icon was not deployed.", iconPath);
+        _iconHandle = Native.LoadIcon(iconPath);
+        if (_iconHandle == IntPtr.Zero) throw new InvalidOperationException("The notification-area icon could not be loaded.");
         _icon.Size = Marshal.SizeOf<Native.NotifyIconData>();
         _icon.Window = _handle;
         _icon.Id = 1;
-        _icon.Flags = NifMessage | NifIcon | NifTip | NifShowTip;
-        _icon.Callback = WmUser + 1;
         _icon.Icon = _iconHandle;
         _icon.Tip = Identity;
-        Native.Modify(NimAdd, ref _icon);
-        var version = _icon;
-        version.Flags = 0;
-        version.TimeoutOrVersion = NotifyIconVersion4;
-        Native.Modify(NimSetVersion, ref version);
+        AddIcon();
         Current = this;
     }
 
     private readonly IntPtr _iconHandle;
+
+    /// <summary>
+    /// Hands the icon to the shell, which is the only way a closed window stays reachable. A refused add is thrown
+    /// rather than swallowed: the caller then leaves the tray unset, so closing a window signs the operator out
+    /// instead of hiding the session behind an icon nobody can click.
+    /// </summary>
+    private void AddIcon()
+    {
+        _icon.Flags = NifMessage | NifIcon | NifTip | NifShowTip;
+        _icon.Callback = WmUser + 1;
+        if (Native.Modify(NimAdd, ref _icon) == 0) throw new InvalidOperationException("The notification-area icon could not be added.");
+        var version = _icon;
+        version.Flags = 0;
+        version.TimeoutOrVersion = NotifyIconVersion4;
+        Native.Modify(NimSetVersion, ref version);
+    }
 
     public void SetOverdueCount(int count)
     {
@@ -108,6 +124,14 @@ public sealed class OverdueTray : IDisposable
     private IntPtr OnMessage(IntPtr window, int message, IntPtr word, IntPtr long_)
     {
         if (message == WmDestroy) return IntPtr.Zero;
+        // A shell that came back up holds no icons at all, so its broadcast is the only cue to register this one again.
+        if (message == _taskbarCreated && _taskbarCreated != 0)
+        {
+            Native.Modify(NimDelete, ref _icon);
+            AddIcon();
+            Refresh();
+            return IntPtr.Zero;
+        }
         if (message != WmUser + 1) return Native.DefWindowProc(window, message, word, long_);
         var low = (int)(long_.ToInt64() & 0xFFFF);
         var high = (int)((long_.ToInt64() >> 16) & 0xFFFF);
@@ -190,6 +214,7 @@ public sealed class OverdueTray : IDisposable
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern ushort RegisterClass(ref WindowClass windowClass);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr CreateWindowEx(int extraStyle, string className, string title, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr arguments);
         [DllImport("user32.dll")] public static extern IntPtr DefWindowProc(IntPtr window, int message, IntPtr word, IntPtr long_);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string text);
         [DllImport("user32.dll")] public static extern bool DestroyWindow(IntPtr window);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, int message, IntPtr word, IntPtr long_);

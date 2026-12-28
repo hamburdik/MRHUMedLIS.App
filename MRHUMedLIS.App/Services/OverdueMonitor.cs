@@ -76,14 +76,17 @@ public static class OverdueMonitor
             var overdue = unreleased.Where(entry => OverdueAlerts.IsOverdue(entry, now)).ToList();
             var fresh = OverdueAlerts.NotYetAlerted(overdue, alerted);
             var tracked = OverdueAlerts.TrackedIds(overdue);
-            // Ledger first: a crash while notifying must not produce a duplicate alert later.
-            if (!tracked.SequenceEqual(alerted)) await AdministratorSettingsService.SaveOverdueAlertedEntriesAsync(actorId, tracked);
+            var firing = fresh.Take(OverdueAlerts.MaxAlertsPerCycle).ToList();
+            var ledger = OverdueAlerts.LedgerIds(tracked, alerted, firing.Select(entry => entry.EntryId));
+            // Ledger first: a crash while notifying must not produce a duplicate alert later. Only the requests this
+            // cycle actually banners are written off, so the ones past the cap keep their turn in the next minute.
+            if (!ledger.SequenceEqual(alerted)) await AdministratorSettingsService.SaveOverdueAlertedEntriesAsync(actorId, ledger);
             OverdueCountChanged?.Invoke(overdue.Count);
             // Oldest first: the tray hover shows the request that has waited longest, and its clock is ticked
             // between cycles so the elapsed time keeps counting.
             OverdueEntriesChanged?.Invoke(overdue.OrderBy(entry => entry.DateTimeReceived).ToList());
-            if (fresh.Count > 0)
-                AlertsReady?.Invoke(fresh.Take(OverdueAlerts.MaxAlertsPerCycle).Select(OverdueAlerts.ToAlert).ToList());
+            if (firing.Count > 0)
+                AlertsReady?.Invoke(firing.Select(OverdueAlerts.ToAlert).ToList());
             LastError = null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
