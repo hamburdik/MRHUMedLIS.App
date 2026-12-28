@@ -18,6 +18,7 @@ public sealed partial class AdministratorWindow : Window
     private bool _sessionExpired;
     private int _editedUserId;
     private bool _vendorAccount;
+    private List<Role> _allRoles = [];
     private string _section = string.Empty;
     private ActivityUserFilter? _activityFilter;
     private string _activityFilterLabel = string.Empty;
@@ -115,10 +116,10 @@ public sealed partial class AdministratorWindow : Window
             SuperAdminTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
             WorkstationLicenseTab.Visibility = canOpenSuperAdmin ? Visibility.Visible : Visibility.Collapsed;
             if (!canOpenSuperAdmin && _section is "SuperAdmin" or "WorkstationLicense") SelectSection("Dashboard");
-            // The card only offers the superuser rank to the vendor account that may give it; every other actor
-            // chooses from the roles an account can still be approved into.
-            var roles = await Task.Run(() => canOpenSuperAdmin ? DatabaseService.GetRolesAsync() : DatabaseService.GetRegistrationRolesAsync());
-            AdminRoleInput.ItemsSource = roles.Where(role => _actor.RoleName == AccountRoles.Superuser || role.Name == AccountRoles.Mls).ToList();
+            // The card offers the ranks this actor may hand out: every one of them for the vendor account, and for an
+            // ordinary Superuser everything short of the rank only it can receive.
+            _allRoles = await Task.Run(DatabaseService.GetRolesAsync);
+            AdminRoleInput.ItemsSource = _allRoles.Where(CanGiveRole).ToList();
             NewUser();
             await DashboardSection.LoadAsync();
         });
@@ -243,6 +244,14 @@ public sealed partial class AdministratorWindow : Window
         NewUser();
     }
 
+    /// <summary>
+    /// The ranks this actor may give an account. The vendor account gives any of them, an ordinary Superuser stops
+    /// short of the rank it holds alone, and a Laboratory Administrator works the registration role.
+    /// </summary>
+    private bool CanGiveRole(Role role) => _actor.RoleName != AccountRoles.Superuser
+        ? role.Name == AccountRoles.Mls
+        : _vendorAccount || role.Name != AccountRoles.Superuser;
+
     private void NewUser()
     {
         _editedUserId = 0;
@@ -253,6 +262,7 @@ public sealed partial class AdministratorWindow : Window
         AdminInitialPasswordInput.Password = string.Empty;
         AdminInitialPasswordInput.Visibility = Visibility.Visible;
         AdminInitialPasswordInput.Header = "Initial Password * (new accounts only)";
+        AdminRoleInput.ItemsSource = _allRoles.Where(CanGiveRole).ToList();
         AdminRoleInput.SelectedIndex = 0;
         AdminRoleInput.IsEnabled = true;
         SetProfileInputsEnabled(true);
@@ -283,22 +293,33 @@ public sealed partial class AdministratorWindow : Window
         AdminEmailInput.Text = user.EmailAddress;
         AdminPrcLicenseNumberInput.Text = user.PrcLicenseNumber;
         AdminInitialPasswordInput.Password = string.Empty;
-        AdminRoleInput.SelectedItem = (AdminRoleInput.ItemsSource as IEnumerable<Role>)?.FirstOrDefault(role => role.Id == user.RoleId);
+        // A superuser rank the vendor issued is open to the superusers beside it for its text, so the box also carries
+        // the rank the account already holds even though this actor cannot hand it out. That rank stays closed below.
+        var roleOptions = _allRoles.Where(role => CanGiveRole(role) || role.Id == user.RoleId).ToList();
+        AdminRoleInput.ItemsSource = roleOptions;
+        AdminRoleInput.SelectedItem = roleOptions.FirstOrDefault(role => role.Id == user.RoleId);
         var privileged = user.RoleName == AccountRoles.Superuser;
         var ownAccount = user.Id == _actor.Id;
+        // A vendor identity name is the thing the vendor predicates match, so the rows that carry one are not ordinary
+        // peers: they stay the vendor's own, and super.admin's row is closed to every hand, itself included.
+        var identityRow = DatabaseService.IsPermanentUsername(user.Username);
+        var superuserActor = _actor.RoleName == AccountRoles.Superuser;
         // Standing over an account — approve, deactivate, create — is what an administrator holds, and only for MLS
-        // accounts. Rewriting a saved profile is a Superuser duty, and the superuser rank itself waits for super.admin,
-        // which also switches the other vendor identities off and back on.
+        // accounts. A Superuser runs any ordinary account and any superuser rank the vendor issued, and the vendor
+        // account reaches the other identities beside it.
         var manageable = !ownAccount && (privileged
-            ? _vendorAccount
-            : _actor.RoleName == AccountRoles.Superuser || user.RoleName == AccountRoles.Mls);
-        var editable = !ownAccount && _actor.RoleName == AccountRoles.Superuser && (!privileged || _vendorAccount);
+            ? superuserActor && (_vendorAccount || !identityRow)
+            : superuserActor || user.RoleName == AccountRoles.Mls);
+        var editable = !ownAccount && superuserActor && (!privileged || _vendorAccount || !identityRow);
         SetProfileInputsEnabled(editable);
-        AdminRoleInput.IsEnabled = editable;
+        // The rank is the vendor's to give and to take back, so a peer edits the person it is shown without ever
+        // opening the role box, and a laboratory account stays short of the rank the same way.
+        AdminRoleInput.IsEnabled = editable && (!privileged || _vendorAccount);
         SaveUserButton.IsEnabled = editable;
-        // Only the vendor account writes a stored password, and only on a laboratory account, so the rest of the
-        // workstation reaches a password through the approved reset-code workflow.
-        var setPassword = editable && _vendorAccount && !privileged;
+        // A superuser rank is writable by any superuser that may edit it, which is how a colleague is brought back
+        // without the reset-code workflow. A laboratory account stays with the vendor alone, and an identity row keeps
+        // its stored password out of the card for every hand.
+        var setPassword = editable && (privileged ? !identityRow : _vendorAccount);
         AdminInitialPasswordInput.Visibility = setPassword ? Visibility.Visible : Visibility.Collapsed;
         // The field is the new-account one, so its label says what an empty box means once an account already exists.
         AdminInitialPasswordInput.Header = setPassword

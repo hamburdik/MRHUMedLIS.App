@@ -361,6 +361,33 @@ public static class AccountWorkflowTests
                 Check((await Saved(staff)).AccountStatus == "Active", "The administrator limit blocked an MLS account.");
                 await AccountAdminService.SetActiveAsync(super.Id, dormant.Id, false);
             });
+            await runner.RunAsync("Administration: three active superuser accounts, and the vendor account works past the limit", async () =>
+            {
+                var vendorId = await Scalar<int>(connection, "SELECT Id FROM Users WHERE Username COLLATE BINARY = 'super.admin' AND AccountStatus = 'Active';");
+                // The seed leaves the vendor account, the seeded identity and this fixture as the three ranks the
+                // workstation allows, so every case below already sits on the boundary of the limit.
+                Check(await Scalar<int>(connection, """
+                    SELECT COUNT(*) FROM Users AS u JOIN Roles AS r ON r.RoleId = u.RoleId
+                    WHERE r.RoleName = @role AND u.AccountStatus = 'Active';
+                    """, ("@role", AccountRoles.Superuser)) == AccountAdminService.SuperuserLimit, "The superuser seats need a database holding exactly the limit.");
+                var dormant = await Fixture(superRole, "Inactive");
+                var refused = await Throws<SuperuserLimitException>(() => AccountAdminService.SetActiveAsync(super.Id, dormant.Id, true));
+                Check(refused.Message == AccountAdminService.SuperuserLimitMessage, "The refusal does not name the account that can add a superuser.");
+                Check((await Saved(dormant)).AccountStatus == "Inactive", "A refused reactivation activated the superuser account.");
+                await AccountAdminService.SetActiveAsync(vendorId, dormant.Id, true);
+                Check((await Saved(dormant)).AccountStatus == "Active", "super.admin is not exempt from the superuser limit.");
+                // Past the limit the vendor account keeps issuing ranks by hand, each with the password it was given,
+                // and an ordinary account still cannot bring one more of them back.
+                var extra = Draft(superRole);
+                await AdminCreate(vendorId, extra, "vendor-rank-pass1!");
+                Check(BCrypt.Net.BCrypt.Verify("vendor-rank-pass1!", (await Saved(extra)).PasswordHash),
+                    "super.admin did not store the password of a rank it created past the limit.");
+                await AccountAdminService.SetActiveAsync(vendorId, extra.Id, false);
+                await Throws<SuperuserLimitException>(() => AccountAdminService.SetActiveAsync(super.Id, extra.Id, true));
+                Check((await Saved(extra)).AccountStatus == "Inactive", "A refused reactivation past the limit activated the account.");
+                await AccountAdminService.SetActiveAsync(vendorId, extra.Id, true);
+                Check((await Saved(extra)).AccountStatus == "Active", "super.admin cannot bring a rank back past the limit.");
+            });
             await runner.RunAsync("Administration: a new Laboratory Administrator waits two weeks before it may act on accounts", async () =>
             {
                 var green = await Fixture(adminRole, tenureDays: 0);
@@ -430,7 +457,7 @@ public static class AccountWorkflowTests
                 var rank = await Saved(staff); rank.RoleId = adminRole;
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(admin.Id, rank));
 
-                // An ordinary Superuser edits laboratory accounts and stops short of the superuser rank.
+                // An ordinary Superuser edits laboratory accounts and stops at the rows that carry a vendor identity.
                 var edited = await Saved(staff); edited.FirstName = "Ordinary";
                 await AccountAdminService.UpdateUserAsync(super.Id, edited);
                 Check((await Saved(staff)).FirstName == "Ordinary", "A Superuser cannot edit a laboratory account profile.");
@@ -438,12 +465,15 @@ public static class AccountWorkflowTests
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, promoted));
                 Check((await Saved(staff)).RoleId == mlsRole, "A refused rank change moved the account anyway.");
                 var otherSuper = await Saved(seeded);
+                var vendorRow = await Saved(vendor);
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, otherSuper));
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, vendorRow));
                 await Throws<InvalidOperationException>(() => AccountAdminService.SetActiveAsync(super.Id, seeded.Id, false));
 
-                // Only the vendor account gives the superuser rank, and only it opens a superuser row. Its own row stays
-                // closed. A vendor identity name is what carries those rights, so the vendor account hands one out, moves
-                // it and switches it off, and no other account may do any of the three.
+                // Only the vendor account gives the superuser rank, and only it opens the rows that carry its identity
+                // names. Its own row stays closed. A rank it hands out to an ordinary account is one that account's
+                // peers may rewrite, so the vendor issues it, moves it and switches it off, and no other account does
+                // any of the three.
                 var ranked = Draft(superRole);
                 await AdminCreate(vendorId, ranked);
                 Check((await Saved(ranked)).RoleName == AccountRoles.Superuser, "super.admin cannot create a superuser account.");
@@ -453,6 +483,19 @@ public static class AccountWorkflowTests
                 var itself = await Saved(vendor);
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, itself));
                 await Throws<InvalidOperationException>(() => AccountAdminService.SetActiveAsync(vendorId, vendorId, false));
+
+                // A rank the vendor issued is open to the superusers beside it: they rewrite its text and write its
+                // stored password, while the rank itself stays the vendor's to move.
+                var peer = await Saved(ranked); peer.FirstName = "PeerEdited";
+                await AccountAdminService.UpdateUserAsync(super.Id, peer);
+                Check((await Saved(ranked)).FirstName == "PeerEdited", "A Superuser cannot edit the text of another superuser account.");
+                var peerPass = await Saved(ranked);
+                await AccountAdminService.UpdateUserAsync(super.Id, peerPass, "peer-rank-pass1!");
+                Check(BCrypt.Net.BCrypt.Verify("peer-rank-pass1!", (await Saved(ranked)).PasswordHash),
+                    "A Superuser cannot write the password of another superuser account.");
+                var demoted = await Saved(ranked); demoted.RoleId = adminRole;
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, demoted));
+                Check((await Saved(ranked)).RoleId == superRole, "A peer rank change moved the superuser account anyway.");
 
                 // A laboratory account may not be dressed in a vendor identity: the rank it holds carries none of the rights.
                 var dressed = await Saved(staff); dressed.Username = DatabaseService.SeededSuperuserUsername;
@@ -500,8 +543,8 @@ public static class AccountWorkflowTests
                 await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(seeded.Id, vendorId, DatabaseService.SuperAdminUsername));
                 await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(seeded.Id, issued.Id, issued.Username));
 
-                // A stored password is the vendor's to write, and only on a laboratory account; an empty field leaves
-                // the credentials alone so an ordinary edit cannot clobber a hash.
+                // A stored password is the vendor's to write on a laboratory account and a superuser's to write on a
+                // peer rank; an empty field leaves the credentials alone so an ordinary edit cannot clobber a hash.
                 var passed = await Saved(staff);
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(admin.Id, passed, "tier-two-pass1!"));
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(super.Id, passed, "tier-two-pass1!"));
@@ -512,8 +555,14 @@ public static class AccountWorkflowTests
                 var blank = await Saved(staff); blank.MiddleName = "Kept";
                 await AccountAdminService.UpdateUserAsync(vendorId, blank, "");
                 Check((await Saved(staff)).PasswordHash == after.PasswordHash, "An empty password field rewrote the stored credentials.");
+                // The vendor reaches a rank it issued the way its peers do, and keeps the credentials of an identity row
+                // out of the card, its own seeded identity included.
                 var privilegedReset = await Saved(ranked);
-                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, privilegedReset, "tier-three-pass1!"));
+                await AccountAdminService.UpdateUserAsync(vendorId, privilegedReset, "tier-three-pass1!");
+                Check(BCrypt.Net.BCrypt.Verify("tier-three-pass1!", (await Saved(ranked)).PasswordHash),
+                    "super.admin cannot write the password of a rank it issued.");
+                var identityReset = await Saved(seeded);
+                await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, identityReset, "tier-three-pass1!"));
 
                 // A superuser rank the vendor hands out is its own to take back for good. The account is created outside
                 // the cleanup list here because this very case is the one that ends it.

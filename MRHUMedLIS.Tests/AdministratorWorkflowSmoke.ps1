@@ -699,6 +699,46 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     Ready
     if ((Invoke-SqliteScalar 'SELECT FirstName FROM Users WHERE Id=@id' @{id=$users.mls.Id}) -ne 'EditedDesktop') { throw 'Superuser account edit was not persisted.' }
     Write-Output 'PASS a Superuser edits the account text an administrator may only read, without a password field.'
+    # A superuser rank the vendor issued is open to the superusers beside it, its text and its stored password, while
+    # the rank itself and the rows that carry a vendor identity name stay the vendor's. Three active ranks is the
+    # system limit, and only super.admin lifts it, so the workstation now holds four and the fifth is refused.
+    $peerName=$fixture+'_peer'
+    $peerId=[int](Invoke-SqliteScalar 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Peer'',''Rank'',@email,@hash,RoleId,''Active'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$peerName;email=$peerName+'@example.invalid';hash=$hash;role='Superuser'})
+    $users.peer=@{Id=$peerId;Name=$peerName}
+    $dormantName=$fixture+'_dormant'
+    $dormantId=[int](Invoke-SqliteScalar 'INSERT INTO Users(Username,FirstName,LastName,EmailAddress,PasswordHash,RoleId,AccountStatus) SELECT @name,''Dormant'',''Rank'',@email,@hash,RoleId,''Inactive'' FROM Roles WHERE RoleName=@role RETURNING Id;' @{name=$dormantName;email=$dormantName+'@example.invalid';hash=$hash;role='Superuser'})
+    $users.dormant=@{Id=$dormantId;Name=$dormantName}
+    Search-User $peerName
+    if (!(Find-Id 'AdminFirstNameInput').Current.IsEnabled -or !(Find-Id 'SaveUserButton').Current.IsEnabled) { throw 'A Superuser cannot open the saved details of another superuser account.' }
+    if (!(Find-Id 'AdminInitialPasswordInput')) { throw 'A Superuser is not offered the stored password of a peer rank.' }
+    if ((Find-Id 'AdminRoleInput').Current.IsEnabled) { throw 'A Superuser can move a peer account out of the superuser rank.' }
+    if (!(Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'A Superuser cannot switch off a peer rank it edits.' }
+    Set-Text 'AdminFirstNameInput' 'PeerEdited'
+    Set-Text 'AdminInitialPasswordInput' $newPassword
+    Invoke-Id 'SaveUserButton'
+    Ready
+    if ((Invoke-SqliteScalar 'SELECT FirstName FROM Users WHERE Id=@id' @{id=$peerId}) -ne 'PeerEdited') { throw 'A peer superuser text edit was not persisted.' }
+    $peerHash=[string](Invoke-SqliteScalar 'SELECT PasswordHash FROM Users WHERE Id=@id' @{id=$peerId})
+    if (![BCrypt.Net.BCrypt]::Verify($newPassword,$peerHash)) { throw 'A peer superuser password was not stored.' }
+    Search-User 'mrhu.superuser'
+    if ((Find-Id 'AdminFirstNameInput').Current.IsEnabled -or (Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'AdminInitialPasswordInput')) { throw 'A vendor identity row opens for an ordinary Superuser.' }
+    Search-User 'super.admin'
+    if ((Find-Id 'AdminFirstNameInput').Current.IsEnabled -or (Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled) { throw 'The vendor account row opens for an ordinary Superuser.' }
+    Write-Output 'PASS a Superuser edits a peer rank and leaves the accounts carrying a vendor identity sealed.'
+    Search-User $dormantName
+    if (!(Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'An ordinary Superuser is not offered the standing of a dormant peer rank.' }
+    Invoke-Id 'ReactivateUserButton'
+    Invoke-Name 'Confirm'
+    $capped=Wait-For {
+        $texts=$window.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text))
+        # The status bar repeats the refusal too, so only the dialog copy counts as the message box appearing.
+        @($texts | Where-Object { $_.Current.Name -match 'Superuser accounts is exceeded' -and $_.Current.AutomationId -ne 'AdminStatusText' })[0]
+    } 'superuser limit message box'
+    if ($capped.Current.Name -notmatch 'super\.admin') { throw 'The superuser limit message does not name the account that can add a rank.' }
+    if ((Find-Id 'AdminStatusText').Current.Name -ne $capped.Current.Name) { throw 'The status bar and the superuser limit message box disagree about the refusal.' }
+    Invoke-Name 'OK'
+    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id' @{id=$dormantId}) -ne 'Inactive') { throw 'The refused reactivation activated the peer rank.' }
+    Write-Output 'PASS a superuser account past the three the system allows is refused with a message box naming super.admin.'
     $adminRole='Laboratory Administrator'
     $seats=[int](Invoke-SqliteScalar "SELECT COUNT(*) FROM Users u JOIN Roles r ON r.RoleId=u.RoleId WHERE r.RoleName=@role AND u.AccountStatus='Active';" @{role=$adminRole})
     for ($seat=$seats; $seat -lt 3; $seat++) {
@@ -810,6 +850,11 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
     if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$users.super.Id}) -ne 'Active') { throw 'super.admin did not reactivate another superuser account.' }
     Write-Output 'PASS super.admin deactivates and brings back the accounts that carry a superuser rank.'
+    # The rank past the three the system allows is the vendor account's to bring back, which is exactly what the
+    # ordinary refusal above named it for.
+    Search-User $dormantName
+    Invoke-Id 'ReactivateUserButton'; Invoke-Name 'Confirm'; Ready
+    if ((Invoke-SqliteScalar 'SELECT AccountStatus FROM Users WHERE Id=@id;' @{id=$dormantId}) -ne 'Active') { throw 'super.admin cannot reactivate a superuser account past the limit.' }
     Search-User 'super.admin'
     if ((Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled -or (Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'The vendor account can edit or switch its own row.' }
     Capture 'vendor-own-row.png'
