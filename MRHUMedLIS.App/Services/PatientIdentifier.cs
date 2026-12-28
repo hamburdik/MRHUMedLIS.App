@@ -14,11 +14,17 @@ namespace MRHUMedLIS.App.Services;
 /// for a serial and an identifier copied from a printed report can only be traced back to its serial with that
 /// database. Identifiers issued earlier keep their stored value: the legacy form carries one extra
 /// dash-separated segment and the sequential Base32 form differs from a scrambled segment, so neither can
-/// collide with these.
+/// collide with these. The head in front of them belongs to the clinic and is the workstation's to choose, while
+/// the laboratory code and the segment behind it stand for the request itself and never move.
 /// </summary>
 public static class PatientIdentifier
 {
+    /// <summary>The head the application ships with, which a workstation may replace with its own.</summary>
     public const string OrganizationPrefix = "MRHU";
+
+    /// <summary>The shortest and longest head an identifier stays readable with.</summary>
+    public const int MinimumPrefixLength = 2;
+    public const int MaximumPrefixLength = 8;
 
     private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     private const int Radix = 36;
@@ -33,7 +39,32 @@ public static class PatientIdentifier
         HKDF.DeriveKey(HashAlgorithmName.SHA256, databaseKey, 32, KeyInfo);
 
     public static string Format(string laboratoryCode, long serial, byte[] key) =>
-        $"{OrganizationPrefix}-{laboratoryCode}-{Scramble(laboratoryCode, serial, key)}";
+        Format(OrganizationPrefix, laboratoryCode, serial, key);
+
+    /// <summary>
+    /// The identifier one serial prints under a chosen head. Only the head is the workstation's own: the laboratory
+    /// code and the scrambled segment are the issued identifier and never change with it.
+    /// </summary>
+    public static string Format(string prefix, string laboratoryCode, long serial, byte[] key)
+    {
+        var error = ValidatePrefix(prefix);
+        if (error is not null) throw new ArgumentException(error, nameof(prefix));
+        return $"{NormalizePrefix(prefix)}-{laboratoryCode}-{Scramble(laboratoryCode, serial, key)}";
+    }
+
+    /// <summary>A typed head as it stands on an identifier: trimmed, upper case, and without the dash behind it.</summary>
+    public static string NormalizePrefix(string? value) => (value ?? string.Empty).Trim().ToUpperInvariant();
+
+    /// <summary>Why a typed head cannot lead a Patient ID, or null when it can.</summary>
+    public static string? ValidatePrefix(string? value)
+    {
+        var prefix = NormalizePrefix(value);
+        if (prefix.Length is < MinimumPrefixLength or > MaximumPrefixLength)
+            return $"The start of a Patient ID holds {MinimumPrefixLength} to {MaximumPrefixLength} characters.";
+        if (prefix.Any(character => character is < 'A' or > 'Z'))
+            return "The start of a Patient ID carries letters only, so an identifier still reads aloud to a patient.";
+        return null;
+    }
 
     /// <summary>Writes a counter as a form-bound scrambled Base36 segment of at least six characters.</summary>
     public static string Scramble(string laboratoryCode, long serial, byte[] key)

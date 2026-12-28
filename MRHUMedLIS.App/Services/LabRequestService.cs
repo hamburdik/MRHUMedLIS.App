@@ -49,6 +49,7 @@ public static class LabRequestService
         nextSerial.Parameters.Add("@code", SqliteType.Text);
         using var collision = new SqliteCommand("SELECT COUNT(*) FROM laboratoryrequest WHERE PatientId = @patientId;", connection, transaction);
         collision.Parameters.Add("@patientId", SqliteType.Text);
+        var prefix = await RequestFieldSettingsService.ReadPatientPrefixAsync(connection, transaction);
         var previews = new List<string>(laboratoryCodes.Count);
         foreach (var code in laboratoryCodes)
         {
@@ -56,7 +57,7 @@ public static class LabRequestService
             var serial = Convert.ToInt64(await nextSerial.ExecuteScalarAsync());
             while (true)
             {
-                var candidate = PatientIdentifier.Format(code, serial, AppConfig.PatientIdKey);
+                var candidate = PatientIdentifier.Format(prefix, code, serial, AppConfig.PatientIdKey);
                 collision.Parameters["@patientId"].Value = candidate;
                 if (Convert.ToInt32(await collision.ExecuteScalarAsync()) == 0)
                 {
@@ -100,12 +101,14 @@ public static class LabRequestService
                 throw new InvalidOperationException("The creating account must be an active Medical Laboratory Scientist(MLS)/Medical Technologist(MT) or Superuser account.");
         }
         var saved = new List<SavedLabRequest>(requests.Count);
+        // The head of an identifier belongs to the clinic, so it is read under the same write that issues the identifier.
+        var prefix = await RequestFieldSettingsService.ReadPatientPrefixAsync(connection, transaction);
         // Preserve catalog-order numbering while the immediate transaction serializes writers.
         var order = LaboratoryCategory.All.Select(category => category.Code).ToList();
         var byCatalogOrder = requests.OrderBy(request => order.IndexOf(request.LaboratoryCode)).ToList();
         var results = new Dictionary<LabRequest, SavedLabRequest>();
         foreach (var request in byCatalogOrder)
-            results[request] = await CreateInTransactionAsync(connection, transaction, request);
+            results[request] = await CreateInTransactionAsync(connection, transaction, request, prefix);
         using (var clearDraft = new SqliteCommand("DELETE FROM AccountEntryDraft WHERE UserId = @userId;", connection, transaction))
         {
             clearDraft.Parameters.AddWithValue("@userId", requests[0].CreatedByUserId);
@@ -116,7 +119,8 @@ public static class LabRequestService
         return saved;
     }
 
-    private static async Task<SavedLabRequest> CreateInTransactionAsync(SqliteConnection connection, SqliteTransaction transaction, LabRequest request)
+    private static async Task<SavedLabRequest> CreateInTransactionAsync(SqliteConnection connection, SqliteTransaction transaction,
+        LabRequest request, string prefix)
     {
         var payloadHash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request)));
         SavedLabRequest? existing = null;
@@ -153,7 +157,7 @@ public static class LabRequestService
             collision.Parameters.Add("@patientId", SqliteType.Text);
             while (true)
             {
-                patientId = PatientIdentifier.Format(request.LaboratoryCode, serial, AppConfig.PatientIdKey);
+                patientId = PatientIdentifier.Format(prefix, request.LaboratoryCode, serial, AppConfig.PatientIdKey);
                 collision.Parameters["@patientId"].Value = patientId;
                 if (Convert.ToInt32(await collision.ExecuteScalarAsync()) == 0) break;
                 serial = checked(serial + 1);

@@ -32,6 +32,9 @@ public sealed partial class LabEntryWindow : Window
     private bool _updatingSpecimen;
     private bool _isFormattingPatientText;
     private int _previewRevision;
+    // The head this workstation puts in front of a Patient ID, which the vendor chooses on its own tab. Kept from the
+    // last preview so the shape printed before the database answers is the shape the request will be issued with.
+    private string _patientPrefix = PatientIdentifier.OrganizationPrefix;
     private DateTimeOffset? _seededReceivedDate;
     private TimeSpan _seededReceivedTime;
     private ReceivedDetailsWindow? _receivedDetailsWindow;
@@ -472,7 +475,7 @@ public sealed partial class LabEntryWindow : Window
             PatientIdHint.Text = "Select at least one laboratory request to preview its Patient ID.";
             return;
         }
-        PatientIdInput.Text = FormatPatientIdList(labs.Select(category => $"{PatientIdentifier.OrganizationPrefix}-{category.Code}-…").ToList());
+        PatientIdInput.Text = FormatPatientIdList(labs.Select(category => $"{_patientPrefix}-{category.Code}-…").ToList());
         PatientIdHint.Text = labs.Count == 1
             ? "Tentative Number; the Final Unique ID is assigned on Submit Entry."
             : "Tentative Numbers, one per laboratory request; the Final Unique IDs are assigned on Submit Entry.";
@@ -480,7 +483,9 @@ public sealed partial class LabEntryWindow : Window
         {
             var laboratoryCodes = labs.Select(category => category.Code).ToList();
             var userId = _userId;
+            var head = await Task.Run(RequestFieldSettingsService.ReadPatientPrefixAsync);
             var previews = await Task.Run(() => LabRequestService.GetNextPatientIdsAsync(laboratoryCodes, userId));
+            _patientPrefix = head;
             if (!_isClosed && revision == _previewRevision) PatientIdInput.Text = FormatPatientIdList(previews);
         }
         catch

@@ -316,6 +316,192 @@ public static class RequestFieldsWorkflowTests
             await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
         });
 
+        await runner.RunAsync("Request fields: a typed Patient ID start is folded and only letters are kept", async () =>
+        {
+            Equal("MRHU", PatientIdentifier.OrganizationPrefix, "The application ships the head of the clinic that built it.");
+            Equal("MSHC", PatientIdentifier.NormalizePrefix("  mshc  "));
+            Equal(string.Empty, PatientIdentifier.NormalizePrefix("   "));
+            Equal(null, PatientIdentifier.ValidatePrefix("MSHC"));
+            Equal(null, PatientIdentifier.ValidatePrefix("RHU"));
+            Equal(null, PatientIdentifier.ValidatePrefix(" mshc "), "A head is accepted whatever case and spacing it is typed in.");
+            Equal(null, PatientIdentifier.ValidatePrefix(new string('A', PatientIdentifier.MaximumPrefixLength)));
+            Check(PatientIdentifier.ValidatePrefix("M") is not null, "One letter cannot name a clinic at the front of an identifier.");
+            Check(PatientIdentifier.ValidatePrefix(string.Empty) is not null, "An empty head would leave an identifier starting with a dash.");
+            Check(PatientIdentifier.ValidatePrefix(new string('A', PatientIdentifier.MaximumPrefixLength + 1)) is not null,
+                "A head longer than the manager allows must be refused.");
+            foreach (var typed in new[] { "MSHC1", "MS-HC", "MS HC", "MSHC.", "MSHC_" })
+                Check(PatientIdentifier.ValidatePrefix(typed) is not null, $"A head written as {typed} cannot be read aloud to a patient.");
+            var reason = PatientIdentifier.ValidatePrefix(new string('A', PatientIdentifier.MaximumPrefixLength + 1));
+            Check(reason is not null && reason.Contains("characters", StringComparison.Ordinal),
+                "The refusal must say how long a head may be: " + reason);
+            var key = AppConfig.PatientIdKey;
+            var shipped = PatientIdentifier.Format("LABURIA", 7, key);
+            var chosen = PatientIdentifier.Format("MSHC", "LABURIA", 7, key);
+            Check(Regex.IsMatch(chosen, @"\AMSHC-LABURIA-[0-9A-Z]{6}\z"),
+                "A chosen head leads the identifier and changes nothing behind it: " + chosen);
+            Equal(chosen, PatientIdentifier.Format("mshc ", "LABURIA", 7, key), "The head is folded before it is written.");
+            Equal(shipped, PatientIdentifier.Format(PatientIdentifier.OrganizationPrefix, "LABURIA", 7, key),
+                "A workstation that chose no head issues the shipped one.");
+            Equal(chosen["MSHC-".Length..], shipped["MRHU-".Length..], "Choosing another head must not re-issue the identifier behind it.");
+            await RejectAsync<ArgumentException>(() =>
+            {
+                PatientIdentifier.Format("M", "LABURIA", 7, key);
+                return Task.CompletedTask;
+            });
+        });
+
+        await runner.RunAsync("Request fields: the chosen head stands on one row and the shipped one needs none", async () =>
+        {
+            await ClearPrefixAsync(connection);
+            var auditBefore = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
+            Equal(PatientIdentifier.OrganizationPrefix, await RequestFieldSettingsService.ReadPatientPrefixAsync(),
+                "A workstation that chose no head reads the one the application was built with.");
+            Equal(0, await RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, "   "),
+                "An empty box means the shipped head, which is nothing to move.");
+            Equal(0L, await PrefixRowsAsync(connection), "The shipped head is the designed one, so it stores no row.");
+            Equal(0, await RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, PatientIdentifier.OrganizationPrefix.ToLowerInvariant()));
+            Equal(auditBefore, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "Typing the head the identifiers already carry is not an activity.");
+            Equal(0, await RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, "mshc"), "Nothing saved yet means nothing re-headed.");
+            Equal("MSHC", await RequestFieldSettingsService.ReadPatientPrefixAsync());
+            Equal(1L, await PrefixRowsAsync(connection));
+            var details = Convert.ToString(await ScalarAsync(connection, """
+                SELECT Details FROM ActivityLog WHERE Action = 'PatientIdPrefixUpdated' ORDER BY Id DESC LIMIT 1;
+                """)) ?? string.Empty;
+            Check(details.Contains("MSHC", StringComparison.Ordinal), "The audit line says which head stands now: " + details);
+            Check(details.Contains("re-headed", StringComparison.Ordinal), "The audit line counts what the change moved: " + details);
+            Equal(0, await RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, "MSHC"), "The head that already stands is not a change.");
+            Equal(auditBefore + 1, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "Saving a head that already stands audits nothing new.");
+            Equal(0, await RequestFieldSettingsService.ResetPatientPrefixAsync(superAdmin), "Nothing was moved when the head was chosen.");
+            Equal(0L, await PrefixRowsAsync(connection), "A reset takes the stored head out again.");
+            Equal(PatientIdentifier.OrganizationPrefix, await RequestFieldSettingsService.ReadPatientPrefixAsync());
+            // A row written by some other hand is not a head the workstation may issue, so it reads as the shipped one.
+            await ExecuteAsync(connection, """
+                INSERT INTO ApplicationSettings (SettingKey, SettingValue) VALUES (@key, 'MS HC')
+                ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
+                """, ("@key", RequestFieldSettingsService.PatientPrefixSettingKey));
+            Equal(PatientIdentifier.OrganizationPrefix, await RequestFieldSettingsService.ReadPatientPrefixAsync(),
+                "A stored head the application cannot use falls back to the shipped one.");
+            var stranded = await HeadedAsync(connection, PatientIdentifier.OrganizationPrefix);
+            var replaced = await RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, "RHU");
+            Equal(stranded, (long)replaced, "A fresh head reports the identifiers it moved under the head the page reads.");
+            Equal("RHU", await RequestFieldSettingsService.ReadPatientPrefixAsync(), "A fresh head replaces the unusable row.");
+            Equal(replaced, await RequestFieldSettingsService.ResetPatientPrefixAsync(superAdmin), "The reset moves them back.");
+            await ClearPrefixAsync(connection);
+        });
+
+        await runner.RunAsync("Request fields: a new head moves every Patient ID this workstation saved", async () =>
+        {
+            await ClearPrefixAsync(connection);
+            var first = await LabRequestService.CreateAsync(Request(staff));
+            var second = await LabRequestService.CreateAsync(Request(staff));
+            var shipped = PatientIdentifier.OrganizationPrefix + "-";
+            Check(first.PatientId.StartsWith(shipped, StringComparison.Ordinal) && second.PatientId.StartsWith(shipped, StringComparison.Ordinal),
+                "A request entered before the change carries the shipped head.");
+            // An identifier that came into the database under another clinic's head was issued there, so it is not this
+            // workstation's to move.
+            await InsertIdentifierAsync(connection, "OTHR-LABURIA-000001");
+            Equal(2L, await HeadedAsync(connection, shipped));
+            var auditBefore = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
+            Equal(2, await RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, "MSHC"),
+                "The save answers with the identifiers it re-headed.");
+            Equal(0L, await HeadedAsync(connection, shipped), "No saved identifier keeps the head the workstation left behind.");
+            Equal(2L, await HeadedAsync(connection, "MSHC"));
+            Equal(1L, await HeadedAsync(connection, "OTHR"), "A re-head reaches the identifiers of this workstation only.");
+            Equal(first.PatientId[shipped.Length..], await SegmentAsync(connection, first.EntryId, "MSHC-"),
+                "Only the head of a re-headed identifier moves.");
+            Equal(second.PatientId[shipped.Length..], await SegmentAsync(connection, second.EntryId, "MSHC-"),
+                "Only the head of a re-headed identifier moves.");
+            Equal(Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(DISTINCT PatientId) FROM laboratoryrequest;")),
+                Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM laboratoryrequest;")),
+                "Re-heading one head onto another cannot hand two requests the same identifier.");
+            var later = await LabRequestService.CreateAsync(Request(staff));
+            Check(later.PatientId.StartsWith("MSHC-", StringComparison.Ordinal),
+                "A request entered after the change is issued under the chosen head: " + later.PatientId);
+            var preview = await LabRequestService.GetNextPatientIdAsync("LABHEMA", staff);
+            Check(preview.StartsWith("MSHC-", StringComparison.Ordinal),
+                "The request page previews the head the workstation issues now: " + preview);
+            Equal(3, await RequestFieldSettingsService.ResetPatientPrefixAsync(superAdmin), "A reset moves every identifier back.");
+            Equal(3L, await HeadedAsync(connection, shipped), "Every identifier this workstation issued stands under the shipped head again.");
+            Equal(first.PatientId, await IdentifierAsync(connection, first.EntryId), "A moved identifier returns the segment it was issued with.");
+            Equal(second.PatientId, await IdentifierAsync(connection, second.EntryId));
+            Equal(0L, await HeadedAsync(connection, "MSHC"));
+            Equal(1L, await HeadedAsync(connection, "OTHR"), "A reset leaves an identifier of another clinic where it stands.");
+            Equal(auditBefore + 3, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "A head is audited once going out and once coming back, beside the entry saved between them.");
+            await DeleteEntriesAsync(connection, first.EntryId, second.EntryId, later.EntryId);
+            await ExecuteAsync(connection, "DELETE FROM laboratoryrequest WHERE PatientId = @patientId;",
+                ("@patientId", "OTHR-LABURIA-000001"));
+            await ClearPrefixAsync(connection);
+        });
+
+        await runner.RunAsync("Request fields: only the vendor super.admin account may move the Patient ID head", async () =>
+        {
+            await ClearPrefixAsync(connection);
+            var created = await LabRequestService.CreateAsync(Request(staff));
+            var auditBefore = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
+            var identifiers = await IdentifiersAsync(connection);
+            foreach (var actor in denied)
+            {
+                var error = await RejectAsync<InvalidOperationException>(() => RequestFieldSettingsService.SavePatientPrefixAsync(actor, "MSHC"));
+                Check(error.Message.Contains("super.admin", StringComparison.Ordinal),
+                    "The refusal names the account that may change the head: " + error.Message);
+                await RejectAsync<InvalidOperationException>(() => RequestFieldSettingsService.ResetPatientPrefixAsync(actor));
+            }
+            Equal(0L, await PrefixRowsAsync(connection), "A refused change stores no head.");
+            Equal(PatientIdentifier.OrganizationPrefix, await RequestFieldSettingsService.ReadPatientPrefixAsync());
+            Equal(identifiers, await IdentifiersAsync(connection), "A refused change leaves every saved identifier standing.");
+            Equal(auditBefore, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")),
+                "A refused head change is not audited as one.");
+            await DeleteEntriesAsync(connection, created.EntryId);
+        });
+
+        await runner.RunAsync("Request fields: a head another identifier already carries is refused with a reason", async () =>
+        {
+            await ClearPrefixAsync(connection);
+            var created = await LabRequestService.CreateAsync(Request(staff));
+            var shipped = PatientIdentifier.OrganizationPrefix + "-";
+            await InsertIdentifierAsync(connection, "MSHC-" + created.PatientId[shipped.Length..]);
+            var auditBefore = Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;"));
+            var identifiers = await IdentifiersAsync(connection);
+            var error = await RejectAsync<InvalidOperationException>(() => RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, "MSHC"));
+            Check(error.Message.Contains("MSHC", StringComparison.Ordinal), "The refusal names the head that is already taken: " + error.Message);
+            Check(error.Message.Contains("Choose another start", StringComparison.Ordinal) || error.Message.Contains("delete that request", StringComparison.Ordinal),
+                "The refusal must say what the vendor can do next: " + error.Message);
+            Equal(0L, await PrefixRowsAsync(connection), "A refused head change stores nothing.");
+            Equal(PatientIdentifier.OrganizationPrefix, await RequestFieldSettingsService.ReadPatientPrefixAsync());
+            Equal(identifiers, await IdentifiersAsync(connection), "A refused head change moved no identifier halfway and left it there.");
+            Equal(auditBefore, Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ActivityLog;")));
+            await ExecuteAsync(connection, "DELETE FROM laboratoryrequest WHERE PatientId = @patientId;",
+                ("@patientId", "MSHC-" + created.PatientId[shipped.Length..]));
+            await DeleteEntriesAsync(connection, created.EntryId);
+        });
+
+        await runner.RunAsync("Request fields: the Patient ID head stands apart from the page wordings", async () =>
+        {
+            await ClearPrefixAsync(connection);
+            Check(!RequestFieldSettingsService.PatientPrefixSettingKey.StartsWith("patient_request_field.", StringComparison.Ordinal),
+                "The head of an identifier is stored outside the wordings of the request page.");
+            var created = await LabRequestService.CreateAsync(Request(staff));
+            Equal(1, await RequestFieldSettingsService.SavePatientPrefixAsync(superAdmin, "MSHC"), "The fixture identifier is the one moved.");
+            Equal(1, await RequestFieldSettingsService.SaveAsync(superAdmin,
+                new Dictionary<string, string?> { ["letterhead.clinic"] = "Malungon RHU Annex" }));
+            var stored = await RequestFieldSettingsService.ReadAsync(staff);
+            Check(!stored.ContainsKey(RequestFieldSettingsService.PatientPrefixSettingKey),
+                "The head of an identifier is not a wording of the request page.");
+            Equal(1, await RequestFieldSettingsService.ResetLetterheadAsync(superAdmin));
+            Equal("MSHC", await RequestFieldSettingsService.ReadPatientPrefixAsync(),
+                "Resetting the letterhead leaves the chosen Patient ID head standing.");
+            Equal(1L, await PrefixRowsAsync(connection));
+            Equal(1, await RequestFieldSettingsService.ResetPatientPrefixAsync(superAdmin));
+            Equal(PatientIdentifier.OrganizationPrefix, await RequestFieldSettingsService.ReadPatientPrefixAsync());
+            Equal(created.PatientId, await IdentifierAsync(connection, created.EntryId));
+            await ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
+            await DeleteEntriesAsync(connection, created.EntryId);
+            await ClearPrefixAsync(connection);
+        });
+
         await runner.RunAsync("Request fields: barangay and municipality share one Sarangani catalog", () =>
         {
             Equal(7, SaranganiGeography.Municipalities.Length);
@@ -420,6 +606,66 @@ public static class RequestFieldsWorkflowTests
         command.Parameters.AddWithValue("@status", status);
         command.Parameters.AddWithValue("@role", role);
         return Convert.ToInt32(await command.ExecuteScalarAsync());
+    }
+
+    private static LabRequest Request(int creator) => new()
+    {
+        CreatedByUserId = creator, LaboratoryCode = "LABCLCH", FirstName = "Fixture", LastName = "Patient",
+        PatientAddress = "Isolated test address", DateOfBirth = new DateTime(2000, 1, 1), Sex = "Female", CivilStatus = "Single",
+        PhysicianId = "Fixture physician", Specimen = "Blood", DateTimeReceived = new DateTime(2026, 1, 1, 9, 15, 0),
+        Results = [new() { Test = "Fixture test", Result = "4", Unit = "mg/dL", ReferenceRange = "1-3", LowerLimit = "1", UpperLimit = "3" }]
+    };
+
+    private static Task ClearPrefixAsync(SqliteConnection connection) =>
+        ExecuteAsync(connection, "DELETE FROM ApplicationSettings WHERE SettingKey = @key;",
+            ("@key", RequestFieldSettingsService.PatientPrefixSettingKey));
+
+    private static async Task<long> PrefixRowsAsync(SqliteConnection connection) =>
+        Convert.ToInt64(await ScalarAsync(connection, "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = @key;",
+            ("@key", RequestFieldSettingsService.PatientPrefixSettingKey)));
+
+    private static async Task<long> HeadedAsync(SqliteConnection connection, string head)
+    {
+        var withDash = head.EndsWith('-') ? head : head + "-";
+        return Convert.ToInt64(await ScalarAsync(connection,
+            "SELECT COUNT(*) FROM laboratoryrequest WHERE substr(PatientId, 1, @length) = @head;",
+            ("@length", withDash.Length), ("@head", withDash)));
+    }
+
+    private static async Task<string> IdentifierAsync(SqliteConnection connection, int entryId) =>
+        Convert.ToString(await ScalarAsync(connection, "SELECT PatientId FROM laboratoryrequest WHERE EntryId = @entryId;",
+            ("@entryId", entryId))) ?? string.Empty;
+
+    /// <summary>The identifier behind a head, which is the part a re-head must never touch.</summary>
+    private static async Task<string> SegmentAsync(SqliteConnection connection, int entryId, string head) =>
+        Convert.ToString(await ScalarAsync(connection, "SELECT substr(PatientId, @from) FROM laboratoryrequest WHERE EntryId = @entryId;",
+            ("@from", head.Length + 1), ("@entryId", entryId))) ?? string.Empty;
+
+    private static async Task<string> IdentifiersAsync(SqliteConnection connection)
+    {
+        var lines = new List<string>();
+        using var command = new SqliteCommand("SELECT EntryId, PatientId FROM laboratoryrequest ORDER BY EntryId;", connection);
+        using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) lines.Add($"{reader.GetInt64(0)}|{reader.GetString(1)}");
+        return string.Join('\n', lines);
+    }
+
+    // An identifier issued by another clinic, which no re-head of this workstation may move.
+    private static Task InsertIdentifierAsync(SqliteConnection connection, string patientId) =>
+        ExecuteAsync(connection, """
+            INSERT INTO laboratoryrequest (PatientId, PatientName, PatientAddress, DateOfBirth, Sex, CivilStatus,
+                PhysicianId, DateTimeReceived, Specimen, CreatedByUserId)
+            VALUES (@patientId, 'Fixture Patient', 'Isolated test address', '2000-01-01', 'Female', 'Single',
+                'Fixture physician', '2026-01-01 09:15:00', 'Blood', 1);
+            """, ("@patientId", patientId));
+
+    private static async Task DeleteEntriesAsync(SqliteConnection connection, params int[] entryIds)
+    {
+        foreach (var entryId in entryIds)
+        {
+            await ExecuteAsync(connection, "DELETE FROM LaboratoryRequestResult WHERE EntryId = @entryId;", ("@entryId", entryId));
+            await ExecuteAsync(connection, "DELETE FROM laboratoryrequest WHERE EntryId = @entryId;", ("@entryId", entryId));
+        }
     }
 
     private static string RequireIsolatedDirectory()

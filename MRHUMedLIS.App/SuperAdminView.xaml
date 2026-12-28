@@ -28,7 +28,7 @@
                 <StackPanel Spacing="10">
                     <TextBlock Text="Manage Patient Laboratory Request Letterhead" FontSize="19" FontWeight="SemiBold"/>
                     <!-- The names are stored per workstation, so the same clinic can read a page its own way without a rebrand. -->
-                    <TextBlock Text="Rename the letterhead lines this workstation reads at the top of the Patient Laboratory Request page. Type a wording and save it, or reset one line to the wording the page was built with. Reset Letterhead returns these lines and nothing else: a wording renamed for any other part of the page keeps its rename. The tab name, section headings, field labels and notes of that page print the wording the application ships with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
+                    <TextBlock Text="Rename the letterhead lines this workstation reads at the top of the Patient Laboratory Request page. Type a wording and save it, or reset one line to the wording the page was built with. Reset Letterhead returns these lines and nothing else: a wording renamed for any other part of the page keeps its rename. The tab name, section headings, field labels and notes of that page print the wording the application ships with. A saved rename is a display name only: the letterhead lines print on the request page and in the head of every report sheet of this workstation, and no rename reaches a saved result, a finding or a signature."
                                FontSize="13" TextWrapping="Wrap"/>
                     <StackPanel x:Name="RequestFieldGroups" Spacing="14"/>
                     <StackPanel Orientation="Horizontal" Spacing="10">
@@ -41,6 +41,24 @@
                     <TextBlock Text="The seal and the laboratory logo are the two images this workstation shows on every page and embeds in every report, from the login page to the saved PDF. A chosen image is copied into the clinic data folder, and Reset puts the image shipped with the application back on both."
                                FontSize="13" TextWrapping="Wrap"/>
                     <StackPanel x:Name="RequestLogoRows" Spacing="10"/>
+                    <TextBlock Text="Start of every Patient ID" FontSize="15" FontWeight="SemiBold"/>
+                    <!-- The head names the clinic that issues the identifier, so it is the vendor's to choose; the form and the segment behind it are the request itself. -->
+                    <TextBlock Text="The letters in front of a Patient ID name the clinic that issued it, and this workstation reads them from here. The rest of an identifier is its laboratory form and the number issued for that request, and neither is editable: an identifier is only ever re-headed, never re-issued. Saving a new start also puts it on every Patient ID the database already holds, so one patient keeps one identifier, and requests entered after this carry it too. Audit lines and the PDFs already written keep the identifier they were printed with, because those are records of what was issued on the day."
+                               FontSize="13" TextWrapping="Wrap"/>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBox x:Name="PatientPrefixInput" Width="130" MaxLength="8" IsSpellCheckEnabled="False"
+                                 TextChanged="PatientPrefixInput_TextChanged"
+                                 AutomationProperties.AutomationId="PatientPrefixInput"
+                                 AutomationProperties.Name="Start of every Patient ID of this workstation"/>
+                        <Button x:Name="SavePatientPrefixButton" Content="Save Start" IsEnabled="False" MinWidth="110"
+                                Style="{StaticResource AccentButtonStyle}" Click="SavePatientPrefixButton_Click"
+                                AutomationProperties.AutomationId="SavePatientPrefixButton"/>
+                        <Button x:Name="ResetPatientPrefixButton" Content="Reset Start" MinWidth="110"
+                                Click="ResetPatientPrefixButton_Click" AutomationProperties.AutomationId="ResetPatientPrefixButton"/>
+                    </StackPanel>
+                    <TextBlock x:Name="PatientPrefixState" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"
+                               AutomationProperties.AutomationId="PatientPrefixState"/>
                     <TextBlock x:Name="RequestFieldsResultText" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"
                                AutomationProperties.AutomationId="RequestFieldsResultText"/>

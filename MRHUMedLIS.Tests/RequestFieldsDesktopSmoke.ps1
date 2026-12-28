@@ -9,8 +9,10 @@ param(
 # labels and notes print the wording the application ships with -- renames four of them, saves them, and the very
 # next staff session reads the renamed letterhead. One row is reset on its own, a chosen seal replaces the shipped
 # one through the image picker and returns after a reset, and Reset Letterhead puts those lines back while a rename
-# stored for any other part of the page keeps printing. No laboratory record, account row or schema object is touched
-# by any of it.
+# stored for any other part of the page keeps printing. The same card holds the start of this workstation's Patient
+# IDs, which the vendor may change to their own clinic's, and a new start re-heads the identifiers the workstation
+# already saved while every other one stands. Apart from two seeded fixture rows, which are taken out again before the
+# run ends, no laboratory record, account row or schema object is touched by any of it.
 $ErrorActionPreference = 'Stop'
 $AppPath = [IO.Path]::GetFullPath($AppPath)
 $HarnessPath = [IO.Path]::GetFullPath($HarnessPath)
@@ -591,6 +593,84 @@ SELECT changes();
     Write-Output 'PASS The request page still reads its wordings after a seal is chosen and reset.'
     Sign-Out 'SignOutButton'
 
+    # The head in front of a Patient ID names the clinic that issued it, so the vendor chooses it on this same card and
+    # the choice moves the identifiers the workstation already saved. Two request rows are put into the fixture by hand
+    # here, because nothing else this card does may write a laboratory record, and one of them carries another clinic's
+    # head to show what the change leaves alone. Both are taken out again before the run ends.
+    $seededId = 'MRHU-LABCLCH-SEED01'
+    $foreignId = 'OTHR-LABCLCH-SEED02'
+    $seededEntry = [int](Invoke-OwnedSql @'
+INSERT INTO laboratoryrequest (PatientId, PatientName, FirstName, MiddleName, LastName, Suffix, PatientAddress, DateOfBirth,
+    Sex, CivilStatus, PhysicianId, DateTimeReceived, Specimen, CreatedByUserId, LaboratoryCode, SerialNumber)
+VALUES (@patientId, 'Seed Patient', 'Seed', '', 'Patient', '', 'Isolated test address', '2000-01-01', 'Female', 'Single',
+    'Fixture physician', '2026-01-01 09:15:00', 'Blood', @creator, 'LABCLCH', 1) RETURNING EntryId;
+'@ @{patientId=$seededId;creator=$staffId})
+    [void](Invoke-OwnedSql @'
+INSERT INTO laboratoryrequest (PatientId, PatientName, FirstName, MiddleName, LastName, Suffix, PatientAddress, DateOfBirth,
+    Sex, CivilStatus, PhysicianId, DateTimeReceived, Specimen, CreatedByUserId, LaboratoryCode, SerialNumber)
+VALUES (@patientId, 'Foreign Patient', 'Foreign', '', 'Patient', '', 'Isolated test address', '2000-01-01', 'Female', 'Single',
+    'Fixture physician', '2026-01-01 09:15:00', 'Blood', @creator, 'LABCLCH', 2);
+'@ @{patientId=$foreignId;creator=$staffId})
+    Assert ($seededEntry -gt 0) 'Could not seed a saved Patient ID for the head change.'
+    Login ([pscustomobject]@{ Id=$superUserId; Name='super.admin'; Password=$superAdminPassword })
+    Enter-SuperAdminPage
+    $prefixBox = Wait-For { Find-Id 'PatientPrefixInput' } 'the Patient ID start box' 20
+    Assert ((Get-Value $prefixBox) -ceq 'MRHU') "The card does not start from the head the application ships with: $(Get-Value $prefixBox)"
+    Assert (!(Find-Id 'SavePatientPrefixButton').Current.IsEnabled) 'Saving a head that was never typed over must not be offered.'
+    Assert (!(Find-Id 'ResetPatientPrefixButton').Current.IsEnabled) 'The shipped head cannot be reset before another is chosen.'
+    Set-Value $prefixBox 'M'
+    Assert ((Find-Id 'PatientPrefixState').Current.Name -clike '*holds 2 to 8 characters*') `
+        'A one-letter head is not refused for the length it is missing.'
+    Assert (!(Find-Id 'SavePatientPrefixButton').Current.IsEnabled) 'An unusable head is offered for saving.'
+    Set-Value $prefixBox 'ms hc'
+    Assert ((Find-Id 'PatientPrefixState').Current.Name -clike '*carries letters only*') `
+        'A head with a space in it is not refused for the letters it must read as.'
+    Set-Value $prefixBox 'mshc'
+    [void](Wait-For { (Find-Id 'SavePatientPrefixButton').Current.IsEnabled } 'the head save to wake' 20)
+    Assert ((Find-Id 'PatientPrefixState').Current.Name -clike '*MSHC-LABURIA-*') `
+        "The card does not show the identifier the typed head would issue: $((Find-Id 'PatientPrefixState').Current.Name)"
+    Save-Shot '07-patient-id-start-card.png'
+    Invoke-Id 'SavePatientPrefixButton'
+    $headed = Wait-ManagerStatus 'MSHC now heads every Patient ID of this workstation*' 'the chosen head to be saved'
+    Assert ($headed -clike '*1 saved identifier(s) were re-headed*') "The save does not count the identifier it moved: $headed"
+    Assert ((Invoke-OwnedSql "SELECT SettingValue FROM ApplicationSettings WHERE SettingKey = 'patient_id.prefix';") -ceq 'MSHC') `
+        'The chosen head is not the value stored.'
+    Assert ((Stored-Count) -eq 3) 'Choosing a Patient ID head disturbed the renamed letterhead lines.'
+    $audit = [string](Invoke-OwnedSql "SELECT Details FROM ActivityLog WHERE Action = 'PatientIdPrefixUpdated' ORDER BY Id DESC LIMIT 1;")
+    Assert ($audit -clike '*MSHC*' -and $audit -clike '*1 saved identifier(s) re-headed*') "The audit line does not report the move: $audit"
+    Assert ((Invoke-OwnedSql "SELECT PatientId FROM laboratoryrequest WHERE EntryId = @id;" @{id=$seededEntry}) -ceq 'MSHC-LABCLCH-SEED01') `
+        'A saved Patient ID did not take the chosen head.'
+    Assert ((Invoke-OwnedSql "SELECT PatientId FROM laboratoryrequest WHERE PatientName = 'Foreign Patient';") -ceq $foreignId) `
+        'The head change moved an identifier this workstation never issued.'
+    Assert ((Get-Value (Find-Id 'PatientPrefixInput')) -ceq 'MSHC') 'The card did not repaint the head it saved.'
+    Assert (!(Find-Id 'SavePatientPrefixButton').Current.IsEnabled) 'The head that now stands is offered for saving again.'
+    # The list the administrator reads is the same database, so a re-headed identifier shows there with its new start.
+    $entriesTab = Wait-For { $t = Find-Id 'LaboratoryEntriesTab'; if ($t -and !$t.Current.IsOffscreen) { $t } } 'the laboratory entries tab' 30
+    Focus-Control $entriesTab
+    Click-Control $entriesTab
+    [void](Wait-For { (Find-Id 'LabSearchInput') -and (Find-Id 'LaboratoryEntriesList') } 'the laboratory entries list' 30)
+    Set-Value (Find-Id 'LabSearchInput') 'MSHC-LABCLCH-SEED01'
+    Invoke-Id 'RefreshEntriesButton'
+    [void](Wait-For { Find-Name 'MSHC-LABCLCH-SEED01' (Find-Id 'LaboratoryEntriesList') } 'the re-headed identifier in the entries list' 30)
+    Assert ((Find-Name $foreignId (Find-Id 'LaboratoryEntriesList')) -eq $null) 'A search for one identifier listed another clinic''s request.'
+    Save-Shot '08-re-headed-patient-id.png'
+    Click-Control (Wait-For { Find-Id 'SuperAdminTab' } 'the vendor tab again' 20)
+    Ready
+    Wait-Card
+    Invoke-Id 'ResetPatientPrefixButton'
+    $returned = Wait-ManagerStatus 'MRHU heads every Patient ID again*' 'the shipped head to come back'
+    Assert ($returned -clike '*1 saved identifier(s) were moved back*') "The reset does not count what it moved back: $returned"
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = 'patient_id.prefix';") -eq 0) `
+        'The reset left the stored head behind.'
+    Assert ((Invoke-OwnedSql "SELECT PatientId FROM laboratoryrequest WHERE EntryId = @id;" @{id=$seededEntry}) -ceq $seededId) `
+        'The reset did not return the identifier it had re-headed.'
+    Assert ((Get-Value (Find-Id 'PatientPrefixInput')) -ceq 'MRHU') 'The card still shows the head that was reset.'
+    Sign-Out 'AdminSignOutButton'
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM laboratoryrequest;") -eq 2) 'The seeded identifiers did not survive the reset.'
+    [void](Invoke-OwnedSql "DELETE FROM laboratoryrequest WHERE PatientId IN (@seeded, @foreign);" @{seeded=$seededId;foreign=$foreignId})
+    Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM laboratoryrequest;") -eq 0) 'The head change left a laboratory record behind.'
+    Write-Output 'PASS The vendor chooses the start of the Patient IDs and it re-heads the identifiers this workstation saved.'
+
     # Reset Letterhead returns only the lines this card shows. A rename stored for a group the card no longer offers keeps
     # its row and keeps printing, because nothing on the card displays it and a reset nobody can see the result of would
     # take away wording the vendor never chose to change there.
@@ -624,7 +704,7 @@ SELECT changes();
     Login $staff 'SignOutButton'
     Assert ((Entry-Text 'PatientFirstNameInput') -ceq $survivorText) 'A rename outside the letterhead lines stopped printing after the reset.'
     Assert ((Entry-Text 'LetterheadMunicipalityText') -ceq $designedMunicipality) 'The letterhead reset did not reach the page itself.'
-    Save-Shot '07-letterhead-reset-leaves-other-renames.png'
+    Save-Shot '09-letterhead-reset-leaves-other-renames.png'
     Sign-Out 'SignOutButton'
 
     # An ordinary superuser cannot reach the manager at all, so the wordings stay the vendor's to set.

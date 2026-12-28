@@ -73,6 +73,7 @@ public sealed partial class SuperAdminView : UserControl
 
     private Dictionary<string, string> _requestStored = new(StringComparer.Ordinal);
     private Dictionary<string, bool> _requestLogos = new(StringComparer.Ordinal);
+    private string _patientPrefix = PatientIdentifier.OrganizationPrefix;
     private readonly Dictionary<string, TextBox> _requestInputs = new(StringComparer.Ordinal);
     private Dictionary<string, string> _appStored = new(StringComparer.Ordinal);
     private Dictionary<string, ReportFieldStyle> _appStyles = new(StringComparer.Ordinal);
@@ -95,9 +96,11 @@ public sealed partial class SuperAdminView : UserControl
     {
         var actorId = Actor.Id;
         _requestStored = await Task.Run(() => RequestFieldSettingsService.ReadAsync(actorId));
+        _patientPrefix = await Task.Run(RequestFieldSettingsService.ReadPatientPrefixAsync);
         _requestLogos = await Task.Run(() => ReportLetterhead.Slots
             .ToDictionary(slot => slot, ReportLetterhead.IsReplaced, StringComparer.Ordinal));
         BuildRequestFields();
+        PaintPatientPrefix(_patientPrefix);
     }
 
     private async Task LoadAppWordingsAsync()
@@ -448,6 +451,64 @@ public sealed partial class SuperAdminView : UserControl
         var removed = await Task.Run(() => RequestFieldSettingsService.ResetLetterheadAsync(actorId));
         await LoadRequestFieldsAsync();
         RequestFieldsResultText.Text = ResetAllNotice(card, removed);
+    });
+
+    /// <summary>
+    /// The head of this workstation's Patient IDs, painted beside the wordings it shares a tab with. The box holds only
+    /// the head: the laboratory form and the issued number behind it belong to the request and are never typed here.
+    /// </summary>
+    private void PaintPatientPrefix(string standing)
+    {
+        _loadingWordings = true;
+        PatientPrefixInput.Text = standing;
+        _loadingWordings = false;
+        UpdatePatientPrefix(standing);
+    }
+
+    private void UpdatePatientPrefix(string standing)
+    {
+        var typed = PatientIdentifier.NormalizePrefix(PatientPrefixInput.Text);
+        var error = PatientIdentifier.ValidatePrefix(typed);
+        if (error is not null)
+        {
+            PatientPrefixState.Text = error;
+            SavePatientPrefixButton.IsEnabled = false;
+            return;
+        }
+        var moved = typed != standing;
+        PatientPrefixState.Text = moved
+            ? $"An identifier reads {typed}-LABURIA-… The form and the number behind the start stay as issued. Saving re-heads every Patient ID already stored."
+            : $"An identifier reads {typed}-LABURIA-…, where the start is the clinic, LABURIA is its laboratory form and the last part is the number issued for that request. Only the start is chosen here.";
+        SavePatientPrefixButton.IsEnabled = moved;
+        ResetPatientPrefixButton.IsEnabled = typed != PatientIdentifier.OrganizationPrefix;
+    }
+
+    private void PatientPrefixInput_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_loadingWordings) return;
+        UpdatePatientPrefix(_patientPrefix);
+    }
+
+    private async void SavePatientPrefixButton_Click(object sender, RoutedEventArgs e) => await RunFieldsAsync(async () =>
+    {
+        var actorId = Actor.Id;
+        var typed = PatientPrefixInput.Text;
+        var moved = await Task.Run(() => RequestFieldSettingsService.SavePatientPrefixAsync(actorId, typed));
+        await LoadRequestFieldsAsync();
+        var head = PatientIdentifier.NormalizePrefix(typed);
+        RequestFieldsResultText.Text = moved == 0
+            ? $"{head} now heads every Patient ID of this workstation. No stored identifier carried the older start."
+            : $"{head} now heads every Patient ID of this workstation, and {moved} saved identifier(s) were re-headed to it.";
+    });
+
+    private async void ResetPatientPrefixButton_Click(object sender, RoutedEventArgs e) => await RunFieldsAsync(async () =>
+    {
+        var actorId = Actor.Id;
+        var moved = await Task.Run(() => RequestFieldSettingsService.ResetPatientPrefixAsync(actorId));
+        await LoadRequestFieldsAsync();
+        RequestFieldsResultText.Text = moved == 0
+            ? $"{PatientIdentifier.OrganizationPrefix} heads every Patient ID again."
+            : $"{PatientIdentifier.OrganizationPrefix} heads every Patient ID again, and {moved} saved identifier(s) were moved back.";
     });
 
     private async void SaveAppWordingsButton_Click(object sender, RoutedEventArgs e) => await RunWordingsAsync(AppWordingsResultText, async () =>
