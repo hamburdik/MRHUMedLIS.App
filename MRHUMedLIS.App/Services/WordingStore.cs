@@ -176,13 +176,6 @@ public static class WordingStore
     }
 
     /// <summary>
-    /// Removes every override of one set, including a row an older build left behind. Returns how many wordings went
-    /// back to their designed wording.
-    /// </summary>
-    public static Task<int> ResetAllAsync(WordingSet set, int actorId, string operation, string action) =>
-        ResetStoredAsync(set, actorId, null, operation, action);
-
-    /// <summary>
     /// Removes the overrides of the wordings one group names and leaves every other wording of that set standing, so a
     /// manager that files its wordings in sections resets the section an operator is looking at. The section is read
     /// from the catalog rather than from a key prefix, because a wording is not bound to the section it is filed under.
@@ -195,19 +188,18 @@ public static class WordingStore
     }
 
     /// <summary>
-    /// Removes the stored wordings of one set, or only the named ones, audited as one change. A stored row that the
-    /// named list does not mention keeps printing, because the page reads it rather than this card.
+    /// Removes the stored wordings the named list mentions, audited as one change. A stored row the list does not mention
+    /// keeps printing, because the page reads it rather than this card, and a row an older build left behind for a wording
+    /// the catalog no longer names is mentioned by no section, so it stands until a build names it again.
     /// </summary>
-    private static async Task<int> ResetStoredAsync(WordingSet set, int actorId, IReadOnlyList<string>? keys,
+    private static async Task<int> ResetStoredAsync(WordingSet set, int actorId, IReadOnlyList<string> keys,
         string operation, string action)
     {
         var removed = await AccountAdminService.WithAdministratorAsync(actorId, async (connection, transaction, _) =>
         {
             await AuditService.AuthorizeSuperAdminAsync(connection, transaction, actorId, operation);
             var stored = await ReadStoredAsync(connection, transaction, set);
-            var scoped = keys is null
-                ? stored.Keys.ToList()
-                : stored.Keys.Where(key => keys.Contains(key, StringComparer.Ordinal)).ToList();
+            var scoped = stored.Keys.Where(key => keys.Contains(key, StringComparer.Ordinal)).ToList();
             if (scoped.Count == 0) return 0;
             using var command = new SqliteCommand("DELETE FROM ApplicationSettings WHERE SettingKey = @key;", connection, transaction);
             var keyParameter = command.Parameters.Add("@key", SqliteType.Text);

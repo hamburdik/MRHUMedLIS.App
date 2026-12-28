@@ -47,7 +47,8 @@ public sealed partial class SuperAdminView : UserControl
     /// One renameable set as the manager sees it: its catalog, the panel it is painted into, the rows it currently
     /// holds, and the words it uses when it speaks. Both cards are built the same way, so a wording gains a rename by
     /// adding one catalog line rather than by adding markup nobody can reach after the page loses its text. A card that
-    /// files its wordings in sections is built with a save and a reset under each heading, held in GroupSaves by group.
+    /// files its wordings in sections is built with a save and a reset under each heading, held in GroupSaves by group,
+    /// and then has no whole-card button at all, because those headings already reach every wording the card prints.
     /// </summary>
     private sealed record WordingCard(
         WordingSet Set,
@@ -61,7 +62,7 @@ public sealed partial class SuperAdminView : UserControl
         string Noun,
         string NothingTarget,
         string OpenedTarget,
-        Button SaveButton,
+        Button? SaveButton,
         TextBlock ResultText,
         Dictionary<string, Button> GroupSaves);
 
@@ -87,10 +88,15 @@ public sealed partial class SuperAdminView : UserControl
         "A Patient Laboratory Request page that opens after this", SaveRequestFieldsButton, RequestFieldsResultText,
         NoGroupSaves);
 
+    /// <summary>
+    /// The workstation wordings, offered under their own headings only. A save or a reset of the whole card would sit
+    /// directly under the last heading and read as that heading's own pair, and it would undo a section the vendor is
+    /// not looking at, so each heading carries the only pair printed beside it.
+    /// </summary>
     private WordingCard AppCard => new(
         AppWordingCatalog.Set, AppWordingGroups, _appStored, _appInputs, _appStyles, "AppWording",
         "this workstation", "this workstation", "application", "The application",
-        "A window that opens after this", SaveAppWordingsButton, AppWordingsResultText, _appGroupSaves);
+        "A window that opens after this", null, AppWordingsResultText, _appGroupSaves);
 
     private async Task LoadRequestFieldsAsync()
     {
@@ -110,7 +116,7 @@ public sealed partial class SuperAdminView : UserControl
         _appStyles = await Task.Run(() => AppWordingSettingsService.ReadStylesAsync(actorId));
         BuildWordingGroups(AppCard, key => ResetAppWordingAsync(key),
             group => SaveAppWordingGroupAsync(group), group => ResetAppWordingGroupAsync(group));
-        UpdateWordingActions(AppCard, SaveAppWordingsButton);
+        UpdateWordingActions(AppCard);
     }
 
     /// <summary>
@@ -215,7 +221,7 @@ public sealed partial class SuperAdminView : UserControl
         {
             if (_loadingWordings) return;
             resetButton.IsEnabled = renamed || WordingSet.Normalize(input.Text) != field.Designed;
-            UpdateWordingActions(card, card.SaveButton);
+            UpdateWordingActions(card);
         };
         resetButton.Click += async (_, _) => await RunWordingsAsync(card.ResultText, () => reset(field.Key));
         // A wording that prints on text this application owns may also be given the sheet's own typography.
@@ -394,12 +400,13 @@ public sealed partial class SuperAdminView : UserControl
             $"{ReportLetterhead.DisplayName(slot)} shows {ReportLetterhead.ShippedFileName(slot)} again on every page and in every report.";
     }
 
-    private void UpdateRequestFieldActions() => UpdateWordingActions(RequestCard, SaveRequestFieldsButton);
+    private void UpdateRequestFieldActions() => UpdateWordingActions(RequestCard);
 
-    private void UpdateWordingActions(WordingCard card, Button save)
+    private void UpdateWordingActions(WordingCard card)
     {
         if (_loadingWordings) return;
-        save.IsEnabled = card.Inputs.Any(entry => StandsForChange(card, entry.Key, entry.Value));
+        if (card.SaveButton is { } save)
+            save.IsEnabled = card.Inputs.Any(entry => StandsForChange(card, entry.Key, entry.Value));
         foreach (var entry in card.GroupSaves)
             entry.Value.IsEnabled = card.Set.InGroup(entry.Key).Any(field =>
                 card.Inputs.TryGetValue(field.Key, out var box) && StandsForChange(card, field.Key, box));
@@ -509,26 +516,6 @@ public sealed partial class SuperAdminView : UserControl
         RequestFieldsResultText.Text = moved == 0
             ? $"{PatientIdentifier.OrganizationPrefix} heads every Patient ID again."
             : $"{PatientIdentifier.OrganizationPrefix} heads every Patient ID again, and {moved} saved identifier(s) were moved back.";
-    });
-
-    private async void SaveAppWordingsButton_Click(object sender, RoutedEventArgs e) => await RunWordingsAsync(AppWordingsResultText, async () =>
-    {
-        var actorId = Actor.Id;
-        var card = AppCard;
-        var staged = card.Inputs.ToDictionary(entry => entry.Key, entry => (string?)entry.Value.Text);
-        var changed = await Task.Run(() => AppWordingSettingsService.SaveAsync(actorId, staged));
-        await LoadAppWordingsAsync();
-        AppWordingsResultText.Text = SavedNotice(card, changed);
-    });
-
-    private async void ResetAppWordingsButton_Click(object sender, RoutedEventArgs e) => await RunWordingsAsync(AppWordingsResultText, async () =>
-    {
-        var actorId = Actor.Id;
-        var card = AppCard;
-        foreach (var entry in card.Inputs) entry.Value.Text = AppWordingCatalog.Designed(entry.Key);
-        var removed = await Task.Run(() => AppWordingSettingsService.ResetAllAsync(actorId));
-        await LoadAppWordingsAsync();
-        AppWordingsResultText.Text = ResetAllNotice(card, removed);
     });
 
     private Task RunFieldsAsync(Func<Task> action) => RunWordingsAsync(RequestFieldsResultText, action);

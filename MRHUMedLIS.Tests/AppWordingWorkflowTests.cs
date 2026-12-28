@@ -271,7 +271,10 @@ public static class AppWordingWorkflowTests
             var requestRows = await ScalarAsync(connection,
                 "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';");
             Equal(1L, Convert.ToInt64(requestRows));
-            Equal(2, await AppWordingSettingsService.ResetAllAsync(superAdmin));
+            // The card offers only the pair beside each heading, so putting the whole face back is two resets, and the
+            // heading with nothing renamed under it audits nothing.
+            Equal(2, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.HeaderGroup));
+            Equal(0, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.BrandGroup));
             Equal(0, (await AppWordingSettingsService.ReadWorkstationAsync()).Count);
             Equal(requestRows, await ScalarAsync(connection,
                 "SELECT COUNT(*) FROM ApplicationSettings WHERE substr(SettingKey, 1, 22) = 'patient_request_field.';"),
@@ -312,7 +315,7 @@ public static class AppWordingWorkflowTests
                 "An empty reset is not audited as a change.");
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetGroupAsync(superAdmin, "windows"));
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetGroupAsync(staff, AppWordingCatalog.BrandGroup));
-            Equal(2, await AppWordingSettingsService.ResetAllAsync(superAdmin),
+            Equal(2, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.HeaderGroup),
                 "This case must leave no renamed wording for the next one.");
         });
 
@@ -353,8 +356,11 @@ public static class AppWordingWorkflowTests
                 "The audit line must name every wording it saved, or count the ones it had to leave out.");
             var rows = await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};");
             Equal(AppWordingCatalog.All.Count, Convert.ToInt32(rows));
-            Equal(AppWordingCatalog.All.Count, await AppWordingSettingsService.ResetAllAsync(superAdmin),
-                "Resetting every wording must remove the row of each renamed one.");
+            // No pair of the card reaches past its own heading, so the whole face goes back through one reset apiece.
+            foreach (var (group, _) in AppWordingCatalog.Groups)
+                Equal(AppWordingCatalog.InGroup(group).Count(),
+                    await AppWordingSettingsService.ResetGroupAsync(superAdmin, group),
+                    $"Resetting the {group} heading must remove the row of each renamed wording printed under it.");
             Equal(0, (await AppWordingSettingsService.ReadWorkstationAsync()).Count);
         });
 
@@ -533,7 +539,7 @@ public static class AppWordingWorkflowTests
                 $"The audit line says what stood before: {cleared}");
             Equal(1L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")),
                 "Clearing a typography leaves the renamed wording standing.");
-            Equal(1, await AppWordingSettingsService.ResetAllAsync(superAdmin),
+            Equal(1, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.HeaderGroup),
                 "Resetting the names counts only the names, not the chosen typography.");
             Equal(1, AppWordingSettingsService.ReadStylesForWindow().Count,
                 "Resetting the names leaves the chosen typography for the windows to print.");
@@ -608,6 +614,12 @@ public static class AppWordingWorkflowTests
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetAsync(superAdmin, "title.login"));
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.SaveStyleAsync(superAdmin,
                 "button.signOut", new ReportFieldStyle { FontFamily = "Verdana" }));
+            // Nothing on the card names these keys, so no heading can sweep them and the card holds no reset of its own.
+            foreach (var (group, _) in AppWordingCatalog.Groups)
+                Equal(0, await AppWordingSettingsService.ResetGroupAsync(superAdmin, group),
+                    $"A reset of the {group} heading reaches a wording it no longer names.");
+            Equal(4L, Convert.ToInt64(await ScalarAsync(connection, $"SELECT COUNT(*) FROM ApplicationSettings WHERE {prefixFilter};")),
+                "A heading reset swept a row the catalog no longer names, though nothing can read it back.");
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {prefixFilter};");
             await ExecuteAsync(connection, $"DELETE FROM ApplicationSettings WHERE {stylePrefixFilter};");
         });

@@ -11,9 +11,10 @@ param(
 # The same card gives the brand line and that
 # header a font, a size, a weight and a colour of the printed sheet, which the login page and the entry page then
 # print, while a window title is offered no typography at all, and the labels, buttons and tabs of the face are not
-# offered a row either. Reset All puts every name back and leaves both chosen typography rows standing, and each
-# typography is cleared on its own from its own dialog. Every heading of the card carries its own Save Wording and
-# Reset All, which commit and undo only the wordings printed under that heading. The next window that opens prints
+# offered a row either. Every heading of the card carries its own Save Wording and Reset All, which commit and undo
+# only the wordings printed under that heading, and the card holds no pair of its own beneath the last heading, so
+# putting every name back is the pair above each one. Those resets leave both chosen typography rows standing, and
+# each typography is cleared on its own from its own dialog. The next window that opens prints
 # the renames, the request page rename made in the same card survives, one title is reset on its own. No laboratory
 # record, account row or schema object is touched by any of it.
 $ErrorActionPreference = 'Stop'
@@ -513,7 +514,7 @@ FROM Roles WHERE RoleName='Medical Laboratory Scientist(MLS)/Medical Technologis
     Assert ((Element-Text 'UsernameLabelText') -ceq 'Username') 'The username label is not the designed one.'
     Assert ((Element-Text 'CaptchaLabelText') -ceq 'Captcha') 'The captcha label is not the designed one.'
     Assert ((Find-Id 'LoginButton').Current.Name -ceq 'LOGIN') 'The login button is not the designed one.'
-    Assert (!(Find-Id 'AppWording_app_name') -and !(Find-Id 'SaveAppWordingsButton')) 'Laboratory staff can reach the wording card.'
+    Assert (!(Find-Id 'AppWording_app_name') -and !(Find-Id 'AppWordingGroupSave_brand')) 'Laboratory staff can reach the wording card.'
     Write-Output 'PASS The login page opens with the wordings the application was built with.'
 
     Login $staff 'SignOutButton'
@@ -555,6 +556,9 @@ SELECT changes();
     Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and title bar of the laboratory entry page')) `
         'The wording card is missing one of its two groups.'
     Assert (!(Find-Name 'Window titles')) 'The card still offers the bars of windows that title themselves.'
+    # Nothing sits under the last heading for the whole card, because it would read as that heading's own pair.
+    Assert (!(Find-Id 'SaveAppWordingsButton') -and !(Find-Id 'ResetAppWordingsButton')) `
+        'The card still offers a save and a reset of the whole face.'
     # Both halves of the title bar of the entry window stand under the header of that page, and the card ends there.
     $rows = Row-Order @('AppWording_login_brandFirst', 'AppWording_header_entryRole', 'AppWording_title_entry', 'AppWording_app_name', 'AppWording_title_login')
     Assert ($rows['AppWording_header_entryRole'] -gt $rows['AppWording_login_brandFirst'] -and
@@ -574,7 +578,8 @@ SELECT changes();
     Assert ((Get-AppWording $brandKey) -ceq $designedBrand) 'A login wording is missing from the manager.'
     Assert ((Get-AppWording $roleKey) -ceq $designedRole) 'A header wording is missing from the manager.'
     Assert ((Get-AppWording $entryTitleKey) -ceq $designedEntryTitle) 'A window title wording is missing from the manager.'
-    Assert (!(Find-Id 'SaveAppWordingsButton').Current.IsEnabled) 'Saving without a change must not be offered.'
+    Assert (!(Find-Id 'AppWordingGroupSave_brand').Current.IsEnabled -and !(Find-Id 'AppWordingGroupSave_header').Current.IsEnabled) `
+        'Saving without a change must not be offered by either heading.'
     Assert (!(Find-Id 'AppWordingReset_app_name').Current.IsEnabled) 'A wording that was never renamed cannot be reset.'
     Save-Shot '01-wording-card-designed.png'
     Write-Output 'PASS The super.admin tab shows one wording card above the request card, all of it built-in text.'
@@ -587,20 +592,27 @@ SELECT changes();
     Assert ((App-Stored-Count) -eq 0) 'Saving the request card renamed an application wording.'
     Write-Output 'PASS The request card saves and reports on its own while the wording card stays silent.'
 
-    # Four wordings of the workstation are renamed at once, and the card says what it saved.
+    # Four wordings of the workstation are renamed, and each heading saves only what is printed under it. A save
+    # repaints the card, so the wordings of the second heading are typed after the first heading is put away.
     Set-AppWording $brandKey $renamedBrand
+    [void](Wait-For { (Find-Id 'AppWordingGroupSave_brand').Current.IsEnabled } 'the save action to wake' 20)
+    Assert (!(Find-Id 'AppWordingGroupSave_header').Current.IsEnabled) 'A heading offers its save with nothing staged under it.'
+    Assert ((Request-Stored-Count) -eq 1) 'Staging an application rename changed a request page row.'
+    Invoke-Id 'AppWordingGroupSave_brand'
+    $savedLogin = Wait-AppStatus 'Login page: One wording was saved*' 'the login page to report its own save'
+    Assert ($savedLogin -clike 'Login page:*') "The save notice does not name the heading it saved: $savedLogin"
+    Assert ((App-Stored-Count) -eq 1) 'Saving one heading stored a wording of another heading.'
     Set-AppWording $appNameKey $renamedApp
     Set-AppWording $roleKey $renamedRole
     Set-AppWording $entryTitleKey $renamedEntryTitle
-    [void](Wait-For { (Find-Id 'SaveAppWordingsButton').Current.IsEnabled } 'the save action to wake' 20)
+    [void](Wait-For { (Find-Id 'AppWordingGroupSave_header').Current.IsEnabled } 'the header save to wake' 20)
     Assert ((Find-Id 'AppWordingReset_app_name').Current.IsEnabled) 'A staged rename cannot be reset.'
-    Assert ((Request-Stored-Count) -eq 1) 'Staging an application rename changed a request page row.'
-    Invoke-Id 'SaveAppWordingsButton'
-    $saved = Wait-AppStatus '4 wordings were saved*' 'the card to report four saved wordings'
+    Invoke-Id 'AppWordingGroupSave_header'
+    $saved = Wait-AppStatus 'Top header and title bar of the laboratory entry page: 3 wordings were saved*' 'the card to report three saved wordings'
     Assert ($saved -clike '*A window that opens after this shows them*') "The save notice does not say when the windows change: $saved"
     Assert ((Request-Status) -ceq $requestNotice) 'Saving the wordings rewrote the notice of the request card.'
     Assert ((App-Stored-Count) -eq 4 -and (Request-Stored-Count) -eq 1) 'Each renamed wording stores its own settings row.'
-    Assert ((Audit-Count 'ApplicationWordingsUpdated') -eq 1) 'A save of the wordings is not audited once.'
+    Assert ((Audit-Count 'ApplicationWordingsUpdated') -eq 2) 'A save under each heading is audited once apiece.'
     $audit = [string](Invoke-OwnedSql "SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingsUpdated' ORDER BY Id DESC LIMIT 1;")
     Assert ($audit -clike ('*' + $renamedApp + '*')) "The audit line does not name the new application name: $audit"
     Assert ($audit -clike '*Application name*') "The audit line does not name the wording: $audit"
@@ -609,7 +621,7 @@ SELECT changes();
     if (!$caption) { Dump-Names }
     Assert ($caption -ne $null) 'A renamed wording stops telling the card what it was built with.'
     Save-Shot '02-wording-card-renamed.png'
-    Write-Output 'PASS The vendor account saves four window wordings in one audited change.'
+    Write-Output 'PASS Each heading saves its own wordings, and the vendor account renames four of them in two changes.'
 
     # The same card gives one wording the typography of the printed sheet. A wording that prints only in a native
     # window title bar is offered no typography action, because no text of the application carries it.
@@ -704,21 +716,26 @@ SELECT changes();
     Assert ((Audit-Count 'ApplicationWordingReset') -eq 1) 'A single reset is not audited once.'
     Write-Output 'PASS One reset returns one window title and leaves the other renames stored.'
 
-    # Reset All empties the application wordings and cannot reach the request page rows.
-    Invoke-Id 'ResetAppWordingsButton'
-    $all = Wait-AppStatus '3 wordings print the wording the application was built with again*' 'every wording to return'
-    Assert ($all -clike '*3 wordings*') "Reset All did not count the renamed wordings: $all"
-    Assert ((App-Stored-Count) -eq 0) 'Reset All left an application wording row behind.'
-    Assert ((Request-Stored-Count) -eq 1) 'Reset All of the application wordings emptied the request page.'
+    # Nothing on the card puts the whole face back at once, so returning every wording is the pair under each heading,
+    # and neither of them can reach the request page rows.
+    Invoke-Id 'AppWordingGroupReset_header'
+    $all = Wait-AppStatus 'Top header and title bar of the laboratory entry page: 2 wordings print the wording the application was built with again*' 'the heading to return its wordings'
+    Assert ($all -clike '*2 wordings*') "The heading reset did not count the renamed wordings under it: $all"
+    Assert ((App-Stored-Count) -eq 1) 'A heading reset left a wording row of its own heading behind.'
+    Invoke-Id 'AppWordingGroupReset_brand'
+    $backLogin = Wait-AppStatus 'Login page: 1 wording prints the wording the application was built with again*' 'the login page to return'
+    Assert ($backLogin -clike 'Login page:*') "The heading reset speaks of something else: $backLogin"
+    Assert ((App-Stored-Count) -eq 0) 'Resetting every heading left an application wording row behind.'
+    Assert ((Request-Stored-Count) -eq 1) 'Resetting the application wordings emptied the request page.'
     Assert ((Get-RequestWording 'letterhead.municipality') -ceq $renamedRequestLine) 'The request card forgot its rename.'
     Assert ((Get-AppWording $appNameKey) -ceq $designedApp -and (Get-AppWording $brandKey) -ceq $designedBrand) `
         'The manager still shows a rename that was reset.'
-    Assert ((Audit-Count 'ApplicationWordingsReset') -eq 1) 'Reset All is not audited once.'
-    Write-Output 'PASS Reset All returns every application wording and leaves the request page rename standing.'
+    Assert ((Audit-Count 'ApplicationWordingsReset') -eq 2) 'A reset under each heading is audited once apiece.'
+    Write-Output 'PASS Each heading returns its own wordings and leaves the request page rename standing.'
 
     # A reset of the names puts the words back and leaves the chosen typography standing, because the two are kept in
     # their own rows. The dialog reads back what stands, and its own button is what takes the typography away again.
-    Assert ((App-Stored-Count) -eq 0 -and (Style-Stored-Count) -eq 2) 'Reset All of the names took a chosen typography with it.'
+    Assert ((App-Stored-Count) -eq 0 -and (Style-Stored-Count) -eq 2) 'Resetting the names took a chosen typography with it.'
     Open-Style-Dialog $brandKey
     Assert ((Combo-Choice 'WordingStyleFontCombo') -ceq $styledFont) 'The dialog forgets the family that stands.'
     Assert ((Combo-Choice 'WordingStyleSizeCombo') -ceq $styledSize) 'The dialog forgets the size that stands.'
@@ -736,7 +753,7 @@ SELECT changes();
     Assert ((Invoke-OwnedSql "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = @key;" @{key=($stylePrefix + $roleKey)}) -eq 1) `
         'The typography that was left standing is not the one the card kept.'
     Assert ((Audit-Count 'ApplicationWordingStyleCleared') -eq 1) 'A cleared typography is not audited once.'
-    Assert ((Audit-Count 'ApplicationWordingsReset') -eq 1 -and (Audit-Count 'ApplicationWordingStyled') -eq 2) `
+    Assert ((Audit-Count 'ApplicationWordingsReset') -eq 2 -and (Audit-Count 'ApplicationWordingStyled') -eq 2) `
         'Clearing a typography audited something else with it.'
     Assert ((App-Stored-Count) -eq 0 -and (Request-Stored-Count) -eq 1) 'Clearing a typography touched a wording row.'
     # Taking the last typography away empties its own namespace without disturbing the renamed request page.
@@ -750,16 +767,16 @@ SELECT changes();
 
     Sign-Out 'AdminSignOutButton'
     Assert-Title (Title-Of $designedApp 'Login') 'The login page did not return to its built-in title.'
-    Assert ((Element-Text 'LoginBrandFirstText') -ceq $designedBrand) 'The login page kept a renamed brand line after Reset All.'
+    Assert ((Element-Text 'LoginBrandFirstText') -ceq $designedBrand) 'The login page kept a renamed brand line after the heading resets.'
     $brandCleared = Text-Box 'LoginBrandFirstText'
     Assert ($brandCleared.Height -eq $brandDesigned.Height) 'A cleared typography left the chosen size behind.'
     Login $staff 'SignOutButton'
-    Assert-Title (Title-Of $designedApp $designedEntryTitle) 'The entry window kept a renamed title after Reset All.'
-    Assert ((Element-Text 'EntryRoleHeaderText') -ceq $designedRole) 'The entry header kept a rename after Reset All.'
+    Assert-Title (Title-Of $designedApp $designedEntryTitle) 'The entry window kept a renamed title after the heading resets.'
+    Assert ((Element-Text 'EntryRoleHeaderText') -ceq $designedRole) 'The entry header kept a rename after the heading resets.'
     # Clearing every typography leaves no style row behind, which is the only way a cleared typeface can be seen here.
     Assert ((Style-Stored-Count) -eq 0) 'A cleared typography still has a settings row.'
     Assert ((Element-Text 'LaboratoryEntriesTab') -ceq $designedEntriesTab) 'A standing control of the app bar prints a renamed text.'
-    Assert ((Element-Text 'LetterheadMunicipalityText') -ceq $renamedRequestLine) 'Reset All of the wordings undid the request page rename.'
+    Assert ((Element-Text 'LetterheadMunicipalityText') -ceq $renamedRequestLine) 'Resetting the wordings undid the request page rename.'
     Assert ((Element-Text 'LetterheadClinicText') -ceq $designedClinic) 'The request page letterhead changed during the resets.'
     Save-Shot '05-reset-designed.png'
     Write-Output 'PASS The windows print their built-in wordings again while the request page keeps its rename.'
@@ -819,7 +836,7 @@ SELECT changes();
     Login ([pscustomobject]@{ Id=0; Name='mrhu.superuser'; Password=$superuserPassword })
     Assert ((Find-Id 'SuperAdminTab') -eq $null) 'The wording card is offered to an account that is not super.admin.'
     Assert ((Find-Id 'AppWording_app_name') -eq $null) 'The application wordings are reachable without super.admin.'
-    Assert ((Find-Id 'SaveAppWordingsButton') -eq $null) 'A superuser can save the workstation wordings.'
+    Assert ((Find-Id 'AppWordingGroupSave_brand') -eq $null) 'A superuser can save the workstation wordings.'
     Write-Output 'PASS A superuser that is not the vendor account never reaches the login page wording manager.'
     Write-Output 'APP WORDING DESKTOP SMOKE PASSED'
 } finally {

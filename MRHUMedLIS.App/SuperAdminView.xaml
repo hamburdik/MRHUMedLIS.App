@@ -10,15 +10,9 @@
                 <StackPanel Spacing="10">
                     <TextBlock Text="Manage Login Page and Window Wording" FontSize="19" FontWeight="SemiBold"/>
                     <!-- The login page names the clinic before anyone signs in, so these wordings are stored apart from the request page. -->
-                    <TextBlock Text="Rename what this workstation reads on its login page, in the header of its laboratory entry page, and in the name every title bar prints. Type a wording and save it, or reset one wording to the text the application was built with. Each heading carries its own Save Wording and Reset All, which reach only the wordings printed under that heading; the pair at the foot of this card acts on all of them together. A wording may also be given its own font, size, bold, italic and colour, which prints wherever that wording shows in the application; a wording that only prints in a window title bar keeps the text Windows itself draws. The labels, buttons, tabs and links of these pages print the text the application ships with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
+                    <TextBlock Text="Rename what this workstation reads on its login page, in the header of its laboratory entry page, and in the name every title bar prints. Type a wording and save it, or reset one wording to the text the application was built with. Each heading carries its own Save Wording and Reset All, which reach only the wordings printed under that heading, and nothing on this card reaches past the heading it stands under. A wording may also be given its own font, size, bold, italic and colour, which prints wherever that wording shows in the application; a wording that only prints in a window title bar keeps the text Windows itself draws. The labels, buttons, tabs and links of these pages print the text the application ships with. A saved rename is a display name only: it never reaches a laboratory request, a saved result or a printed report."
                                FontSize="13" TextWrapping="Wrap"/>
                     <StackPanel x:Name="AppWordingGroups" Spacing="14"/>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <Button x:Name="SaveAppWordingsButton" Content="Save Wording" IsEnabled="False" Style="{StaticResource AccentButtonStyle}"
-                                Click="SaveAppWordingsButton_Click" AutomationProperties.AutomationId="SaveAppWordingsButton"/>
-                        <Button x:Name="ResetAppWordingsButton" Content="Reset All" Click="ResetAppWordingsButton_Click"
-                                AutomationProperties.AutomationId="ResetAppWordingsButton"/>
-                    </StackPanel>
                     <TextBlock x:Name="AppWordingsResultText" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite"
                                AutomationProperties.AutomationId="AppWordingsResultText"/>
