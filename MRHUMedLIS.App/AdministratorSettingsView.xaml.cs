@@ -11,6 +11,7 @@ namespace MRHUMedLIS.App;
 public sealed partial class AdministratorSettingsView : UserControl
 {
     private LabEntryRecord? _editedEntry;
+    private bool _vendorActor;
     private ObservableCollection<LabTestRow> _draftResults = [];
 
     public AdministratorSettingsView()
@@ -32,6 +33,11 @@ public sealed partial class AdministratorSettingsView : UserControl
         PdfFolderText.Text = await Task.Run(() => AdministratorSettingsService.GetPdfDirectoryAsync(actorId));
         // Permanent deletion is unrecoverable, so the section is hidden rather than merely disabled for administrators.
         var canDelete = await Task.Run(() => AdministratorSettingsService.IsPermanentSuperuserAsync(actorId));
+        // The raw data exports and the setup copy belong to the vendor account alone, so every other account, the other
+        // seeded superuser included, is handed a Settings page that does not offer them at all. The same predicate opens
+        // the superuser rows of the deletion picker, which is the rank only super.admin hands out and takes back.
+        _vendorActor = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(actorId));
+        VendorExportSection.Visibility = _vendorActor ? Visibility.Visible : Visibility.Collapsed;
         if (canDelete)
         {
             DeletionSection.Visibility = Visibility.Visible;
@@ -39,10 +45,6 @@ public sealed partial class AdministratorSettingsView : UserControl
             await LoadDeletionEntriesAsync();
         }
         else DeletionSection.Visibility = Visibility.Collapsed;
-        // The raw data exports and the setup copy belong to the vendor account alone, so every other account, the other
-        // seeded superuser included, is handed a Settings page that does not offer them at all.
-        var canExportWorkstationData = await Task.Run(() => AdministratorSettingsService.IsSuperAdminAsync(actorId));
-        VendorExportSection.Visibility = canExportWorkstationData ? Visibility.Visible : Visibility.Collapsed;
         await LoadEditEntriesAsync();
     }
 
@@ -297,9 +299,15 @@ public sealed partial class AdministratorSettingsView : UserControl
     {
         if (DeleteUserInput.SelectedItem is not User user) { DeleteUserButton.IsEnabled = false; return; }
         DeleteUserDetailsText.Text = $"USER ID {user.Id} • {user.Username} • {user.RoleName} • {user.AccountStatus}";
-        DeleteUserButton.IsEnabled = user.Id != Actor.Id && user.RoleName != AccountRoles.Superuser
-            && !DatabaseService.IsPermanentUsername(user.Username)
-            && (Actor.RoleName == AccountRoles.Superuser || user.RoleName == AccountRoles.Mls);
+        // The vendor row is the last authority on the workstation, so it never opens for deletion, not even to the
+        // account that carries it. Beside it super.admin takes back any superuser rank it issued, the identity names
+        // included, while the other permanent accounts still stop short of that rank.
+        var vendorIdentity = string.Equals(user.Username, DatabaseService.SuperAdminUsername, StringComparison.OrdinalIgnoreCase);
+        var reachable = _vendorActor
+            || (Actor.RoleName == AccountRoles.Superuser
+                ? user.RoleName != AccountRoles.Superuser && !DatabaseService.IsPermanentUsername(user.Username)
+                : user.RoleName == AccountRoles.Mls);
+        DeleteUserButton.IsEnabled = user.Id != Actor.Id && reachable && !vendorIdentity;
     }
 
     private void DeleteEntryInput_SelectionChanged(object sender, SelectionChangedEventArgs e)

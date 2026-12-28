@@ -102,12 +102,18 @@ public static class DeletionWorkflowTests
         Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM DeletedUserAttribution WHERE UserId=@id;", ("@id", target.Id)), "super.admin deletion retains attribution");
         await LabAdminService.DeleteEntryAsync(superAdmin, entry.EntryId, entry.PatientId);
         Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@id;", ("@id", entry.EntryId)), "super.admin entry deletion removes only its target");
-        // Neither seeded identity can be removed through account management, by the other or by itself.
+        // The vendor row is the last authority on the workstation, so neither the seeded identity nor the account that
+        // carries it can remove it. The seeded identity cannot reach a superuser rank at all, and only the vendor
+        // account takes one of those back for good.
         foreach (var (actor, id, username) in new[]
         {
-            (permanent, superAdmin, "super.admin"), (superAdmin, permanent, "mrhu.superuser"), (superAdmin, superAdmin, "super.admin")
+            (permanent, superAdmin, "super.admin"), (superAdmin, superAdmin, "super.admin")
         })
             await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(actor, id, username));
+        var rank = User(connection, AccountRoles.Superuser);
+        await Reject<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(permanent, rank.Id, rank.Username));
+        await AccountAdminService.DeleteUserAsync(superAdmin, rank.Id, rank.Username);
+        Equal(0L, Scalar(connection, "SELECT COUNT(*) FROM Users WHERE Id=@id;", ("@id", rank.Id)), "super.admin cannot delete a superuser account");
         // A case variant is an ordinary account and carries none of that authority.
         var variant = User(connection, AccountRoles.Superuser, username: "Super.Admin");
         await RejectPermanent<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(variant.Id, other.Id, other.Username));

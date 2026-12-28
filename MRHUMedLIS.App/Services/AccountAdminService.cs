@@ -146,11 +146,16 @@ public static class AccountAdminService
             await WithAdministratorAsync(actorId, async (connection, transaction, actorRole) =>
             {
                 await AuditService.AuthorizePermanentSuperuserAsync(connection, transaction, actorId, "delete a user account");
+                var vendor = await AuditService.IsSuperAdminAsync(connection, transaction, actorId);
                 var target = await ReadTargetAsync(connection, transaction, userId);
-                RequireManageable(actorRole, target);
+                RequireManageable(actorRole, target, openPermanentRows: vendor);
                 if (actorId == userId) throw new InvalidOperationException("You cannot delete your own account.");
-                if (target.RoleName == AccountRoles.Superuser)
-                    throw new InvalidOperationException("Superuser accounts cannot be deleted.");
+                // The vendor identity is the last authority on the workstation, so no hand removes it, the account that
+                // carries it included. A superuser rank is the vendor's to take back, and nobody else's to delete.
+                if (string.Equals(target.Username, DatabaseService.SuperAdminUsername, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The super.admin account cannot be deleted.");
+                if (target.RoleName == AccountRoles.Superuser && !vendor)
+                    throw new InvalidOperationException("Only the active super.admin account can delete a superuser account.");
                 if (!string.Equals(target.Username, expectedUsername, StringComparison.Ordinal))
                     throw new InvalidOperationException("The account changed. Reload and confirm the exact username before deleting.");
                 sessionLease = AccountSession.AcquireLease(userId);
@@ -273,7 +278,7 @@ public static class AccountAdminService
     /// <summary>
     /// Who may change an account's standing: approve it, switch it on or off, run its password recovery, or delete it.
     /// A Laboratory Administrator stays on MLS accounts and any privileged target is closed to it, while the permanent
-    /// vendor rows stay sealed except on the switch, which the vendor account itself may reach.
+    /// vendor rows stay sealed except on the switch and the delete, which the vendor account itself may reach.
     /// </summary>
     internal static void RequireManageable(string actorRole, Target target, bool openPermanentRows = false)
     {

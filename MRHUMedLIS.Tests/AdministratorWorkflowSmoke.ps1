@@ -814,6 +814,39 @@ SELECT MAX(COALESCE((SELECT MAX(SerialNumber) FROM laboratoryrequest WHERE Labor
     if ((Find-Id 'SaveUserButton').Current.IsEnabled -or (Find-Id 'DeactivateUserButton').Current.IsEnabled -or (Find-Id 'ReactivateUserButton').Current.IsEnabled) { throw 'The vendor account can edit or switch its own row.' }
     Capture 'vendor-own-row.png'
     Write-Output 'PASS the vendor account keeps its own row closed while it works the identities it issued.'
+    # The rank super.admin hands out is also its to take back for good, from the Settings deletion section rather than
+    # the card. Its own vendor row stays closed there even to itself, so an authority always remains.
+    Tab 'SettingsTab'
+    Set-Text 'DeleteUserSearchInput' $identityName
+    Invoke-Id 'FindDeleteUserButton'; Ready
+    (Find-Id 'DeleteUserInput').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $doomed=Wait-For {
+        $window.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.AndCondition]::new(
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$identityName),
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty,$true)))
+    } 'issued identity choice'
+    $doomed.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    if (!(Find-Id 'DeleteUserButton').Current.IsEnabled) { throw 'super.admin cannot delete the superuser account it issued.' }
+    Capture 'vendor-delete-superuser.png'
+    Invoke-Id 'DeleteUserButton'
+    $confirm=Wait-For { Find-IdRaw 'DeletionConfirmInput' } 'typed deletion dialog'
+    if ((Find-Name 'Delete Permanently').Current.IsEnabled) { throw 'Deletion opens before the typed confirmation.' }
+    $confirm.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($identityName)
+    Invoke-Name 'Delete Permanently'
+    Ready
+    if ([int](Invoke-SqliteScalar 'SELECT COUNT(*) FROM Users WHERE Id=@id;' @{id=$identityId}) -ne 0) { throw 'The deleted superuser account stayed in the workstation.' }
+    [void]$users.Remove('identity')
+    Set-Text 'DeleteUserSearchInput' 'super.admin'
+    Invoke-Id 'FindDeleteUserButton'; Ready
+    (Find-Id 'DeleteUserInput').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    $own=Wait-For {
+        $window.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.AndCondition]::new(
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'super.admin'),
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty,$true)))
+    } 'vendor identity choice'
+    $own.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    if ((Find-Id 'DeleteUserButton').Current.IsEnabled) { throw 'The vendor account can delete its own identity.' }
+    Write-Output 'PASS super.admin deletes the superuser rank it issued and keeps its own identity undeletable.'
     Invoke-Id 'AdminSignOutButton'
     Use-Window 'LoginButton'
     Write-Output 'PASS complete administrator desktop workflow.'

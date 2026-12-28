@@ -490,13 +490,15 @@ public static class AccountWorkflowTests
                 await Execute(connection, "UPDATE Users SET FirstName = @name WHERE Id = @id;", ("@name", seeded.FirstName), ("@id", seeded.Id));
 
                 // Switching a vendor identity off is the vendor's too, and it can never do it to its own row, so an
-                // account that can bring the others back always survives the switch. Deleting one stays outside the card.
+                // account that can bring the others back always survives the switch. Deleting is the same hand, and the
+                // vendor row itself is the last authority on the workstation, so nobody removes it, itself included.
                 await AccountAdminService.SetActiveAsync(vendorId, seeded.Id, false);
                 Check((await Saved(seeded)).AccountStatus == "Inactive", "super.admin cannot deactivate a permanent account.");
                 await AccountAdminService.SetActiveAsync(vendorId, seeded.Id, true);
                 Check((await Saved(seeded)).AccountStatus == "Active", "super.admin cannot reactivate a permanent account.");
-                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(vendorId, seeded.Id, seeded.Username));
-                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(vendorId, issued.Id, issued.Username));
+                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(vendorId, vendorId, DatabaseService.SuperAdminUsername));
+                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(seeded.Id, vendorId, DatabaseService.SuperAdminUsername));
+                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(seeded.Id, issued.Id, issued.Username));
 
                 // A stored password is the vendor's to write, and only on a laboratory account; an empty field leaves
                 // the credentials alone so an ordinary edit cannot clobber a hash.
@@ -513,8 +515,13 @@ public static class AccountWorkflowTests
                 var privilegedReset = await Saved(ranked);
                 await Throws<InvalidOperationException>(() => AccountAdminService.UpdateUserAsync(vendorId, privilegedReset, "tier-three-pass1!"));
 
-                // A superuser rank the vendor grants is still not one an account may delete from the workstation.
-                await Throws<InvalidOperationException>(() => AccountAdminService.DeleteUserAsync(vendorId, ranked.Id, ranked.Username));
+                // A superuser rank the vendor hands out is its own to take back for good. The account is created outside
+                // the cleanup list here because this very case is the one that ends it.
+                var doomed = Draft(superRole);
+                doomed.Id = await AccountAdminService.CreateUserAsync(vendorId, doomed, InitialPassword);
+                await AccountAdminService.DeleteUserAsync(vendorId, doomed.Id, doomed.Username);
+                Check(await Scalar<int>(connection, "SELECT COUNT(*) FROM Users WHERE Id=@id;", ("@id", doomed.Id)) == 0,
+                    "super.admin cannot delete a superuser account it issued.");
             });
 
             await runner.RunAsync("Recovery: omitted, empty and blank email allow one pending approval without changing credentials", async () =>
