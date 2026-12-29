@@ -34,9 +34,9 @@ public static class PdfExportTests
             PatientName = "Synthetic PDF margin patient", LaboratoryCode = "LABASSS",
             DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 10, 28)
         });
-        Check(html.Contains("@page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }", StringComparison.Ordinal),
-            "Printed page must use the requested 0.02 cm top margin and retain 8 mm sides and a 6 mm bottom margin.");
-        Check(html.Contains("padding: 0.2mm 8mm 6mm;", StringComparison.Ordinal),
+        Check(html.Contains("@page { size: 8.5in 13in; margin: 0.3mm 8mm 6mm; }", StringComparison.Ordinal),
+            "Printed page must use the requested 0.03 cm top margin and retain 8 mm sides and a 6 mm bottom margin.");
+        Check(html.Contains("padding: 0.3mm 8mm 6mm;", StringComparison.Ordinal),
             "On-screen preview must use the same top/left/right spacing as the printed page.");
         Check(html.Contains(".letterhead { align-self: flex-start; }", StringComparison.Ordinal),
             "The municipality line must stay at the top margin instead of being centered vertically beside the logos.");
@@ -51,13 +51,13 @@ public static class PdfExportTests
                 PatientName = "Synthetic uniform page patient", LaboratoryCode = code,
                 DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
             });
-            Check(html.Contains("@page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }", StringComparison.Ordinal),
+            Check(html.Contains("@page { size: 8.5in 13in; margin: 0.3mm 8mm 6mm; }", StringComparison.Ordinal),
                 $"{code} must print on the same long bond page with the same margins as every other laboratory.");
             Check(!html.Contains("size: 8.5in 6.5in", StringComparison.Ordinal) && !html.Contains("zoom:", StringComparison.Ordinal),
                 $"{code} must not shrink its page box; a centered half-sheet box changes the top margin on long bond paper.");
             if (code != "LABURIA") continue;
-            Check(html.Contains(".findings td, .findings th { font-size: 8.5pt; padding: 0.05mm 0.7mm; line-height: 1.09; }", StringComparison.Ordinal)
-                && html.Contains(".band td { font-size: 8.5pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }", StringComparison.Ordinal),
+            Check(html.Contains(".findings td, .findings th { font-size: 9pt; padding: 0.05mm 0.7mm; line-height: 1.08; }", StringComparison.Ordinal)
+                && html.Contains(".band td { font-size: 9pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }", StringComparison.Ordinal),
                 "The findings area and the patient block shrink their spacing, and only in print, so each slip fits the top 6.5 in half of the sheet.");
             Check(html.Contains(".signatory .license { font-size: 8pt; margin-top: 0.3mm; }", StringComparison.Ordinal)
                 && html.Contains(".letterhead p { margin: 0; font-size: 8pt; line-height: 1.15; }", StringComparison.Ordinal),
@@ -68,7 +68,7 @@ public static class PdfExportTests
             {
                 PatientName = "Synthetic half sheet patient", LaboratoryCode = code,
                 DateOfBirth = new DateTime(1990, 1, 1), DateTimeReceived = new DateTime(2026, 11, 3)
-            }).Contains(".findings td, .findings th { font-size: 8.5pt;", StringComparison.Ordinal),
+            }).Contains(".findings td, .findings th { font-size: 9pt;", StringComparison.Ordinal),
                 $"{code} must compact its findings table so the slip still starts inside the top half of the sheet.");
     }
 
@@ -100,6 +100,12 @@ public static class PdfExportTests
             Check(html.Contains("body.measure " + rule, StringComparison.Ordinal),
                 $"The measuring pass must mirror the printed spacing: {rule}");
         }
+        // The measuring pass once carried no size for the findings cells, so it laid the rows out at the enlarged
+        // preview body size and the drawer's millimetres overstated the printed depth by around 5 mm on urinalysis.
+        Check(html.Contains("body.measure .findings td, body.measure .findings th { font-size: 9pt; padding: 0.05mm 0.7mm; line-height: 1.08; }", StringComparison.Ordinal),
+            "The measuring pass must state the printed findings size instead of inheriting the preview body size.");
+        Check(html.Contains("body.measure .reference-text, body.measure .test .reference-text, body.measure .unit-inline { font-size: 8.5pt; }", StringComparison.Ordinal),
+            "The measuring pass must carry the smallest printed text at its printed size too.");
         var document = new ReportDocument();
         document.SetOverride("patient.name", "FIRST EDITED LINE\n\n\nSECOND EDITED LINE\n");
         var edited = LabReportHtml.Build(document, entry, editable: false);

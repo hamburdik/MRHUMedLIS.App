@@ -715,12 +715,12 @@ public static class WorkbookReportTests
             foreach (var code in new[] { "LABURIA", "LABMAHP", "LABCLCH", "LABHEMA", "LEGACY" })
             {
                 var html = Html(Entry(code));
-                Contains(html, "@page { size: 8.5in 13in; margin: 0.2mm 8mm 6mm; }", code + " prints on the full long bond sheet");
-                Contains(html, "padding: 0.2mm 8mm 6mm;", code + " preview matches the printed margins");
+                Contains(html, "@page { size: 8.5in 13in; margin: 0.3mm 8mm 6mm; }", code + " prints on the full long bond sheet");
+                Contains(html, "padding: 0.3mm 8mm 6mm;", code + " preview matches the printed margins");
                 Check(!html.Contains("size: 8.5in 6.5in", StringComparison.Ordinal) && !html.Contains("zoom:", StringComparison.Ordinal),
-                    code + " never shrinks the page box, which would move the 0.2 mm top margin on long bond paper.");
+                    code + " never shrinks the page box, which would move the 0.3 mm top margin on long bond paper.");
                 var print = PrintBlock(html);
-                Contains(print, ".findings td, .findings th { font-size: 8.5pt; padding: 0.05mm 0.7mm; line-height: 1.09; }",
+                Contains(print, ".findings td, .findings th { font-size: 9pt; padding: 0.05mm 0.7mm; line-height: 1.08; }",
                     code + " compacts the findings area, and only in print");
                 Contains(print, ".patient td { padding: 0.15mm 1.2mm; }",
                     code + " pays for every custom patient field in line spacing rather than in sheet depth");
