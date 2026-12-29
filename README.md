@@ -87,10 +87,20 @@ password into shell history and the process list.
 
 ### First-time setup on a new desktop
 
-Copy the release folder to the computer, then double-click `Set MRHUMedLIS Password.cmd` and answer
-the two prompts: the database encryption password once, then the new superuser password twice. That
-creates the protected key, creates and seeds the encrypted database, and retires the seeded default
-password in one pass. Start `Run MRHUMedLIS.cmd` afterwards and sign in.
+Copy the release folder to the computer and start `MRHUMedLIS.App.exe` (or `Run MRHUMedLIS.cmd`). A
+computer that has no database key of its own shows **SET UP THIS COMPUTER** on the login page: press
+it, type the database encryption password twice, and the protected key, the encrypted database and its
+seeded accounts are created there, with no terminal and no script. Then sign in with the account issued
+for that workstation; the first sign-in asks you to choose that account's password.
+
+The same button recovers a folder copied from another machine, because a key is sealed to the Windows
+account that made it: the page says the key was protected elsewhere, and entering the password the
+records were encrypted with opens them again. A wrong password is refused, the key it wrote is removed,
+and the unreadable key is put back untouched.
+
+`Set MRHUMedLIS Password.cmd` remains the shortest route when the seeded superuser password has not
+been retired yet: it runs `Database\SetupDatabase.ps1` for the key and then changes that password, in
+one pass.
 
 Use a **different password per machine**. The seeded default is identical everywhere, and a single
 shared password turns one leaked credential into access to every clinic's patient results.

@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
         AccountSession.End();
         WindowBranding.Apply(this, "Login");
         ApplyLoginWording(AppWordingSettingsService.ReadForWindow(), AppWordingSettingsService.ReadStylesForWindow());
+        RefreshWorkstationSetupOffer();
         // The clinic's own seal and logo stand on the login page too, although nobody has signed in to read them.
         _ = ApplyLoginLogosAsync();
         LetterheadImages.Changed += OnLetterheadChanged;
@@ -94,6 +95,134 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Offers the setup button only to a workstation that cannot read a database key of its own, so an ordinary login
+    /// page keeps the shape it was designed with. The hint names the case, because a computer that holds a key copied
+    /// from elsewhere needs the original password while a new one only needs a password of its own.
+    /// </summary>
+    private void RefreshWorkstationSetupOffer()
+    {
+        if (!AppConfig.NeedsDatabaseKey)
+        {
+            SetUpComputerPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        SetUpComputerHintText.Text = AppConfig.HasDatabaseKeyFile
+            ? "The database key on this computer was sealed by another Windows account, so its records cannot be opened. "
+                + "Set up this computer with the password those records were encrypted with."
+            : "This computer has no database key of its own yet. Set it up to create one, then sign in with the account "
+                + "issued for this workstation.";
+        SetUpComputerPanel.Visibility = Visibility.Visible;
+    }
+
+    private bool _workstationSetupPending;
+
+    /// <summary>
+    /// Queues the prompt one dispatcher turn after the press: a ContentDialog raised inside the click itself, which is how
+    /// an automation script and a keyboard activation reach it, takes the XAML island down inside CoreMessagingXP.
+    /// </summary>
+    private void SetUpComputerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_workstationSetupPending) return;
+        _workstationSetupPending = true;
+        SetUpComputerButton.IsEnabled = false;
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            try { await SetUpWorkstationAsync(); }
+            catch (Exception error) { _ = ReportSetupFailureAsync(AppConfig.Explain(error)); }
+            finally { _workstationSetupPending = false; SetUpComputerButton.IsEnabled = true; }
+        });
+    }
+
+    /// <summary>
+    /// Asks for the database password of this computer and seals it to the current Windows account, which is what
+    /// Database\SetupDatabase.ps1 does for a desktop that arrives without one. The login page stays open throughout:
+    /// a new clinic should not need the release folder, a terminal, or the source tree to reach its own records.
+    /// </summary>
+    private async Task SetUpWorkstationAsync()
+    {
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var password = new PasswordBox { Header = "Database encryption password for this computer", MaxLength = 72 };
+        var confirmPassword = new PasswordBox { Header = "Confirm the password", MaxLength = 72 };
+        AutomationProperties.SetAutomationId(status, "WorkstationSetupStatusText");
+        AutomationProperties.SetAutomationId(password, "WorkstationKeyPasswordInput");
+        AutomationProperties.SetAutomationId(confirmPassword, "WorkstationKeyConfirmInput");
+        var form = new StackPanel { Spacing = 12 };
+        form.Children.Add(new TextBlock
+        {
+            Text = "This password seals the laboratory records of this computer to your Windows account. Write it down: "
+                + "the records cannot be recovered without it, and another password opens another database.",
+            TextWrapping = TextWrapping.Wrap,
+        });
+        form.Children.Add(status);
+        form.Children.Add(password);
+        form.Children.Add(confirmPassword);
+        var ready = false;
+        Task<string?>? setup = null;
+        var dialog = new ContentDialog
+        {
+            Title = "Set up this computer",
+            Content = new ScrollViewer { Content = form, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Visible },
+            PrimaryButtonText = "Create the key",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (string.IsNullOrWhiteSpace(password.Password))
+            {
+                status.Text = "Enter a database encryption password.";
+                return;
+            }
+            if (password.Password != confirmPassword.Password)
+            {
+                status.Text = "The two passwords do not match.";
+                return;
+            }
+            var secret = password.Password;
+            setup = Task.Run(() => AppConfig.SetUpWorkstation(secret));
+            try
+            {
+                var failure = await setup;
+                if (failure is not null)
+                {
+                    status.Text = failure;
+                    return;
+                }
+                ready = true;
+                password.Password = confirmPassword.Password = string.Empty;
+                dialog.Hide();
+            }
+            catch (Exception error)
+            {
+                status.Text = AppConfig.Explain(error);
+            }
+        };
+        try { await dialog.ShowAsync(); }
+        catch (Exception error) { await ReportSetupFailureAsync(AppConfig.Explain(error)); return; }
+        // Cancel can arrive while the key is being written; the attempt still decides the outcome.
+        if (setup is not null)
+        {
+            try { ready = (await setup) is null; } catch { ready = false; }
+        }
+        if (!ready) return;
+        RefreshWorkstationSetupOffer();
+        RefreshLoginWording();
+        _ = ApplyLoginLogosAsync();
+        await ShowMessageAsync("This computer is ready",
+            "The database key of this computer is set and its records are created. Sign in with the account issued for this "
+            + "workstation; the first sign-in asks you to choose the password of that account.");
+    }
+
+    /// <summary>Tells the operator why the workstation could not be set up, without letting a second failure escape.</summary>
+    private async Task ReportSetupFailureAsync(string reason)
+    {
+        try { await ShowMessageAsync("Set up this computer", reason); }
+        catch (Exception) { SetUpComputerHintText.Text = reason; }
+    }
+
+    /// <summary>
     /// The two letterhead logos of this workstation, read from the slots the reports embed. The login page opens
     /// before an account is known, so it shows the workstation's own artwork rather than the shipped file.
     /// </summary>
@@ -129,7 +258,14 @@ public sealed partial class MainWindow : Window
         try { return await Task.Run(LicenseService.ReadAsync); }
         catch (Exception error)
         {
-            await ShowMessageAsync(title, "The license for this workstation could not be read.\n\n" + error.Message);
+            // A workstation that cannot open its records yet is one button away from fixing it, and a modal naming that
+            // button would sit on top of it: the login page carries the reason instead.
+            if (AppConfig.NeedsDatabaseKey)
+            {
+                RefreshWorkstationSetupOffer();
+                return null;
+            }
+            await ShowMessageAsync(title, "The license for this workstation could not be read.\n\n" + AppConfig.Explain(error));
             return null;
         }
     }
