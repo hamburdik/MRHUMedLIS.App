@@ -13,7 +13,7 @@ if (!(Test-Path -LiteralPath $AppPath -PathType Leaf)) { throw 'Build the reques
 if (!(Test-Path -LiteralPath $OutputDirectory -PathType Container)) { throw 'Output directory must exist.' }
 $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).Path
 . (Join-Path $PSScriptRoot 'SqliteSmokeDatabase.ps1')
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 # BCrypt 4.2.0 ships its net48 assembly as BCrypt-Net-Next.dll, and that build is .NET Standard, so
 # PowerShell 5.1 needs the facade DLLs from the cache before it will hash a fixture password.
 foreach ($facade in @('System.Runtime.CompilerServices.Unsafe','System.Memory')) {
@@ -28,6 +28,7 @@ if (!('PatientIdNative' -as [type])) {
     Add-Type -TypeDefinition @'
 public static class PatientIdNative {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")] public static extern int DwmFlush();
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);
 }
@@ -308,6 +309,22 @@ function Clear-Combo($id) {
     [void](Wait-For { (Read-Combo-Text $id).Length -eq 0 } ("clearing $id left text behind; barangay=" +
         (Read-Combo-Text 'BarangayInput') + ' municipality=' + (Read-Combo-Text 'MunicipalityInput')) 15)
 }
+function Type-Into($id, [string]$text) {
+    # Written at the keyboard and left with TAB, which is the only way to learn what a typeable box keeps of a name it
+    # was never offered: automation sets a value the box has no reason to answer for, so it never has to hold on to it.
+    Assert ($text -notmatch '[+^%~(){}\[\]]') 'Type-Into requires literal smoke text.'
+    $combo = Wait-For { Find-Id $id } "combo to type in: $id"
+    Focus-Control $combo
+    $edit = $combo.FindFirst([Windows.Automation.TreeScope]::Descendants,
+        [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [Windows.Automation.ControlType]::Edit))
+    Assert ($null -ne $edit) ("editable combo has no inner Edit: $id")
+    [void](Try-Focus $edit)
+    [void](Wait-For { $edit.Current.HasKeyboardFocus } ("inner Edit has the keyboard: $id") 15)
+    Assert ([PatientIdNative]::GetForegroundWindow() -eq [IntPtr]$window.Current.NativeWindowHandle) 'Refusing SendKeys with another window in the foreground.'
+    [System.Windows.Forms.SendKeys]::SendWait('^a' + $text + '{TAB}')
+    Start-Sleep -Milliseconds 600
+}
 function Select-First-Option($id) {
     $combo = Wait-For { Find-Id $id } "combo loaded: $id"
     Focus-Control $combo
@@ -570,6 +587,25 @@ VALUES ('LABGRAM', @id, @serial) RETURNING LastSerial;
     Assert ($townAfter -ceq $maitum) ('A barangay of the chosen town moved the municipality to: ' + $townAfter + ' with barangay ' + (Read-Combo-Text 'BarangayInput'))
     Assert ((Read-Combo-Text 'BarangayInput') -ceq 'Old Poblacion') ('The barangay of the chosen town was not selected, it reads: ' + (Read-Combo-Text 'BarangayInput'))
     Write-Output 'PASS a typed town keeps its province and zip code and a barangay of another town is refused without saving.'
+    # Typed by hand, because this is the moment the field used to lose the name: as the caret leaves, the box answers
+    # with its own entry, and a barangay the province catalog never held has no entry to answer with.
+    $freeBarangay = 'Smoke Free Barangay'
+    Type-Into 'BarangayInput' $freeBarangay
+    # Judged on the box rather than its inner edit: the combo answers the value pattern with the text the page holds,
+    # which is what a submit stores, while the edit keeps reporting a value the box has already let go of.
+    $held = ''
+    $typedWait = [Diagnostics.Stopwatch]::StartNew()
+    while ($typedWait.Elapsed.TotalSeconds -lt 15) {
+        $held = [string](Find-Id 'BarangayInput').GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ($held -ceq $freeBarangay) { break }
+        Start-Sleep -Milliseconds 200
+    }
+    Write-Output ('TYPED| box=' + $held + ' edit=' + (Read-Combo-Text 'BarangayInput') + ' town=' + (Read-Combo-Text 'MunicipalityInput'))
+    Assert ($held -ceq $freeBarangay) ('Typing a barangay the catalog does not know cleared the field, the page holds: <' +
+        $held + '>')
+    $townStanding = Read-SettledTown $maitum
+    Assert ($townStanding -ceq $maitum) ('A barangay the catalog does not know moved the town showing to: ' + $townStanding)
+    Write-Output ('PASS a barangay typed by hand stays in the field and leaves the town standing: ' + $held + ', ' + $townStanding)
     Write-Value (Find-Id 'PhysicianIdInput') 'ALNUM-MD'
     Select-Combo 'SexInput' 'Male'
     # Settled rather than read once: the row is chosen as the dropdown closes, and one read taken in that moment reports

@@ -25,10 +25,10 @@ public sealed partial class LabEntryWindow
         // An editable ComboBox has no TextChanged event, so a typed town is noticed the way the patient fields are.
         MunicipalityInput.RegisterPropertyChangedCallback(ComboBox.TextProperty, (_, _) => ReopenIfTownTyped());
         BarangayInput.SelectionChanged += (_, _) => BarangayChosen(ComboText(BarangayInput));
-        BarangayInput.LostFocus += (_, _) => BarangayChosen(ComboText(BarangayInput));
-        // Caught at the keystroke rather than on focus loss: the box puts its own selection back into the text as it
-        // is left, which would hide the fact that the operator deleted it.
-        BarangayInput.RegisterPropertyChangedCallback(ComboBox.TextProperty, (_, _) => ReleaseTownIfBarangayBlank());
+        BarangayInput.LostFocus += (_, _) => CommitBarangay();
+        // Watched at the keystroke rather than on focus loss: the box puts its own selection back into the text as it
+        // is left, which would hide both the fact that the operator deleted it and the name they typed.
+        BarangayInput.RegisterPropertyChangedCallback(ComboBox.TextProperty, (_, _) => HoldTypedBarangay());
     }
 
     /// <summary>Restores the default pair: the whole province in the municipality box and Malungon's barangays.</summary>
@@ -64,12 +64,43 @@ public sealed partial class LabEntryWindow
         ApplyGeography();
     }
 
-    /// <summary>Releases the town a barangay implied the moment that barangay is emptied at the keyboard.</summary>
-    private void ReleaseTownIfBarangayBlank()
+    /// <summary>
+    /// Holds the barangay in the pair as it is written, and releases the town it implied the moment the field is emptied.
+    /// The name goes on the list with it, because the box keeps text only while an entry answers for it and takes back
+    /// what it was never offered as the caret leaves. Only entries move here: committing the pair instead would repaint
+    /// both boxes and take the text and the selection out from under the caret.
+    /// </summary>
+    private void HoldTypedBarangay()
     {
         if (_applyingGeography || _isClosed) return;
-        if ((BarangayInput.Text ?? string.Empty).Trim().Length != 0) return;
-        BarangayChosen(string.Empty);
+        var typed = (BarangayInput.Text ?? string.Empty).Trim();
+        if (typed.Length == 0)
+        {
+            BarangayChosen(string.Empty);
+            return;
+        }
+        _barangay = typed;
+        var offered = BarangayEntries();
+        _applyingGeography = true;
+        try
+        {
+            foreach (var entry in BarangayInput.Items.OfType<string>()
+                         .Where(name => !offered.Contains(name, StringComparer.OrdinalIgnoreCase)).ToList())
+                BarangayInput.Items.Remove(entry);
+            if (!Contains(BarangayInput, typed)) BarangayInput.Items.Add(typed);
+        }
+        finally { _applyingGeography = false; }
+    }
+
+    /// <summary>
+    /// Pairs the field with the barangay it was left holding, which is the name written at the keyboard rather than
+    /// whatever the box fell back to as it was left, and lets that barangay answer for the town as a picked one does.
+    /// </summary>
+    private void CommitBarangay()
+    {
+        if (_applyingGeography || _isClosed) return;
+        var typed = ComboText(BarangayInput);
+        BarangayChosen(typed.Length > 0 ? typed : _barangay);
     }
 
     /// <summary>
@@ -133,9 +164,21 @@ public sealed partial class LabEntryWindow
             var item = SaranganiGeography.Item(_town);
             IReadOnlyList<string> towns = _townIsPinned ? new[] { item } : SaranganiGeography.Items;
             Fill(MunicipalityInput, towns, item);
-            Fill(BarangayInput, SaranganiGeography.BarangaysOf(item), _barangay);
+            Fill(BarangayInput, BarangayEntries(), _barangay);
         }
         finally { _applyingGeography = false; }
+    }
+
+    /// <summary>
+    /// The barangays of the town on the pair, with a typed name the catalog does not hold put on the list behind them.
+    /// The box keeps text only while an entry answers for it, so what the operator wrote goes on offer rather than being
+    /// taken back as the caret leaves.
+    /// </summary>
+    private IReadOnlyList<string> BarangayEntries()
+    {
+        var entries = SaranganiGeography.BarangaysOf(_town).ToList();
+        if (_barangay.Length > 0 && !entries.Contains(_barangay, StringComparer.OrdinalIgnoreCase)) entries.Add(_barangay);
+        return entries;
     }
 
     private static void Fill(ComboBox box, IReadOnlyList<string> entries, string text)
