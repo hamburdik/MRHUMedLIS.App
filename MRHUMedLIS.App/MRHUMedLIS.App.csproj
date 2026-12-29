@@ -23,9 +23,9 @@
          Without this the release folder only looks complete: the launcher stops with a prompt to install .NET. -->
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
-    <Version>2.3.10.3</Version>
-    <AssemblyVersion>2.3.10.3</AssemblyVersion>
-    <FileVersion>2.3.10.3</FileVersion>
+    <Version>2.3.10.4</Version>
+    <AssemblyVersion>2.3.10.4</AssemblyVersion>
+    <FileVersion>2.3.10.4</FileVersion>
     <!-- Explorer's file properties show this, so keep it to the release number without the source revision. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NoWarn>$(NoWarn);MSB4276</NoWarn>
