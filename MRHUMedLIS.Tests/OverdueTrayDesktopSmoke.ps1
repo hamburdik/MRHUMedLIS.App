@@ -1,5 +1,5 @@
 param(
-    [string]$AppPath = (Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe')
+    [string]$AppPath = (Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/Debug/net10.0-windows10.0.19041.0/win-x64/MRHUMedLIS.App.exe')
 )
 # Overdue tray smoke. Creates one fixture account and two fixture requests on a disposable database of its own, and
 # stops only the process it starts. The workstation keeps its records; the fixture password is never printed.
