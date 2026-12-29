@@ -36,9 +36,14 @@ public static class TrayNative {
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int nCmdShow);
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern System.IntPtr FindWindow(string className, string title);
     public struct POINT { public int X; public int Y; }
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(POINT point);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint processId);
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder className, int maxCount);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, out RECT rect);
 }
 '@
 if (!(Test-Path -LiteralPath $AppPath -PathType Leaf)) { throw "Build the app before running this smoke. Missing: $AppPath" }
@@ -193,6 +198,60 @@ function Toast-Text($toast) {
         if ($name) { $names += $name }
     }
     $names
+}
+# A banner parked over the notification area takes the tray right click for itself and answers with its own menu,
+# and the shell holds it up past its display duration while an automation client is attached. The banner's text is
+# not reliably reachable through UI Automation, so read the window that owns the icon point instead and dismiss
+# that window: its close slot is its own top-right corner, which no toast height or stack moves. The island that
+# carries the icon is the icon's own host, so it is never dismissed.
+function Clear-TrayBanner($icon) {
+    if (!$icon) { return $false }
+    $rect = $icon.Current.BoundingRectangle
+    $iconHost = [IntPtr]::Zero
+    $node = $icon
+    for ($depth = 0; $depth -lt 8 -and $node; $depth++) {
+        try { if ($node.Current.NativeWindowHandle -ne 0) { $iconHost = [IntPtr][int]$node.Current.NativeWindowHandle; break } } catch { break }
+        try { $node = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($node) } catch { break }
+    }
+    $point = New-Object TrayNative+POINT
+    $point.X = [int]($rect.X + $rect.Width / 2)
+    $point.Y = [int]($rect.Y + $rect.Height / 2)
+    for ($pass = 1; $pass -le 4; $pass++) {
+        $cover = [TrayNative]::WindowFromPoint($point)
+        $owner = [uint32]0
+        if ($cover -ne [IntPtr]::Zero) { [void][TrayNative]::GetWindowThreadProcessId($cover, [ref]$owner) }
+        $class = ''
+        if ($cover -ne [IntPtr]::Zero) {
+            $builder = New-Object System.Text.StringBuilder 256
+            [void][TrayNative]::GetClassName($cover, $builder, 256)
+            $class = $builder.ToString()
+        }
+        $ownerName = if ($owner) { (Get-Process -Id ([int]$owner) -ErrorAction SilentlyContinue).ProcessName } else { 'none' }
+        if ($cover -eq [IntPtr]::Zero -or $cover -eq $iconHost -or [int]$owner -eq [int]$process.Id) {
+            Write-Output "BANNER pass=$pass icon clear proc=$ownerName class=$class"
+            return $true
+        }
+        $box = New-Object TrayNative+RECT
+        [void][TrayNative]::GetWindowRect($cover, [ref]$box)
+        Write-Output "BANNER pass=$pass covered by hwnd=$cover proc=$ownerName class=$class box=$($box.Left),$($box.Top),$($box.Right),$($box.Bottom)"
+        $close = $null
+        try {
+            $host = [Windows.Automation.AutomationElement]::FromHandle($cover)
+            foreach ($candidate in $host.FindAll([Windows.Automation.TreeScope]::Descendants,
+                    [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))) {
+                if ("$($candidate.Current.Name)" -match 'Close') { $close = $candidate; break }
+            }
+        } catch { }
+        if (!(Try-Invoke $close)) {
+            [void][TrayNative]::SetCursorPos($box.Right - 30, $box.Top + 22)
+            Start-Sleep -Milliseconds 250
+            [TrayNative]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
+            [TrayNative]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
+        }
+        Start-Sleep -Milliseconds 700
+    }
+    Write-Output 'BANNER the icon point stays covered'
+    $false
 }
 # One overdue request keeps the labelled balloon line; several are listed one name-and-clock line each with a
 # single remarks line, and "(+N more)" counts whatever the 127-character shell tip cannot hold.
@@ -390,18 +449,18 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     Check ($null -ne $thirdCounted) 'the tray hover keeps counting the overdue requests while signed out'
 
     # A banner parked over the notification area swallows the right click and outlasts the accessibility
-    # display duration, so dismiss it through its close button (a body click would activate it) and retry.
+    # display duration, so clear whatever covers the icon before clicking it and retry.
     $exit = $null
     for ($attempt = 1; $attempt -le 4 -and !$exit; $attempt++) {
-        [void][TrayNative]::SetCursorPos($clickBounds.Right - 43, $clickBounds.Bottom - 184)
-        Start-Sleep -Milliseconds 300
-        [TrayNative]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
-        [TrayNative]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
-        Start-Sleep -Seconds 2
         [void][TrayNative]::SetCursorPos([int]($clickBounds.Width / 2), [int]($clickBounds.Height / 2))
         # Restoring the window takes the foreground and dismisses the flyout, so reopen it before the right click.
         [void](Open-Overflow)
         $icon = Wait-TrayIcon 20
+        if ($icon) {
+            [void](Clear-TrayBanner $icon)
+            # The banner holds the island down, so its dismissal can leave the flyout closed.
+            $icon = Wait-TrayIcon 10
+        }
         if ($icon) {
             $rect = $icon.Current.BoundingRectangle
             Write-Output "ICONRECT attempt $attempt $([int]$rect.X),$([int]$rect.Y) $([int]$rect.Width)x$([int]$rect.Height) name=$($icon.Current.Name -replace '\s+', ' ')"
