@@ -58,6 +58,7 @@ $entries = @()
 $startedAt = Get-Date
 $process = $null
 $failures = [Collections.Generic.List[string]]::new()
+$script:bannerNotes = [Collections.Generic.List[string]]::new()
 $originalDirectory = $env:MRHUMEDLIS_DATA_DIRECTORY
 $dataDirectory = Join-Path ([IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')) ('MRHUTray_' + [Guid]::NewGuid().ToString('N'))
 $ownsDirectory = $false
@@ -170,42 +171,134 @@ RETURNING EntryId;
     $script:entries += [int]$id
     [int]$id
 }
-# Windows 11 renders overdue alerts through the shell notification host rather than the app window.
-function Find-OverdueToast([string]$patientId) {
-    $idPattern = [regex]::Escape("Patient ID: $patientId")
-    $namePattern = [regex]::Escape('Tray Smoke Fixture')
-    foreach ($root in [Windows.Automation.AutomationElement]::RootElement.FindAll(
-        [Windows.Automation.TreeScope]::Children, [Windows.Automation.PropertyCondition]::TrueCondition)) {
-        if ($process -and $root.Current.ProcessId -eq $process.Id) { continue }
-        $className = "$($root.Current.ClassName)"
-        if ($className -notmatch 'Toast|Notification|XamlExplorerHostIslandWindow|Windows\.UI\.Core\.CoreWindow') { continue }
-        $names = @("$($root.Current.Name)" -replace '\s+', ' ')
-        foreach ($element in $root.FindAll([Windows.Automation.TreeScope]::Descendants,
-            [Windows.Automation.PropertyCondition]::TrueCondition)) {
-            $name = "$($element.Current.Name)" -replace '\s+', ' '
-            if ($name) { $names += $name }
+# A request is bannered once and then written off in the alerted ledger, so the click step re-arms its own fixture
+# rather than racing the alert that fired while the operator was still signing in. The ledger goes back to the rows
+# that were overdue before the run, which leaves the fixtures fresh for the next cycle of the monitor. Only this
+# run's disposable database is touched.
+function Re-ArmFixtureAlerts {
+    [void](Invoke-SqliteScalar @'
+UPDATE ApplicationSettings SET SettingValue =
+    (SELECT IFNULL(GROUP_CONCAT(EntryId), '') FROM laboratoryrequest
+     WHERE DateTimeReleased IS NULL AND DateTimeReceived < datetime('now','localtime','-60 minutes')
+       AND PatientId NOT LIKE @fixture)
+WHERE SettingKey = 'LaboratoryOverdueAlertedEntries';
+'@ @{fixture=$fixture + '%'})
+    Write-Output 'LEDGER fixture alerts re-armed for the next monitor cycle'
+}
+# The shell paints an alert into a window that UI Automation does not list among the desktop's root children and
+# that EnumWindows skips as well, so the banner is found by asking the desktop who owns the pixels of the
+# notification corner. Every window already standing there is recorded first and a banner is the window whose
+# coverage of the corner grows, which leaves the taskbar, the desktop and the operator's own windows unclickable.
+function Banner-Owners {
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $owners = @{}
+    for ($y = $screen.Bottom - 300; $y -lt $screen.Bottom - 56; $y += 16) {
+        for ($x = $screen.Right - 560; $x -lt $screen.Right - 4; $x += 16) {
+            $point = New-Object TrayNative+POINT
+            $point.X = $x; $point.Y = $y
+            $hwnd = [TrayNative]::WindowFromPoint($point)
+            if ($hwnd -eq [IntPtr]::Zero) { continue }
+            $key = [int]$hwnd
+            if ($owners.ContainsKey($key)) { $owners[$key] = $owners[$key] + 1 } else { $owners[$key] = 1 }
         }
-        if (($names -match $idPattern).Count -gt 0 -and ($names -match 'Remarks: OVERDUE').Count -gt 0 -and
-            ($names -match $namePattern).Count -gt 0) { return $root }
+    }
+    $owners
+}
+function Describe-Window($hwnd) {
+    $class = New-Object System.Text.StringBuilder 256
+    [void][TrayNative]::GetClassName($hwnd, $class, 256)
+    $owner = [uint32]0
+    [void][TrayNative]::GetWindowThreadProcessId($hwnd, [ref]$owner)
+    $box = New-Object TrayNative+RECT
+    [void][TrayNative]::GetWindowRect($hwnd, [ref]$box)
+    @{ Class = $class.ToString(); Pid = [int]$owner; Box = $box }
+}
+# The notification-area island, the overflow flyout it opens and the tray band itself all answer for points in the
+# corner without being an alert. The icon lives inside the shell's island, so treating that as a banner meant clicking
+# the slot the flyout hands to whatever icon happens to live there.
+function Test-TrayHost([string]$class) {
+    ($class -match 'TopLevelWindowForOverflowXamlIsland|XamlExplorerHostIslandWindow|TrayNotifyWnd|Shell_TrayWnd')
+}
+# A banner is roughly a hand wide and a few lines tall, so a corner window of any other shape is a flyout or a
+# panel the operator has open rather than the alert this step means to click.
+function Test-BannerShape($box) {
+    $width = $box.Right - $box.Left
+    $height = $box.Bottom - $box.Top
+    ($width -ge 200 -and $width -le 900 -and $height -ge 60 -and $height -le 500)
+}
+function Wait-OverdueBanner($before, [int]$seconds, [string]$tag = 'wait') {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $frame = 0
+    $reported = @{}
+    while ($timer.Elapsed.TotalSeconds -lt $seconds) {
+        foreach ($pair in (Banner-Owners).GetEnumerator()) {
+            $growth = $pair.Value
+            if ($before.ContainsKey($pair.Key)) { $growth = $pair.Value - $before[$pair.Key] }
+            if ($growth -lt 40) { continue }
+            $hwnd = [IntPtr]$pair.Key
+            $seen = Describe-Window $hwnd
+            # An alert belongs to the shell's notification host, never to the app being watched, so the operator's own
+            # windows growing into the corner cannot be taken for one.
+            if ((Test-TrayHost $seen.Class) -or ($seen.Pid -eq [int]$process.Id) -or !(Test-BannerShape $seen.Box)) {
+                if (!$reported.ContainsKey($pair.Key)) {
+                    $reported[$pair.Key] = $true
+                    $script:bannerNotes += ('BANNER ' + $tag + ' corner window skipped class=' + $seen.Class +
+                        ' pid=' + $seen.Pid + ' box=' + $seen.Box.Left + ',' + $seen.Box.Top + ' ' +
+                        ($seen.Box.Right - $seen.Box.Left) + 'x' + ($seen.Box.Bottom - $seen.Box.Top))
+                }
+                continue
+            }
+            $script:bannerNotes += ('BANNER ' + $tag + ' owner grew hwnd=' + $pair.Key + ' pid=' + $seen.Pid + ' class=' + $seen.Class +
+                ' hits=' + $pair.Value + ' after=' + [int]$timer.Elapsed.TotalSeconds + 's box=' + $seen.Box.Left + ',' +
+                $seen.Box.Top + ' ' + ($seen.Box.Right - $seen.Box.Left) + 'x' + ($seen.Box.Bottom - $seen.Box.Top))
+            return @{ Handle = $hwnd; Class = $seen.Class; Box = $seen.Box }
+        }
+        if ($frame -lt 6 -and $timer.Elapsed.TotalSeconds -ge ($frame * 10)) {
+            $frame++
+            $path = Join-Path $env:TEMP ('mrhu-banner-' + $tag + '-' + $frame + '.png')
+            Capture-Desktop $path
+            # Held aside rather than written here: anything this function sends to the pipeline would be taken as the
+            # banner it is reporting, so the caller empties the notes once the wait is over.
+            $script:bannerNotes += 'BANNERFRAME ' + $tag + ' ' + $frame + ' at ' + [int]$timer.Elapsed.TotalSeconds + 's saved ' + $path
+        }
+        Start-Sleep -Milliseconds 300
     }
     $null
 }
-function Toast-Text($toast) {
-    $names = @("$($toast.Current.Name)" -replace '\s+', ' ')
-    foreach ($element in $toast.FindAll([Windows.Automation.TreeScope]::Descendants,
-        [Windows.Automation.PropertyCondition]::TrueCondition)) {
-        $name = "$($element.Current.Name)" -replace '\s+', ' '
-        if ($name) { $names += $name }
+function Flush-BannerNotes {
+    foreach ($note in $script:bannerNotes) { Write-Output $note }
+    $script:bannerNotes.Clear()
+}
+function Trace-CornerOwners {
+    foreach ($pair in (Banner-Owners).GetEnumerator()) {
+        $seen = Describe-Window ([IntPtr]$pair.Key)
+        Write-Output ('CORNER hwnd=' + $pair.Key + ' pid=' + $seen.Pid + ' class=' + $seen.Class + ' hits=' + $pair.Value +
+            ' box=' + $seen.Box.Left + ',' + $seen.Box.Top + ' ' + ($seen.Box.Right - $seen.Box.Left) + 'x' + ($seen.Box.Bottom - $seen.Box.Top))
     }
-    $names
+}
+# Windows files an unpackaged app's alerts under a notification identity derived from the executable path, and that
+# identity can be switched off per build in the notification settings. A disabled identity accepts the alert into the
+# inbox and renders nothing, so a run that finds no banner has to say whether the desktop was ever going to show one.
+function Trace-NotificationState {
+    $aumid = ((Get-Item -LiteralPath $AppPath).FullName -replace '\\', '.')
+    $guid = (Get-ItemProperty ('HKCU:\Software\Classes\AppUserModelId\' + $aumid) -ErrorAction SilentlyContinue).NotificationGUID
+    if (!$guid) { Write-Output ('NOTIFY no notification identity registered for ' + $aumid); return }
+    $settings = Get-Item ('HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\' + $guid) -ErrorAction SilentlyContinue
+    if (!$settings) { Write-Output ('NOTIFY no notification settings for ' + $guid); return }
+    $enabled = $settings.GetValue('Enabled')
+    $added = $settings.GetValue('LastNotificationAddedTime')
+    $when = 'never'
+    if ($null -ne $added) { try { $when = ([DateTime]::FromFileTime([int64]$added)).ToString('yyyy-MM-dd HH:mm:ss') } catch { } }
+    Write-Output ('NOTIFY guid=' + $guid + ' enabled=' + $enabled + ' lastAdded=' + $when +
+        ' count=' + $settings.GetValue('PeriodicNotificationCount'))
 }
 # A banner parked over the notification area takes the tray right click for itself and answers with its own menu,
 # and the shell holds it up past its display duration while an automation client is attached. The banner's text is
 # not reliably reachable through UI Automation, so read the window that owns the icon point instead and dismiss
-# that window: its close slot is its own top-right corner, which no toast height or stack moves. The island that
-# carries the icon is the icon's own host, so it is never dismissed.
+# that window: its close slot is its own top-right corner, which no toast height or stack moves. Each pass reports
+# what owned the point, so a run shows whether a banner stood there at all rather than only that the menu opened.
 function Clear-TrayBanner($icon) {
-    if (!$icon) { return $false }
+    if (!$icon) { return }
     $rect = $icon.Current.BoundingRectangle
     $iconHost = [IntPtr]::Zero
     $node = $icon
@@ -227,9 +320,12 @@ function Clear-TrayBanner($icon) {
             $class = $builder.ToString()
         }
         $ownerName = if ($owner) { (Get-Process -Id ([int]$owner) -ErrorAction SilentlyContinue).ProcessName } else { 'none' }
-        if ($cover -eq [IntPtr]::Zero -or $cover -eq $iconHost -or [int]$owner -eq [int]$process.Id) {
+        # The icon sits inside the shell's own notification-area island, so in a clean run that window answers for the
+        # point rather than anything standing over it. Only a window outside the tray's plumbing is dismissed; the
+        # app's own island is the icon's host by way of the process.
+        if ($cover -eq [IntPtr]::Zero -or $cover -eq $iconHost -or [int]$owner -eq [int]$process.Id -or (Test-TrayHost $class)) {
             Write-Output "BANNER pass=$pass icon clear proc=$ownerName class=$class"
-            return $true
+            return
         }
         $box = New-Object TrayNative+RECT
         [void][TrayNative]::GetWindowRect($cover, [ref]$box)
@@ -251,7 +347,6 @@ function Clear-TrayBanner($icon) {
         Start-Sleep -Milliseconds 700
     }
     Write-Output 'BANNER the icon point stays covered'
-    $false
 }
 # One overdue request keeps the labelled balloon line; several are listed one name-and-clock line each with a
 # single remarks line, and "(+N more)" counts whatever the 127-character shell tip cannot hold.
@@ -272,6 +367,17 @@ function Capture-NotificationArea([string]$path) {
     $bitmap = New-Object System.Drawing.Bitmap $width, $height
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $graphics.CopyFromScreen($bounds.Right - $width, $bounds.Bottom - $height, 0, 0, $bitmap.Size)
+    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $graphics.Dispose()
+    $bitmap.Dispose()
+}
+# A banner the shell renders somewhere other than the notification corner is invisible to the enumeration above, so
+# the wait leaves whole-desktop frames behind and the run can be read with eyes rather than inferred from a miss.
+function Capture-Desktop([string]$path) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bitmap.Size)
     $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
     $graphics.Dispose()
     $bitmap.Dispose()
@@ -317,34 +423,66 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
         [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text))
     $captcha = ($texts | Where-Object { $_.Current.Name -match '^[A-Z2-9]$' } | ForEach-Object { $_.Current.Name }) -join ''
     Set-Text 'CaptchaInput' $captcha
+    # The monitor raises its first alert the moment the entry window opens and that banner lives only a few seconds, so
+    # the corner is recorded before the sign-in click and read again as soon as the dashboard answers.
+    $corner = Banner-Owners
     Invoke-Id 'LoginButton'
     Use-Window 'AdminStatusText'
     [void](Wait-For { $s = Find-Id 'AdminStatusText'; $s -and $s.Current.Name -eq 'Ready' } 'administrator ready')
     $mainHandle = $script:windowHandle
 
-    # The shell does not expose toast text to UI Automation here, so the banner cannot be located by automation:
-    # click its fixed bottom-right slot promptly, before the accessibility display duration dismisses it.
-    Start-Sleep -Milliseconds 1200
-    Capture-NotificationArea "C:\Users\micha\AppData\Local\Temp\mrhu-smoke-toast-1.png"
-    Write-Output "TOASTCAPTURES saved notification-area screenshot for $first"
-    $clickBounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    # The alert arrives when the shell gets to it, so the run waits for a banner to stand in the notification corner
+    # instead of firing at a fixed offset a run or two either side of it. The click lands on the body of the window
+    # that owns the corner: a third across and halfway down keeps clear of the close slot at the top-right of a banner
+    # and of the action row along its bottom, which is what the shell activates.
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    Trace-NotificationState
+    $banner = Wait-OverdueBanner $corner 20 'startup'
+    if (!$banner) {
+        Capture-NotificationArea "C:\Users\micha\AppData\Local\Temp\mrhu-smoke-toast-1.png"
+        Write-Output "TOASTCAPTURES saved notification-area screenshot for $first"
+        # A banner the run missed is raised again by releasing the fixture from the alerted ledger and waiting a full
+        # monitor cycle. The corner recorded before the sign-in still answers for the baseline, so an alert that comes
+        # and goes and is raised again counts as growth either way.
+        Write-Output 'BANNER no startup alert in the corner, re-arming the fixture for the next monitor cycle'
+        Re-ArmFixtureAlerts
+        $banner = Wait-OverdueBanner $corner 90 'rearmed'
+    }
+    Flush-BannerNotes
     $openedFirst = $false
     for ($attempt = 1; $attempt -le 2 -and !$openedFirst; $attempt++) {
-        $x = $clickBounds.Right - 200; $y = $clickBounds.Bottom - 135
+        if (!$banner) { break }
+        $box = $banner.Box
+        $x = [int]($box.Left + ($box.Right - $box.Left) / 3)
+        $y = [int]($box.Top + ($box.Bottom - $box.Top) / 2)
+        Write-Output ('BANNER click class=' + $banner.Class + ' box=' + $box.Left + ',' + $box.Top + ' ' +
+            ($box.Right - $box.Left) + 'x' + ($box.Bottom - $box.Top) + ' at=' + $x + ',' + $y + " attempt=$attempt")
         Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mrhu-click-before.png'
         [void][TrayNative]::SetCursorPos($x, $y)
         Start-Sleep -Milliseconds 250
         [TrayNative]::mouse_event(0x2, 0, 0, 0, [UIntPtr]::Zero)
         [TrayNative]::mouse_event(0x4, 0, 0, 0, [UIntPtr]::Zero)
         Capture-NotificationArea 'C:\Users\micha\AppData\Local\Temp\mrhu-click-after.png'
-        [void][TrayNative]::SetCursorPos([int]($clickBounds.Width / 2), [int]($clickBounds.Height / 2))
+        [void][TrayNative]::SetCursorPos([int]($screen.Width / 2), [int]($screen.Height / 2))
         $openedFirst = Try-Wait {
             $details = Find-Id 'LabDetailsText'
             [TrayNative]::IsWindowVisible($mainHandle) -and $details -and
                 (($details.Current.Name -replace '\s+', ' ') -like "*$fixture" + 'a*')
         } 20
+        if (!$openedFirst -and $attempt -lt 2) {
+            # The ledger remembers a request once it has alerted, so a second banner only arrives when the fixture is
+            # released from it again and the monitor runs its next cycle. The corner is recorded before that so the
+            # wait can tell a fresh banner from whatever the operator already has standing there.
+            $corner = Banner-Owners
+            Re-ArmFixtureAlerts
+            $banner = Wait-OverdueBanner $corner 90 'retry'
+            Flush-BannerNotes
+        }
     }
     if (!$openedFirst) {
+        Flush-BannerNotes
+        if (!$banner) { Write-Output 'BANNER no overdue alert stood in the notification corner' }
+        Trace-CornerOwners
         $details = Find-Id 'LabDetailsText'
         Write-Output "CLICKDIAG details=$(if ($details) { $details.Current.Name -replace '\s+', ' ' } else { 'none' })"
     }
@@ -452,12 +590,12 @@ ON CONFLICT (SettingKey) DO UPDATE SET SettingValue = excluded.SettingValue;
     # display duration, so clear whatever covers the icon before clicking it and retry.
     $exit = $null
     for ($attempt = 1; $attempt -le 4 -and !$exit; $attempt++) {
-        [void][TrayNative]::SetCursorPos([int]($clickBounds.Width / 2), [int]($clickBounds.Height / 2))
+        [void][TrayNative]::SetCursorPos([int]($screen.Width / 2), [int]($screen.Height / 2))
         # Restoring the window takes the foreground and dismisses the flyout, so reopen it before the right click.
         [void](Open-Overflow)
         $icon = Wait-TrayIcon 20
         if ($icon) {
-            [void](Clear-TrayBanner $icon)
+            Clear-TrayBanner $icon
             # The banner holds the island down, so its dismissal can leave the flyout closed.
             $icon = Wait-TrayIcon 10
         }
