@@ -720,7 +720,7 @@ public static class WorkbookReportTests
                 Check(!html.Contains("size: 8.5in 6.5in", StringComparison.Ordinal) && !html.Contains("zoom:", StringComparison.Ordinal),
                     code + " never shrinks the page box, which would move the 0.2 mm top margin on long bond paper.");
                 var print = PrintBlock(html);
-                Contains(print, ".findings td, .findings th { font-size: 8pt; padding: 0.05mm 0.7mm; line-height: 1.12; }",
+                Contains(print, ".findings td, .findings th { font-size: 8.5pt; padding: 0.05mm 0.7mm; line-height: 1.09; }",
                     code + " compacts the findings area, and only in print");
                 Contains(print, ".patient td { padding: 0.15mm 1.2mm; }",
                     code + " pays for every custom patient field in line spacing rather than in sheet depth");

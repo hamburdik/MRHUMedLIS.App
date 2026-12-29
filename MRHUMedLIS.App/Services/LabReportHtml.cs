@@ -183,7 +183,7 @@ public static class LabReportHtml
         .clinical { border: 0.5pt solid #BFC7D1; border-left: 2px solid #493D85; padding: 0.7mm 1.5mm; margin-bottom: 1.6mm; font-size: 8.5pt; }
         .findings { line-height: 1.3; margin-bottom: 1.6mm; }
         .findings thead { display: table-header-group; }
-        .findings thead th { font-size: 8pt; font-weight: bold; color: #4A5361; text-transform: uppercase; letter-spacing: 0.25pt;
+        .findings thead th { font-size: 8.5pt; font-weight: bold; color: #4A5361; text-transform: uppercase; letter-spacing: 0.25pt;
             border-bottom: 0.75pt solid #9AA5B1; padding: 0.3mm 1.2mm; }
         .findings th.finding-head, .findings th.flag-head { text-align: center; }
         .findings th.flag-head { white-space: nowrap; }
@@ -194,10 +194,10 @@ public static class LabReportHtml
             letter-spacing: 0.4pt; color: #1F2A37; padding: 0.4mm 1.2mm; }
         .findings .test { font-weight: normal; }
         .findings .finding { text-align: center; font-weight: bold; overflow-wrap: break-word; }
-        .findings .unit { font-size: 8pt; color: #4A5361; }
+        .findings .unit { font-size: 8.5pt; color: #4A5361; }
         .unit-inline { font-size: 8pt; font-weight: normal; color: #4A5361; }
-        .findings .reference { font-size: 8pt; color: #333; }
-        .findings .flag { text-align: center; font-weight: bold; font-size: 8pt; }
+        .findings .reference { font-size: 8.5pt; color: #333; }
+        .findings .flag { text-align: center; font-weight: bold; font-size: 8.5pt; }
         .flag-high { color: #D11A1A; }
         .flag-low { color: #004ED6; }
         .reference-text { display: block; white-space: normal; overflow-wrap: anywhere; }
@@ -250,19 +250,19 @@ public static class LabReportHtml
            lay the sheet out exactly as it prints for one measuring pass. Keep this in step with @media print below. */
         @media screen {
             body.measure { font-size: 9pt; }
-            body.measure .letterhead p, body.measure .label, body.measure .note-label, body.measure .band td,
-                body.measure .note, body.measure .findings .unit, body.measure .findings .reference,
-                body.measure .findings .flag, body.measure .findings thead th, body.measure .detail,
-                body.measure .detail .detail-label, body.measure .legend, body.measure .signatory .role,
+            body.measure .letterhead p, body.measure .label, body.measure .signatory .role,
                 body.measure .signatory .license { font-size: 8pt; }
+            body.measure .note-label, body.measure .band td, body.measure .note, body.measure .findings .unit,
+                body.measure .findings .reference, body.measure .findings .flag, body.measure .findings thead th,
+                body.measure .detail, body.measure .detail .detail-label, body.measure .legend { font-size: 8.5pt; }
             body.measure .title { margin-bottom: 1mm; }
             body.measure .result-divider { margin: 1.5mm 0 1mm; }
             body.measure .results { line-height: 1.2; }
             body.measure .clinical { padding: 0.5mm 1.2mm; margin-bottom: 1.2mm; }
-            body.measure .findings { line-height: 1.12; margin-bottom: 1.1mm; }
-            body.measure .findings td, body.measure .findings th { padding: 0.05mm 0.7mm; line-height: 1.12; }
+            body.measure .findings { line-height: 1.09; margin-bottom: 1.1mm; }
+            body.measure .findings td, body.measure .findings th { font-size: 8.5pt; padding: 0.05mm 0.7mm; line-height: 1.09; }
             body.measure .band td { padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }
-            body.measure .reference-text, body.measure .test .reference-text, body.measure .unit-inline { font-size: 7.5pt; }
+            body.measure .reference-text, body.measure .test .reference-text, body.measure .unit-inline { font-size: 8pt; }
             body.measure .test .reference-text, body.measure .unit-inline { line-height: 1.1; }
             body.measure .detail td { padding: 0 0.7mm 0.2mm 2.6mm; }
             body.measure .notes { margin-top: 0.2mm; }
@@ -301,17 +301,17 @@ public static class LabReportHtml
             .title { margin-bottom: 1mm; }
             .result-divider { margin: 1.5mm 0 1mm; }
             .results { line-height: 1.2; }
-            .clinical { padding: 0.5mm 1.2mm; margin-bottom: 1.2mm; font-size: 8pt; }
-            .findings { line-height: 1.12; margin-bottom: 1.1mm; }
-            .findings td, .findings th { font-size: 8pt; padding: 0.05mm 0.7mm; line-height: 1.12; }
-            .findings .unit, .findings .reference, .findings .flag, .findings thead th { font-size: 8pt; }
-            .band td { font-size: 8pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }
-            .reference-text { font-size: 7.5pt; }
-            .test .reference-text, .unit-inline { font-size: 7.5pt; line-height: 1.1; }
-            .detail, .detail .detail-label, .legend { font-size: 8pt; }
+            .clinical { padding: 0.5mm 1.2mm; margin-bottom: 1.2mm; font-size: 8.5pt; }
+            .findings { line-height: 1.09; margin-bottom: 1.1mm; }
+            .findings td, .findings th { font-size: 8.5pt; padding: 0.05mm 0.7mm; line-height: 1.09; }
+            .findings .unit, .findings .reference, .findings .flag, .findings thead th { font-size: 8.5pt; }
+            .band td { font-size: 8.5pt; padding: 0.2mm 0.7mm; letter-spacing: 0.3pt; }
+            .reference-text { font-size: 8pt; }
+            .test .reference-text, .unit-inline { font-size: 8pt; line-height: 1.1; }
+            .detail, .detail .detail-label, .legend { font-size: 8.5pt; }
             .detail td { padding: 0 0.7mm 0.2mm 2.6mm; }
             .notes { margin-top: 0.2mm; }
-            .note { padding: 0.4mm 1.2mm; font-size: 8pt; }
+            .note { padding: 0.4mm 1.2mm; font-size: 8.5pt; }
             .editable { outline: none !important; background: none !important; border-bottom: none !important; }
         }
         </style>
