@@ -85,6 +85,17 @@ password into shell history and the process list.
   details column when done through the command.
 - The stored hash is re-verified before success is reported.
 
+### Publishing the release folder
+
+```
+dotnet publish MRHUMedLIS.App/MRHUMedLIS.App.csproj -c Release -p:Platform=x64 -p:SelfContained=true -o <folder>
+```
+
+The folder must carry its own .NET runtime: `MRHUMedLIS.App.csproj` sets `SelfContained`, so
+`coreclr.dll` sits beside the exe and `MRHUMedLIS.App.runtimeconfig.json` reads `includedFrameworks`
+rather than `framework`. A folder published framework-dependent still looks complete and the launcher
+only answers with a prompt to install .NET, which the laboratory desktops are not permitted to do.
+
 ### First-time setup on a new desktop
 
 Copy the release folder to the computer and start `MRHUMedLIS.App.exe` (or `Run MRHUMedLIS.cmd`). A
