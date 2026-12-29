@@ -56,13 +56,14 @@ public static class PasswordCommand
             Console.WriteLine(wasSeedPassword
                 ? "The initial-password prompt will no longer appear for this account."
                 : "This account was not using a seeded default password.");
+            // The command is usually run on a desktop that is about to have its folder carried elsewhere, so the
+            // change is written back into the database file before the process ends.
+            SqliteDatabase.Checkpoint();
             return 0;
         }
         catch (Exception ex)
         {
-            // AppConfig reports a missing encryption key from a static initializer, so the operator
-            // message arrives wrapped and unreadable without unwrapping it.
-            Console.WriteLine(ex.InnerException is { } inner ? inner.Message : ex.Message);
+            Console.WriteLine(AppConfig.Explain(ex));
             return 1;
         }
     }

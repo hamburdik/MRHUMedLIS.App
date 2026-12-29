@@ -136,8 +136,16 @@ public sealed class OverdueWatch : IDisposable
         return true;
     }
 
-    /// <summary>Brings the running window forward when another launch is detected. Safe from any thread.</summary>
-    public void PresentFromNewLaunch() => _queue.TryEnqueue(Show);
+    /// <summary>
+    /// Brings the running window forward when another launch is detected. Safe from any thread. The launch that handed
+    /// the request over waits on this answer, so it is sent by the UI thread that shows the window rather than by the
+    /// thread that noticed the request: a session whose UI thread is stuck must not report itself awake.
+    /// </summary>
+    public void PresentFromNewLaunch() => _queue.TryEnqueue(() =>
+    {
+        Show();
+        SingleInstance.Acknowledge();
+    });
 
     private void Show()
     {
@@ -197,6 +205,9 @@ public sealed class OverdueWatch : IDisposable
         catch (Exception ex) { System.Diagnostics.Trace.TraceError("Overdue watch teardown failed: {0}", ex); }
         // Every window can be hidden at this point, and a close handler that returns the operator to the
         // login page would keep the app alive under an orderly shutdown.
+        // This is the orderly exit, so it is where the write-ahead log is folded back into the database file: the
+        // folder a technician copies to another desktop afterwards has to carry the work of this session.
+        SqliteDatabase.Checkpoint();
         Environment.Exit(0);
     }
 

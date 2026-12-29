@@ -60,7 +60,10 @@ public static class AdministratorSettingsService
         command.Parameters.Add("@key", SqliteType.Text).Value = PdfDirectoryKey;
         var directory = await command.ExecuteScalarAsync() as string;
         await transaction.CommitAsync();
-        return directory ?? DefaultSaveDirectory;
+        // The stored folder is an absolute path chosen on the computer that set it, so a database carried to another
+        // desktop names a folder that is not there. Reports then file themselves into this account's own folder,
+        // which is the one the settings page shows as in use.
+        return directory is { Length: > 0 } stored && Directory.Exists(stored) ? stored : DefaultSaveDirectory;
     }
 
     public static Task SavePdfDirectoryAsync(int actorId, string directory)

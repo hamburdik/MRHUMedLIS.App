@@ -187,6 +187,27 @@ public static class SqliteDatabase
     }
 
     /// <summary>
+    /// Folds the pending write-ahead log back into the database file. Committed work waits in that log until it is
+    /// folded in, and pooled connections keep the log open past the last save, so copying the data folder away after
+    /// an exit that never checkpointed would carry a database without its newest reports. Best effort: an exit must
+    /// not be held up by a database that is already refusing statements.
+    /// </summary>
+    public static void Checkpoint()
+    {
+        try
+        {
+            using var connection = OpenConnection(AppConfig.ConnectionString);
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+            command.ExecuteScalar();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Database checkpoint skipped: {ex.Message}");
+        }
+    }
+
+    /// <summary>
     /// Re-prefixes patient ids issued before the laboratory was renamed so one patient carries one identifier
     /// format. The numeric tail comes from the unique entry id, so a rewritten id cannot collide with an existing
     /// one. Released reports and audit lines keep the text they were issued with, which is why this is not a

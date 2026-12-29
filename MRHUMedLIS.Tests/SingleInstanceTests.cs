@@ -19,7 +19,11 @@ internal static class SingleInstanceTests
         {
             Check(SingleInstance.TryClaim(),
                 "This process must be the only laboratory instance. Close the running window from the tray icon and run --instance again.");
-            SingleInstance.WatchForShowRequests(() => ShowRequests.Add("show"));
+            SingleInstance.WatchForShowRequests(() =>
+            {
+                ShowRequests.Add("show");
+                SingleInstance.Acknowledge();
+            });
         });
         await runner.RunAsync("A re-launch is refused the lease and asks the running instance to show itself", async () =>
         {
