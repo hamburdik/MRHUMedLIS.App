@@ -2,7 +2,8 @@ namespace MRHUMedLIS.App.Models;
 
 /// <summary>
 /// Every fixed wording outside the request form that names this clinic to its staff: the clinic name on the login
-/// page, and the header of the laboratory entry page with the name and the title bar that header prints beside. These
+/// page, and the header of the laboratory entry page with the name and the title bar that header prints beside, and the
+/// name the notification area holds while the window is out of sight. These
 /// are the wordings an operator reads before any request exists, so they are stored apart from the Patient Laboratory
 /// Request page and read without a signed in account. The standing controls of the face — an input label, a button, a
 /// tab, a link — are deliberately not here: they print the text the application ships with. So are the title bars of
@@ -25,13 +26,16 @@ public static class AppWordingCatalog
 
     public const string BrandGroup = "brand";
     public const string HeaderGroup = "header";
+    public const string TrayGroup = "tray";
 
     public const string ApplicationNameKey = "app.name";
+    public const string TrayNameKey = "tray.name";
 
     public static readonly IReadOnlyList<(string Key, string Title)> Groups =
     ((string Key, string Title)[])[
         (BrandGroup, "Login page"),
-        (HeaderGroup, "Top header and title bar of the laboratory entry page")
+        (HeaderGroup, "Top header and title bar of the laboratory entry page"),
+        (TrayGroup, "Notification area beside the clock")
     ];
 
     public static readonly IReadOnlyList<WordingDescriptor> All =
@@ -43,7 +47,11 @@ public static class AppWordingCatalog
         // reads the bar the way the operator will. The bar itself prints in Windows' own text, so the module wording
         // is renamed here but never restyled, while the application name is restyled wherever it prints as text.
         new("title.entry", HeaderGroup, "Title bar of the laboratory entry window", "Laboratory Entry", Styleable: false),
-        new(ApplicationNameKey, HeaderGroup, "Application name", "Malungon RHU Clinical Laboratory")
+        new(ApplicationNameKey, HeaderGroup, "Application name", "Malungon RHU Clinical Laboratory"),
+        // The name beside the clock outlives every window of the session, so it is renamed apart from the name in the
+        // title bars. Windows draws it in its own text, and the shell keeps only the first characters of it, so this
+        // row is renamed but never restyled and is designed short.
+        new(TrayNameKey, TrayGroup, "Application name in the notification area", "MRHUMedLIS", Styleable: false)
     ];
 
     /// <summary>The application wordings as the shared wording engine sees them: their own namespace and length limit.</summary>

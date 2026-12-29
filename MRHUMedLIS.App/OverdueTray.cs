@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using MRHUMedLIS.App.Models;
 using MRHUMedLIS.App.Services;
 
 namespace MRHUMedLIS.App;
@@ -28,8 +29,10 @@ public sealed class OverdueTray : IDisposable
     private const int MenuOpen = 1, MenuExit = 2;
     private const string ClassName = "MRHUMedLISOverdueTray";
     // The notification area labels an icon with the tip registered at NIM_ADD and appends the live tip to it,
-    // so the brand belongs to the identity and the live tip carries only the current state.
-    private const string Identity = "MRHUMedLIS";
+    // so the brand belongs to the identity and the live tip carries only the current state. The vendor renames that
+    // brand with the rest of the workstation wording, and the shell reads the label again only when the icon is
+    // handed over, so a rename re-registers the icon instead of updating the tip.
+    private string _identity = CurrentIdentity();
 
     private readonly Native.WndProc _procedure;
     private Native.NotifyIconData _icon;
@@ -57,7 +60,7 @@ public sealed class OverdueTray : IDisposable
         _icon.Window = _handle;
         _icon.Id = 1;
         _icon.Icon = _iconHandle;
-        _icon.Tip = Identity;
+        _icon.Tip = _identity;
         AddIcon();
         Current = this;
     }
@@ -78,6 +81,25 @@ public sealed class OverdueTray : IDisposable
         version.Flags = 0;
         version.TimeoutOrVersion = NotifyIconVersion4;
         Native.Modify(NimSetVersion, ref version);
+    }
+
+    /// <summary>The name this workstation's icon carries: the wording the vendor chose, or the brand it ships with.</summary>
+    public static string CurrentIdentity() =>
+        AppWordingCatalog.Effective(AppWordingCatalog.TrayNameKey, AppWordingSettingsService.ReadForWindow());
+
+    /// <summary>
+    /// Hands the icon to the shell again under the name the vendor just chose. Updating the tip alone keeps the label
+    /// the shell took at the first add, so without the add the rename would reach the operator only once the
+    /// workstation starts the icon again.
+    /// </summary>
+    public void Rename(string identity)
+    {
+        if (_disposed || identity.Length == 0 || identity == _identity) return;
+        _identity = identity;
+        Native.Modify(NimDelete, ref _icon);
+        _icon.Tip = identity;
+        AddIcon();
+        Refresh();
     }
 
     public void SetOverdueCount(int count)
@@ -146,9 +168,9 @@ public sealed class OverdueTray : IDisposable
         var menu = Native.CreateMenu();
         try
         {
-            Native.AppendItem(menu, MenuOpen, "Open MRHUMedLIS");
+            Native.AppendItem(menu, MenuOpen, $"Open {_identity}");
             Native.AppendItem(menu, 0, "-");
-            Native.AppendItem(menu, MenuExit, "Exit MRHUMedLIS");
+            Native.AppendItem(menu, MenuExit, $"Exit {_identity}");
             Native.GetCursorPos(out var point);
             // A hidden window must hold the foreground or the tracked menu never dismisses on click-away.
             Native.SetForegroundWindow(_handle);

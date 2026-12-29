@@ -100,6 +100,18 @@ public sealed class OverdueWatch : IDisposable
         OverdueMonitor.Start(this, actorId);
     }
 
+    /// <summary>
+    /// Re-labels the icon that is already standing after the vendor renamed it. The card that stores the wording has
+    /// no hand in the tray, so the rename is announced here where the icon lives, and on the thread that owns its
+    /// hidden window. A watch with no tray leaves the wording for the windows that open next.
+    /// </summary>
+    public static void AnnounceIdentityChange()
+    {
+        var watch = Current;
+        if (watch is null || watch._disposed) return;
+        watch._queue.TryEnqueue(() => watch._tray?.Rename(OverdueTray.CurrentIdentity()));
+    }
+
     /// <summary>Names the window that overdue alerts and tray clicks should bring forward.</summary>
     public void Present(Window window, LaboratoryEntriesView entries, Func<Task>? revealEntries = null, Action? restored = null)
     {

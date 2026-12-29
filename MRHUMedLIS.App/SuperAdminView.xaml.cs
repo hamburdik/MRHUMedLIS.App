@@ -162,8 +162,9 @@ public sealed partial class SuperAdminView : UserControl
             {
                 var note = new TextBlock
                 {
-                    Text = "A wording that prints in a window title bar keeps the typeface "
-                        + "the application was built with, so it is renamed here but never restyled.",
+                    Text = "A wording that prints where Windows draws the text — a title bar or the "
+                        + "notification area — keeps the typeface the application was built with, so it is "
+                        + "renamed here but never restyled.",
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap,
                     Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5A, 0x5A, 0x5A))
@@ -318,6 +319,7 @@ public sealed partial class SuperAdminView : UserControl
         card.Inputs[key].Text = wording.Designed;
         var removed = await Task.Run(() => AppWordingSettingsService.ResetAsync(actorId, key));
         await LoadAppWordingsAsync();
+        OverdueWatch.AnnounceIdentityChange();
         AppWordingsResultText.Text = ResetNotice(card, wording.Row, removed);
     }
 
@@ -333,6 +335,9 @@ public sealed partial class SuperAdminView : UserControl
             field => field.Key, field => (string?)card.Inputs[field.Key].Text, StringComparer.Ordinal);
         var changed = await Task.Run(() => AppWordingSettingsService.SaveAsync(actorId, staged));
         await LoadAppWordingsAsync();
+        // The name of the icon is the one wording that prints on a surface already standing, so it is handed to the
+        // shell again rather than left for the next launch.
+        OverdueWatch.AnnounceIdentityChange();
         AppWordingsResultText.Text = SavedNotice(card, changed, card.Set.GroupTitle(group));
     }
 
@@ -347,6 +352,7 @@ public sealed partial class SuperAdminView : UserControl
         foreach (var field in card.Set.InGroup(group)) card.Inputs[field.Key].Text = field.Designed;
         var removed = await Task.Run(() => AppWordingSettingsService.ResetGroupAsync(actorId, group));
         await LoadAppWordingsAsync();
+        OverdueWatch.AnnounceIdentityChange();
         AppWordingsResultText.Text = ResetAllNotice(card, removed, card.Set.GroupTitle(group));
     }
 

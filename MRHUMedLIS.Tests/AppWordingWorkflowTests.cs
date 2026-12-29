@@ -132,7 +132,7 @@ public static class AppWordingWorkflowTests
                 "The application name is renamed beside the title bar it prints in.");
             Check(AppWordingCatalog.IsStyleable(AppWordingCatalog.ApplicationNameKey),
                 "The application name prints as text the application owns, so it is restyled too.");
-            Check(AppWordingCatalog.Groups.Count == 2, "The card holds a heading nobody may rename: " +
+            Check(AppWordingCatalog.Groups.Count == 3, "The card holds a heading nobody may rename: " +
                 string.Join(", ", AppWordingCatalog.Groups.Select(group => group.Title)));
             var stored = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -141,6 +141,28 @@ public static class AppWordingWorkflowTests
             };
             Equal("Encoding Room", AppWordingCatalog.Effective("title.entry", stored));
             Equal("RHU Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, stored));
+        });
+
+        await Case(runner, "App wording: the notification area carries a name of its own", () =>
+        {
+            Equal(AppWordingCatalog.TrayGroup, AppWordingCatalog.Find(AppWordingCatalog.TrayNameKey)!.Group,
+                "The name beside the clock is renamed under its own heading, not among the windows.");
+            Equal("Application name in the notification area", AppWordingCatalog.Row(AppWordingCatalog.TrayNameKey));
+            Equal("MRHUMedLIS", AppWordingCatalog.Designed(AppWordingCatalog.TrayNameKey));
+            Check(!AppWordingCatalog.IsStyleable(AppWordingCatalog.TrayNameKey),
+                "Windows draws the label beside the clock, so the name there is renamed but never restyled.");
+            Check(AppWordingCatalog.Set.ValidateStyleKey(AppWordingCatalog.TrayNameKey) is not null,
+                "A name the shell prints must refuse a typography instead of storing one that prints nowhere.");
+            var none = new Dictionary<string, string>(StringComparer.Ordinal);
+            Equal("MRHUMedLIS", AppWordingCatalog.Effective(AppWordingCatalog.TrayNameKey, none));
+            // The icon keeps its own brand while the title bars carry the clinic, so neither rename reaches the other.
+            var icon = new Dictionary<string, string>(StringComparer.Ordinal) { [AppWordingCatalog.TrayNameKey] = "Bato Health Office" };
+            Equal("Bato Health Office", AppWordingCatalog.Effective(AppWordingCatalog.TrayNameKey, icon));
+            Equal("Malungon RHU Clinical Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, icon));
+            var bar = new Dictionary<string, string>(StringComparer.Ordinal) { [AppWordingCatalog.ApplicationNameKey] = "RHU Laboratory" };
+            Equal("MRHUMedLIS", AppWordingCatalog.Effective(AppWordingCatalog.TrayNameKey, bar));
+            Equal(1, AppWordingCatalog.InGroup(AppWordingCatalog.TrayGroup).Count(),
+                "The notification area heading prints a wording the icon does not carry.");
         });
 
         await Case(runner, "App wording: a wording is trimmed, and only a usable one is accepted", () =>
@@ -316,6 +338,27 @@ public static class AppWordingWorkflowTests
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetGroupAsync(superAdmin, "windows"));
             await RejectAsync<InvalidOperationException>(() => AppWordingSettingsService.ResetGroupAsync(staff, AppWordingCatalog.BrandGroup));
             Equal(2, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.HeaderGroup),
+                "This case must leave no renamed wording for the next one.");
+        });
+
+        await Case(runner, "App wording: the icon name stands apart from the name in the bars", async () =>
+        {
+            Equal(2, await AppWordingSettingsService.SaveAsync(superAdmin, new Dictionary<string, string?>
+            {
+                [AppWordingCatalog.TrayNameKey] = "Clinical Laboratory Tray",
+                [AppWordingCatalog.ApplicationNameKey] = "Clinical Laboratory"
+            }));
+            Equal(1, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.TrayGroup),
+                "Resetting the notification area must take its own row and no other.");
+            var quiet = await AppWordingSettingsService.ReadWorkstationAsync();
+            Equal("MRHUMedLIS", AppWordingCatalog.Effective(AppWordingCatalog.TrayNameKey, quiet),
+                "The icon did not fall back to the brand it ships with.");
+            Equal("Clinical Laboratory", AppWordingCatalog.Effective(AppWordingCatalog.ApplicationNameKey, quiet),
+                "Resetting the icon took the name of the windows with it.");
+            Equal(0L, Convert.ToInt64(await ScalarAsync(connection,
+                "SELECT COUNT(*) FROM ApplicationSettings WHERE SettingKey = 'application_wording.tray.name';")),
+                "A reset of the notification area left its row standing.");
+            Equal(1, await AppWordingSettingsService.ResetGroupAsync(superAdmin, AppWordingCatalog.HeaderGroup),
                 "This case must leave no renamed wording for the next one.");
         });
 

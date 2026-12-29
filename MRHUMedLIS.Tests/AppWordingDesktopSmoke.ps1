@@ -11,7 +11,9 @@ param(
 # The same card gives the brand line and that
 # header a font, a size, a weight and a colour of the printed sheet, which the login page and the entry page then
 # print, while a window title is offered no typography at all, and the labels, buttons and tabs of the face are not
-# offered a row either. Every heading of the card carries its own Save Wording and Reset All, which commit and undo
+# offered a row either. The brand the icon carries beside the clock is a row of its own heading, and saving or
+# resetting it hands the icon to the shell again, so the label moves while the workstation keeps running. Every
+# heading of the card carries its own Save Wording and Reset All, which commit and undo
 # only the wordings printed under that heading, and the card holds no pair of its own beneath the last heading, so
 # putting every name back is the pair above each one. Those resets leave both chosen typography rows standing, and
 # each typography is cleared on its own from its own dialog. The next window that opens prints
@@ -70,15 +72,18 @@ $dash = [string][char]0x2014
 
 $appNameKey = 'app.name'; $brandKey = 'login.brandFirst'; $roleKey = 'header.entryRole'
 $entryTitleKey = 'title.entry'
+$trayNameKey = 'tray.name'
 $designedApp = 'Malungon RHU Clinical Laboratory'
 $designedBrand = 'Malungon'
 $designedRole = 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)'
 $designedEntriesTab = 'Laboratory Entries'
 $designedEntryTitle = 'Laboratory Entry'
+$designedTray = 'MRHUMedLIS'
 $renamedApp = 'SMOKE RHU LABORATORY'
 $renamedBrand = 'SMOKE TOWN'
 $renamedRole = 'SMOKE LABORATORY SCIENTIST'
 $renamedEntryTitle = 'Encoding Desk'
+$renamedTray = 'SMOKE TRAY OFFICE'
 $designedClinic = 'MALUNGON RHU CLINICAL LABORATORY'
 # The request card offers the letterhead lines of the page only, so that is what this run renames there.
 $renamedRequestLine = 'Municipality of Smokeville'
@@ -87,6 +92,8 @@ $styledFont = 'Georgia'; $styledSize = '9.5'; $styledColour = 'Black'
 $styledRow = 'font=Georgia;size=9.5;bold=1;colour=#111111'
 $brandRow = 'First line of the clinic name'
 $roleRow = 'Laboratory entry header'
+$trayRow = 'Application name in the notification area'
+$trayHeading = 'Notification area beside the clock'
 # Wordings an earlier build offered for the standing controls of the face and for the bars of the other windows, which
 # the manager no longer names.
 $retiredWordings = @('login.username', 'login.signIn', 'tab.laboratoryEntries', 'button.signOut', 'header.administrator',
@@ -373,6 +380,51 @@ function Dump-Controls($root) {
         Write-Output ("{0} | id={1} | name={2} | offscreen={3}" -f $state.ControlType.ProgrammaticName, $state.AutomationId, $state.Name, $state.IsOffscreen)
     }
 }
+# The notification area is a shell surface, so the icon is read from the tray hosts of the desktop instead of from
+# this window. Windows 11 parks a freshly added icon in the overflow flyout, which holds nothing until it is opened.
+function Tray-Buttons {
+    $buttons = @()
+    foreach ($child in [Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [Windows.Automation.TreeScope]::Children, [Windows.Automation.PropertyCondition]::TrueCondition)) {
+        if ($child.Current.ClassName -notmatch 'Tray|Notify|Overflow') { continue }
+        $buttons += $child.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button))
+    }
+    $buttons
+}
+function Open-Overflow {
+    foreach ($button in (Tray-Buttons)) {
+        if ($button.Current.Name -notmatch 'Show Hidden Icons') { continue }
+        try {
+            $expand = $button.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+            if ($expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Collapsed) { return }
+            $expand.Expand()
+        } catch { $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        Start-Sleep -Milliseconds 900
+        return
+    }
+}
+# A process that was killed leaves its icon standing in the flyout, so a label is counted rather than assumed unique.
+# The rename of this run names a brand no other build carries, which is what makes it a marker worth counting.
+function Tray-Count([string]$label) {
+    $hits = 0
+    foreach ($button in (Tray-Buttons)) { if ($button.Current.Name -ceq $label) { $hits++ } }
+    $hits
+}
+# A label is waited for by counting the icons that carry it, because the flyout has to be open before it lists
+# anything and a closed one proves nothing either way. Opening it on every turn is what makes the count mean
+# something; an icon a killed process left behind can share the brand, so the count is a floor, not an equality.
+function Wait-TrayLabel([string]$label, [int]$atLeast, [int]$seconds = 25) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt $seconds) {
+        $count = Tray-Count $label
+        if ($count -ge $atLeast) { return $count }
+        [void](Open-Overflow)
+        Start-Sleep -Milliseconds 700
+    }
+    Tray-Count $label
+}
+function Tray-Names { ((Tray-Buttons | ForEach-Object { $_.Current.Name -replace '\s+', ' ' }) -join ' | ') }
 function App-Wording-Id([string]$key) { 'AppWording_' + ($key -replace '\.','_') }
 function Get-AppWording([string]$key) { Get-Value (Wait-For { Find-Id (App-Wording-Id $key) } "wording box of $key" 20) }
 function Set-AppWording([string]$key, [string]$value) {
@@ -553,19 +605,22 @@ SELECT changes();
     Assert ($heading -ne $null) 'The wording card has no heading of its own.'
     Show-Control $heading
     Assert ($heading.Current.BoundingRectangle.Height -gt 0) 'The heading of the wording card never comes into view.'
-    Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and title bar of the laboratory entry page')) `
-        'The wording card is missing one of its two groups.'
+    Assert ((Find-Name 'Login page') -and (Find-Name 'Top header and title bar of the laboratory entry page') -and (Find-Name $trayHeading)) `
+        'The wording card is missing one of its three groups.'
     Assert (!(Find-Name 'Window titles')) 'The card still offers the bars of windows that title themselves.'
     # Nothing sits under the last heading for the whole card, because it would read as that heading's own pair.
     Assert (!(Find-Id 'SaveAppWordingsButton') -and !(Find-Id 'ResetAppWordingsButton')) `
         'The card still offers a save and a reset of the whole face.'
-    # Both halves of the title bar of the entry window stand under the header of that page, and the card ends there.
-    $rows = Row-Order @('AppWording_login_brandFirst', 'AppWording_header_entryRole', 'AppWording_title_entry', 'AppWording_app_name', 'AppWording_title_login')
+    # Both halves of the title bar of the entry window stand under the header of that page, and the name the
+    # notification area carries prints last, under a heading of its own.
+    $rows = Row-Order @('AppWording_login_brandFirst', 'AppWording_header_entryRole', 'AppWording_title_entry',
+        'AppWording_app_name', 'AppWording_tray_name', 'AppWording_title_login')
     Assert ($rows['AppWording_header_entryRole'] -gt $rows['AppWording_login_brandFirst'] -and
         $rows['AppWording_title_entry'] -gt $rows['AppWording_header_entryRole'] -and
         $rows['AppWording_app_name'] -gt $rows['AppWording_title_entry'] -and
+        $rows['AppWording_tray_name'] -gt $rows['AppWording_app_name'] -and
         $rows['AppWording_title_login'] -lt 0) `
-        "The title bar wordings of the entry window do not print under its header: $($rows['AppWording_header_entryRole']) $($rows['AppWording_title_entry']) $($rows['AppWording_app_name']) $($rows['AppWording_title_login'])"
+        "The title bar wordings of the entry window do not print under its header: $($rows['AppWording_header_entryRole']) $($rows['AppWording_title_entry']) $($rows['AppWording_app_name']) $($rows['AppWording_tray_name']) $($rows['AppWording_title_login'])"
     # The standing controls of the face are not wordings the vendor may rename, so the card offers them no row at all.
     foreach ($retired in $retiredWordings) {
         Assert (!(Find-Id ('AppWording_' + ($retired -replace '\.', '_')))) "The manager renames a wording the face no longer offers: $retired"
@@ -578,8 +633,10 @@ SELECT changes();
     Assert ((Get-AppWording $brandKey) -ceq $designedBrand) 'A login wording is missing from the manager.'
     Assert ((Get-AppWording $roleKey) -ceq $designedRole) 'A header wording is missing from the manager.'
     Assert ((Get-AppWording $entryTitleKey) -ceq $designedEntryTitle) 'A window title wording is missing from the manager.'
-    Assert (!(Find-Id 'AppWordingGroupSave_brand').Current.IsEnabled -and !(Find-Id 'AppWordingGroupSave_header').Current.IsEnabled) `
-        'Saving without a change must not be offered by either heading.'
+    Assert ((Get-AppWording $trayNameKey) -ceq $designedTray) 'The notification area does not start from the brand it ships with.'
+    Assert (!(Find-Id 'AppWordingGroupSave_brand').Current.IsEnabled -and !(Find-Id 'AppWordingGroupSave_header').Current.IsEnabled -and
+        !(Find-Id 'AppWordingGroupSave_tray').Current.IsEnabled) `
+        'Saving without a change must not be offered by any heading.'
     Assert (!(Find-Id 'AppWordingReset_app_name').Current.IsEnabled) 'A wording that was never renamed cannot be reset.'
     Save-Shot '01-wording-card-designed.png'
     Write-Output 'PASS The super.admin tab shows one wording card above the request card, all of it built-in text.'
@@ -627,7 +684,9 @@ SELECT changes();
     # window title bar is offered no typography action, because no text of the application carries it.
     Assert ((Find-Id ('AppWordingStyle_' + ($brandKey -replace '\.','_'))) -ne $null) 'A restylable wording has no typography action.'
     Assert ((Find-Id 'AppWordingStyle_title_entry') -eq $null) 'A window title is offered a typography it cannot print.'
-    Assert ((Find-NameLike 'A wording that prints in a window title bar*') -ne $null) 'The card never says which wordings keep their own typeface.'
+    Assert ((Find-Id 'AppWordingStyle_tray_name') -eq $null) 'The name beside the clock is offered a typography Windows never prints.'
+    Assert ((Find-Id 'AppWordingStyleNote_tray') -ne $null) 'The icon heading never says that Windows draws its own text.'
+    Assert ((Find-NameLike 'A wording that prints where Windows draws the text*') -ne $null) 'The card never says which wordings keep their own typeface.'
     Assert ((Style-Stored-Count) -eq 0) 'A typography was chosen before anyone asked for one.'
     Open-Style-Dialog $brandKey
     Assert ((Combo-Choice 'WordingStyleFontCombo') -clike '*printed*' ) 'A wording with no chosen typography does not start as printed.'
@@ -825,6 +884,45 @@ SELECT changes();
         'A section reset of the wording card reached the renamed request page.'
     Save-Shot '08-section-actions.png'
     Write-Output 'PASS Each heading of the card saves and resets only the wordings printed under it.'
+
+    # The name beside the clock is the one wording that prints on a surface which never closes, so it has to move
+    # while the workstation runs: the icon is handed to the shell again under the saved name, and handed back again
+    # when the heading is reset. The window that hosts the card keeps its own title through both.
+    Assert ((Wait-TrayLabel $designedTray 1) -ge 1) `
+        ('The notification area never carries the brand the icon was built with: ' + (Tray-Names))
+    $trayAuditBefore = Audit-Count 'ApplicationWordingsUpdated'
+    $trayResetBefore = Audit-Count 'ApplicationWordingsReset'
+    Set-AppWording $trayNameKey $renamedTray
+    [void](Wait-For { (Find-Id 'AppWordingGroupSave_tray').Current.IsEnabled } 'the icon heading save to wake' 20)
+    Assert (!(Find-Id 'AppWordingGroupSave_brand').Current.IsEnabled -and !(Find-Id 'AppWordingGroupSave_header').Current.IsEnabled) `
+        'Staging the icon name woke a save under another heading.'
+    Invoke-Id 'AppWordingGroupSave_tray'
+    $savedTray = Wait-AppStatus ($trayHeading + ': One wording was saved*') 'the icon heading to report its own save'
+    Assert ($savedTray -clike ($trayHeading + ':*')) "The icon save speaks of another heading: $savedTray"
+    Assert ((App-Stored-Count) -eq 1) 'Saving the icon name stored a wording of another heading.'
+    Assert ((Get-AppWording $appNameKey) -ceq $designedApp) 'Renaming the icon renamed the name the title bars print.'
+    Assert ((Title-Text) -ceq (Title-Of $designedApp 'Dashboard')) 'Renaming the icon retitled the window it belongs to.'
+    Assert ((Wait-TrayLabel $renamedTray 1) -ge 1) ('The running icon kept the label it was built with: ' + (Tray-Names))
+    Assert ((Tray-Count $renamedTray) -eq 1) 'Relabelling the icon left a second icon carrying the new name.'
+    $trayAudit = [string](Invoke-OwnedSql "SELECT Details FROM ActivityLog WHERE Action = 'ApplicationWordingsUpdated' ORDER BY Id DESC LIMIT 1;")
+    Assert ($trayAudit -clike ('*' + $renamedTray + '*') -and $trayAudit -clike ('*' + $trayRow + '*')) `
+        "The icon rename is not audited under its own name: $trayAudit"
+    Assert ((Audit-Count 'ApplicationWordingsUpdated') -eq ($trayAuditBefore + 1)) 'The icon save is not audited once.'
+    Save-Shot '09-tray-renamed.png'
+    Write-Output 'PASS The vendor rename reaches the icon beside the clock while the workstation keeps running.'
+
+    # Putting the heading back hands the brand to the shell again, so an undo is as visible as the rename was, and
+    # neither of them can reach the request page rows or the typography of the face.
+    Invoke-Id 'AppWordingGroupReset_tray'
+    $resetTray = Wait-AppStatus ($trayHeading + ': 1 wording prints the wording the application was built with again*') 'the icon heading to return'
+    Assert ($resetTray -clike ($trayHeading + ':*')) "The icon reset speaks of another heading: $resetTray"
+    Assert ((App-Stored-Count) -eq 0) 'The icon reset left its own settings row behind.'
+    Assert ((Wait-TrayLabel $designedTray 1) -ge 1) ('The reset did not hand the built-in brand back to the icon: ' + (Tray-Names))
+    Assert ((Tray-Count $renamedTray) -eq 0) 'The reset left the renamed label on the icon beside the clock.'
+    Assert ((Audit-Count 'ApplicationWordingsReset') -eq ($trayResetBefore + 1)) 'The icon reset is not audited once.'
+    Assert ((Style-Stored-Count) -eq 0 -and (Request-Stored-Count) -eq 1) 'The icon heading reached the rows of another card.'
+    Save-Shot '10-tray-reset.png'
+    Write-Output 'PASS The reset of the icon heading hands the built-in brand back without a restart.'
     Sign-Out 'AdminSignOutButton'
 
     # An ordinary superuser cannot reach the card at all, so the wordings stay the vendor's to set.
