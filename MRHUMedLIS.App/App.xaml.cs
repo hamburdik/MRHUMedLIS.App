@@ -33,9 +33,10 @@ public partial class App : Application
     /// <summary>
     /// Appends one line to the launch record of this workstation. The logger runs while the application is already
     /// failing, so it never throws: it tries the data folder, the installation folder, then Temp, because the folder
-    /// that cannot be written is often the reason the launch failed.
+    /// that cannot be written is often the reason the launch failed. The login page writes its offer decisions here
+    /// too, since a workstation that shows no takeover button is otherwise undiagnosable from the other end.
     /// </summary>
-    private static void Diary(string line)
+    internal static void Diary(string line)
     {
         var text = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}";
         foreach (var folder in DiaryFolders())

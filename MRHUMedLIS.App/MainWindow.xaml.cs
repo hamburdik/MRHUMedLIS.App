@@ -101,7 +101,9 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void RefreshWorkstationSetupOffer()
     {
-        if (!AppConfig.NeedsDatabaseKey)
+        // The takeover is asked about first, because a workstation that can read its own key is the usual one holding
+        // the old records waiting. Collapsing the plain panel is what keeps the two from stacking on the scroll.
+        if (RefreshLegacyImportOffer() || !AppConfig.NeedsDatabaseKey)
         {
             SetUpComputerPanel.Visibility = Visibility.Collapsed;
             return;
@@ -112,6 +114,203 @@ public sealed partial class MainWindow : Window
             : "This computer has no database key of its own yet. Set it up to create one, then sign in with the account "
                 + "issued for this workstation.";
         SetUpComputerPanel.Visibility = Visibility.Visible;
+    }
+
+    private bool? _legacyImportOffered;
+
+    /// <summary>
+    /// Offers the takeover only where it can be done safely: the predecessor database is on this computer and this
+    /// workstation has no records of its own to displace. Returns whether the offer is standing, because a page that
+    /// carries it does not also carry the plain setup panel — the login page is already a scroll, and the takeover is
+    /// what a workstation holding the old records wants. A computer that wants an empty register instead is sent there
+    /// from inside the takeover dialog, where there is room for the choice.
+    /// A page that shows no button is the complaint that reaches the clinic, so the reason is written to the launch
+    /// record whenever the answer changes.
+    /// </summary>
+    private bool RefreshLegacyImportOffer()
+    {
+        var blocker = AppConfig.LegacyImportBlocker();
+        if (blocker is not null)
+        {
+            LegacyImportPanel.Visibility = Visibility.Collapsed;
+            RecordOfferDecision(false, blocker);
+            return false;
+        }
+        LegacyImportHintText.Text = "The laboratory records of the previous program are on this computer, but not in "
+            + "this workstation yet. Bring them in to keep working on them here.";
+        LegacyImportPanel.Visibility = Visibility.Visible;
+        RecordOfferDecision(true, null);
+        return true;
+    }
+
+    private void RecordOfferDecision(bool offered, string? blocker)
+    {
+        if (_legacyImportOffered == offered) return;
+        var firstLook = !_legacyImportOffered.HasValue;
+        _legacyImportOffered = offered;
+        // Silence is the ordinary desktop: a computer with no records waiting has nothing to report about them. Only a
+        // page that carries the offer, and a page that changed its mind between two looks, belong in the launch record.
+        if (firstLook && !offered) return;
+        App.Diary(offered
+            ? "login page offers the records of the previous program"
+            : $"login page stopped offering the records of the previous program: {blocker}");
+    }
+
+    private bool _legacyImportPending;
+
+    /// <summary>
+    /// Queues the takeover one dispatcher turn after the press, for the same reason as the setup button: a ContentDialog
+    /// raised inside the click takes the XAML island down inside CoreMessagingXP.
+    /// </summary>
+    private void LegacyImportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_legacyImportPending) return;
+        _legacyImportPending = true;
+        LegacyImportButton.IsEnabled = false;
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            try { await ImportLegacyRecordsAsync(); }
+            catch (Exception error) { _ = ReportImportFailureAsync(AppConfig.Explain(error)); }
+            finally { _legacyImportPending = false; LegacyImportButton.IsEnabled = true; }
+        });
+    }
+
+    /// <summary>
+    /// Copies the previous program's records into this workstation's folder and seals their password to this Windows
+    /// account, which is the step a laboratory moving to a new desktop cannot do for itself. Nothing is asked for when
+    /// this account can already read the old key; a computer that cannot is asked for the password instead.
+    /// </summary>
+    private async Task ImportLegacyRecordsAsync()
+    {
+        var blocker = AppConfig.LegacyImportBlocker();
+        if (blocker is not null)
+        {
+            await ReportImportFailureAsync(blocker);
+            RefreshLegacyImportOffer();
+            return;
+        }
+        var asksForPassword = AppConfig.LegacyPasswordRequired;
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var password = new PasswordBox
+        {
+            Header = "Database password the previous records were encrypted with",
+            MaxLength = 72,
+        };
+        AutomationProperties.SetAutomationId(status, "LegacyImportStatusText");
+        AutomationProperties.SetAutomationId(password, "LegacyImportPasswordInput");
+        var form = new StackPanel { Spacing = 12 };
+        var notice = new TextBlock
+        {
+            Text = "MRHUMedLIS found the records of the previous program at " + AppConfig.LegacyDatabasePath + ". They are "
+                + "copied into this workstation's folder, which keeps its own empty database aside instead of deleting it, "
+                + "and the previous program is left untouched. Close the previous program first, so the records are copied "
+                + "while nothing is writing to them.",
+            TextWrapping = TextWrapping.Wrap,
+        };
+        AutomationProperties.SetAutomationId(notice, "LegacyImportNoticeText");
+        form.Children.Add(notice);
+        form.Children.Add(status);
+        if (asksForPassword)
+        {
+            form.Children.Add(new TextBlock
+            {
+                Text = "This Windows account cannot read the key the old records carry, so type the database password "
+                    + "MSHCMedLIS used here. It is written to this workstation's folder, never to the old one.",
+                TextWrapping = TextWrapping.Wrap,
+            });
+            form.Children.Add(password);
+        }
+        var ready = false;
+        var setUpInstead = false;
+        Task<string?>? import = null;
+        var dialog = new ContentDialog
+        {
+            Title = "Use the previous laboratory records",
+            Content = new ScrollViewer { Content = form, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Visible },
+            PrimaryButtonText = "Bring them in",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (AppConfig.NeedsDatabaseKey)
+        {
+            // A workstation with no key of its own has nothing worth displacing, and the laboratory may want a fresh
+            // register beside the old one instead. That choice belongs here rather than under the fold of the login page.
+            var fallback = new Button
+            {
+                Content = "Set up this computer with no previous records",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            AutomationProperties.SetAutomationId(fallback, "LegacyImportSetUpInsteadButton");
+            fallback.Click += (_, _) =>
+            {
+                setUpInstead = true;
+                dialog.Hide();
+            };
+            form.Children.Add(fallback);
+        }
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (asksForPassword && string.IsNullOrWhiteSpace(password.Password))
+            {
+                status.Text = "Enter the database password the previous records were encrypted with.";
+                return;
+            }
+            var secret = asksForPassword ? password.Password : null;
+            import = Task.Run(() => AppConfig.ImportLegacyRecords(secret));
+            try
+            {
+                var failure = await import;
+                if (failure is not null)
+                {
+                    status.Text = failure;
+                    return;
+                }
+                ready = true;
+                password.Password = string.Empty;
+                dialog.Hide();
+            }
+            catch (Exception error)
+            {
+                status.Text = AppConfig.Explain(error);
+            }
+        };
+        try { await dialog.ShowAsync(); }
+        catch (Exception error) { await ReportImportFailureAsync(AppConfig.Explain(error)); return; }
+        if (setUpInstead)
+        {
+            // Handed off after this dialog is gone, so the setup dialog opens on a turn of its own and the takeover
+            // offer stays exactly as it was until the operator decides.
+            SetUpComputerButton_Click(this, new RoutedEventArgs());
+            return;
+        }
+        // Cancel can arrive while the records are being copied; the attempt still decides the outcome.
+        if (import is not null)
+        {
+            try { ready = (await import) is null; } catch { ready = false; }
+        }
+        if (!ready) return;
+        int requests;
+        try { requests = await Task.Run(AppConfig.CountLaboratoryRequests); }
+        catch (Exception) { requests = -1; }
+        RefreshWorkstationSetupOffer();
+        RefreshLoginWording();
+        _ = ApplyLoginLogosAsync();
+        var carried = requests < 0
+            ? "The records of the previous program are open here."
+            : $"{requests} laboratory request{(requests == 1 ? "" : "s")} of the previous program are open here, with the accounts "
+              + "that were registered there.";
+        await ShowMessageAsync("The previous records are ready",
+            carried + " Sign in with one of those accounts. The records of the previous program stay where they were, and "
+            + "this workstation's own file is kept beside the new one.");
+    }
+
+    /// <summary>Tells the operator why the takeover did not happen, without letting a second failure escape.</summary>
+    private async Task ReportImportFailureAsync(string reason)
+    {
+        try { await ShowMessageAsync("Use the previous laboratory records", reason); }
+        catch (Exception) { LegacyImportHintText.Text = reason; }
     }
 
     private bool _workstationSetupPending;
@@ -242,6 +441,10 @@ public sealed partial class MainWindow : Window
         if (_licenseNoticeShown) return;
         _licenseNoticeShown = true;
         var license = await ReadLicenseAsync("License");
+        // The offer was decided before this window had been drawn, and reading the workstation's own records is the one
+        // step of that decision that can lose a race against a program still writing them. Asking again once the startup
+        // database work has run keeps a busy desktop from sitting without the button it needs.
+        RefreshWorkstationSetupOffer();
         if (license is null) return;
         if (license.Status is LicenseStatus.Expired or LicenseStatus.Invalid) await ShowLicenseRequiredAsync(license);
         else if (license.Status == LicenseStatus.Trial && DemoLicense.IsExpiringSoon())

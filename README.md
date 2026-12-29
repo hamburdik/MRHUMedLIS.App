@@ -116,6 +116,37 @@ one pass.
 Use a **different password per machine**. The seeded default is identical everywhere, and a single
 shared password turns one leaked credential into access to every clinic's patient results.
 
+### Bringing in the records of the previous program
+
+A desktop that replaces an MSHCMedLIS installation starts with an empty `MRHUMedLIS` folder while the
+patients are still in `%LOCALAPPDATA%\MSHCMedLIS`. Sign in is then impossible, because the accounts
+live in the old file. The login page notices and shows **USE THE PREVIOUS RECORDS**, which copies
+`MSHCMedLIS.db` into the workstation folder as `MRHUMedLIS.db` and seals its password to this Windows
+account, so the next start opens the records of the previous program directly.
+
+- The old folder is **only read**. Nothing in `%LOCALAPPDATA%\MSHCMedLIS` is written, renamed or
+  deleted, so the previous program goes on running from it until the laboratory retires it.
+- On a **different computer**, copy that folder's `MSHCMedLIS.db` into the same place there —
+  `%LOCALAPPDATA%\MSHCMedLIS` — before starting the program. The copied `database-key.bin` is sealed to
+  the old machine and cannot be read, so the dialog asks for the database password instead. Without
+  that password the old records stay closed; SQLCipher cannot be worked around.
+- No password is asked when this Windows account can read the old `database-key.bin`, which is the
+  usual case on the same login. Otherwise the dialog asks for the database password MSHCMedLIS used,
+  and writes it only into the new folder.
+- The workstation's own file is moved to `MRHUMedLIS.db.replaced-<timestamp>` instead of being
+  deleted, and `legacy-records-imported.txt` is left in the folder so the takeover is not offered
+  again — it replaces the database rather than merging two of them.
+- The button is therefore **not offered** when this workstation already holds laboratory requests of
+  its own, or when its own database cannot be opened. Back up, then copy the old folder over the new
+  one by hand if the two need to be switched.
+- On a computer that has neither a key nor records yet, the takeover is the button on the page, and the dialog it opens
+  carries **Set up this computer with no previous records** for a laboratory that is starting a fresh register beside
+  the old one. The login page shows one offer at a time so neither is buried under the fold.
+- Close the previous program before pressing it, so the copy is taken while nothing is writing.
+
+`MRHUMEDLIS_LEGACY_DATA_DIRECTORY` points the search somewhere else than `%LOCALAPPDATA%\MSHCMedLIS`,
+which is what `LegacyImportDesktopSmoke.ps1` uses to build a disposable predecessor folder.
+
 ## Why the initial-password prompt exists
 
 `DatabaseService.UsesDefaultSeedPassword` compares the stored hash with the two BCrypt hashes

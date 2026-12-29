@@ -127,6 +127,23 @@
                     HorizontalAlignment="Stretch"
                     Click="ClearButton_Click"/>
 
+            <StackPanel x:Name="LegacyImportPanel" Visibility="Collapsed" Margin="0,20,0,0" Spacing="4">
+                <TextBlock x:Name="LegacyImportHintText"
+                           Text="The laboratory records of the previous program are on this computer."
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13"
+                           TextWrapping="Wrap"/>
+                <Button x:Name="LegacyImportButton"
+                        Content="USE THE PREVIOUS RECORDS"
+                        Background="White" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"
+                        BorderBrush="{ThemeResource SystemControlForegroundAccentBrush}" BorderThickness="1.5"
+                        FontWeight="SemiBold" FontSize="14"
+                        Height="42" Margin="0,4,0,0"
+                        HorizontalAlignment="Stretch"
+                        Click="LegacyImportButton_Click"
+                        AutomationProperties.AutomationId="LegacyImportButton"
+                        AutomationProperties.Name="Use the previous laboratory records"/>
+            </StackPanel>
+
             <StackPanel x:Name="SetUpComputerPanel" Visibility="Collapsed" Margin="0,20,0,0" Spacing="4">
                 <TextBlock x:Name="SetUpComputerHintText"
                            Text="This computer has no database key of its own yet."

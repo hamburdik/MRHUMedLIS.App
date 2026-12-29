@@ -4,6 +4,13 @@ $script:SqliteSmokeDotnetPath = 'C:\Program Files\dotnet\dotnet.exe'
 $script:SqliteSmokeHarnessPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'bin/Debug/net10.0/MRHUMedLIS.Tests.dll'))
 $script:SqliteSmokeWriteLocks = @{}
 
+# The login page offers to take over the records the predecessor program left in %LOCALAPPDATA%\MSHCMedLIS, and the
+# developer's machine may still hold them. A smoke is not a clinic desktop, and that offer shifts the lower half of the
+# login page, so unless a run names a predecessor folder of its own the search is pointed at an empty one.
+if (-not $env:MRHUMEDLIS_LEGACY_DATA_DIRECTORY) {
+    $env:MRHUMEDLIS_LEGACY_DATA_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) 'MRHUNoPredecessor'
+}
+
 function New-SqliteSmokeProcess([string]$Mode) {
     if ($Mode -notin @('--sql', '--hold-write-lock', '--accounts', '--sqlite')) { throw 'Unsupported SQLite harness mode.' }
     if (!(Test-Path -LiteralPath $script:SqliteSmokeDotnetPath -PathType Leaf)) { throw 'The dotnet host is missing: C:\Program Files\dotnet\dotnet.exe' }

@@ -9,6 +9,11 @@ if (!$AppPath) { $AppPath = Join-Path $PSScriptRoot '../MRHUMedLIS.App/bin/x64/D
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+# Same isolation as the shared helper gives the other runs: this script clicks the lower half of the login page, and
+# the takeover offer moves it. A parent smoke that wants a predecessor folder sets the variable before starting this.
+if (-not $env:MRHUMEDLIS_LEGACY_DATA_DIRECTORY) {
+    $env:MRHUMEDLIS_LEGACY_DATA_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) 'MRHUNoPredecessor'
+}
 $process = Start-Process $AppPath -PassThru
 $success = $false
 
