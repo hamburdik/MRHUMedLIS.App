@@ -1089,13 +1089,17 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Cancel-FolderDialog
     Ready
     if (!(Find-Id 'SettingsResultText').Current.Name.StartsWith('Folder Selection Cancelled; the PDF Folder location is unchanged.')) { throw 'PDF folder cancellation is not reported.' }
-    $oldFolder = Get-Text 'PdfFolderText'
+    # This run already files its exports in its own folder, so the picker has to move the setting somewhere else
+    # before the save and the reload prove anything. A stored folder the application cannot find is ignored, so
+    # the destination is created before it is named.
+    $pickedFolder = Join-Path $runDirectory 'PDF destination picked'
+    New-Item -ItemType Directory -Force -Path $pickedFolder | Out-Null
     Invoke-Id 'BrowsePdfFolderButton'
-    Pick-Path $pdfDirectory -Folder
+    Pick-Path $pickedFolder -Folder
     Ready
-    if ((Get-Text 'PdfFolderText') -ne $pdfDirectory) { throw 'PDF folder was not saved.' }
+    if ((Get-Text 'PdfFolderText') -ne $pickedFolder) { throw 'PDF folder was not saved.' }
     Tab 'UsersTab'; Tab 'SettingsTab'
-    if ((Get-Text 'PdfFolderText') -ne $pdfDirectory) { throw 'PDF folder did not persist across reload.' }
+    if ((Get-Text 'PdfFolderText') -ne $pickedFolder) { throw 'PDF folder did not persist across reload.' }
     Write-Output 'PASS PDF folder picker cancellation, save, and reload persistence.'
 
     Scroll-To 'DeleteEntryButton'
@@ -1194,7 +1198,10 @@ SELECT (SELECT COUNT(*) FROM laboratoryrequest WHERE EntryId=@entry)
     Assert ((Invoke-OwnedSql 'SELECT COUNT(*) FROM laboratoryrequest;') -eq 0) 'A fixture remains before the empty laboratory chart check.'
     Scroll-To 'ResetPdfFolderButton'
     Invoke-Id 'ResetPdfFolderButton'; Ready
-    if ((Get-Text 'PdfFolderText') -ne $oldFolder) { throw 'Desktop default was not restored.' }
+    # Resetting deletes the stored setting, so the page names the operator's own Documents\MRHUMedLIS archive again
+    # rather than the folder this run isolated its exports in.
+    $defaultFolder = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)) 'MRHUMedLIS'
+    if ((Get-Text 'PdfFolderText') -ne $defaultFolder) { throw 'Desktop default was not restored.' }
     Enter-VendorSettings
     # The export rows only exist in this session now, so the save pickers are exercised here rather than beside the
     # PDF folder controls that every administrator shares.

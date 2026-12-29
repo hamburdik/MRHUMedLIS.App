@@ -362,7 +362,8 @@ try {
     & (Join-Path $PSScriptRoot '../MRHUMedLIS.App/Database/SetupDatabase.ps1') -Password $secret -DataDirectory $dataDirectory | Out-Null
     $databasePath = [IO.Path]::GetFullPath((Invoke-OwnedSql "SELECT file FROM pragma_database_list WHERE name='main';"))
     if ([IO.Path]::GetDirectoryName($databasePath) -ine $dataDirectory) { throw 'Harness did not use the isolated database.' }
-    Set-SmokePdfDirectory (Join-Path $dataDirectory 'reports')
+    $reportsRoot = Join-Path $dataDirectory 'reports'
+    Set-SmokePdfDirectory $reportsRoot
     $runStarted = (Get-Date).ToUniversalTime()
     foreach ($label in @('admin','mls','super')) {
         $role = if ($label -eq 'admin') { 'Laboratory Administrator' } elseif ($label -eq 'super') { 'Superuser' } else { 'Medical Laboratory Scientist(MLS)/Medical Technologist(MT)' }
@@ -593,7 +594,8 @@ SELECT EntryId FROM laboratoryrequest WHERE SubmissionId=@submission;
     Write-Output 'PASS administrator Laboratory Entries shows the Patient ID and entered-by name, rejects missing or early releases, and saves an audited release.'
     Capture 'administrator-laboratory-entries.png'
     $exportDate=Get-Date
-    $pdfRoot=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments)) 'MRHUMedLIS'
+    # Answering the save prompt files the PDF under the folder this run redirected exports to, not the operator archive.
+    $pdfRoot=$reportsRoot
     $dailyPath=Join-Path (Join-Path $pdfRoot $exportDate.ToString('MMMM yyyy',[Globalization.CultureInfo]::InvariantCulture)) $exportDate.ToString('MMddyyyy',[Globalization.CultureInfo]::InvariantCulture)
     $pdfPath=Join-Path $dailyPath ('Verification,Desktop,M._CLINICAL CHEMISTRY' + '.pdf')
     if (Test-Path -LiteralPath $pdfPath) { throw 'Unique fixture unexpectedly has an existing PDF; refusing to overwrite it.' }
